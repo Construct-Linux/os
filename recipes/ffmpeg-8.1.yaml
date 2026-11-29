@@ -8,7 +8,7 @@
 package:
   name: ffmpeg-8.1
   version: 8.1.3
-  epoch: 1
+  epoch: 2
   description: ffmpeg multimedia library
   copyright:
     - license: GPL-2.0-or-later AND LGPL-2.1-or-later
@@ -69,6 +69,14 @@ pipeline:
       repository: https://github.com/FFmpeg/FFmpeg
       tag: n${{package.version}}
       expected-commit: 1041abdc962f4cc4f394aa8de9dc5236c0c3b9e7
+
+  # Two Critical fixes from FFmpeg's release/8.1, which has no tag after n8.1.3 yet: dynaudnorm's
+  # cqueue_resize() writing out of its array (CVE-2026-135743, 572719fc3d06) and deband's coupling
+  # command on subsampled formats (CVE-2026-135736, a4024c9db1a0). Wolfi's feed calls them fixed
+  # in an 8.1.3-r10 it never published, so build/grype.yaml keeps them at this build, by name.
+  - uses: patch
+    with:
+      patches: ffmpeg-8.1/dynaudnorm-resize-gain-histories.patch ffmpeg-8.1/deband-reject-coupling-subsampled.patch
 
   # CFLAGS carries the x86-64-v3 flags (build/x86-64-v3.env); configure adds its own after them.
   - runs: |
