@@ -1,10 +1,10 @@
 package:
   name: duktape
   version: "2.7.0"
-  # Above Wolfi's epoch 2, whose libduktape.so.207 calls sin() without NEEDED libm: whatever
+  # Above Wolfi's epoch 4, whose libduktape.so.207 calls sin() without NEEDED libm: whatever
   # loads it - polkitd, libproxy's PAC backend inside every GIO process - dies in the loader
   # ("Relink libduktape.so.207 with libm.so.6 for IFUNC symbol sin").
-  epoch: 3
+  epoch: 5
   description: Embeddable JavaScript engine
   copyright:
     - license: MIT

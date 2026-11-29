@@ -47,7 +47,8 @@ contents:
     # features (RestrictFileSystems=, IP accounting and filters), so nothing depends on it.
     # Without it every unit's start logs that libbpf.so.0 is missing.
     - libbpf
-    # device-mapper's udev rules, which make /dev/mapper/* for the root's verity device.
+    # device-mapper, whose udev rules (device-mapper-udev, through lvm2) make /dev/mapper/* for
+    # the root's verity device.
     - device-mapper
     - shadow
     - coreutils
@@ -251,6 +252,11 @@ contents:
     - gh
     - openssh-client
     - curl
+    # What a person's scripts and install instructions reach for first: jq for JSON, wget beside
+    # curl, and btop, a process and resource monitor in the terminal.
+    - jq
+    - wget
+    - btop
     - vim
     - less
     # Task (recipes/task), the runner this repository and many projects drive their builds with;
@@ -370,6 +376,7 @@ contents:
     - iperf3-doc
     - iw-doc
     - jbig2dec-doc
+    - jq-doc
     - kbd-doc
     - kmod-doc
     - less-doc
@@ -421,6 +428,7 @@ contents:
     - systemd-doc
     - tiff-doc
     - vim-doc
+    - wget-doc
     - wireguard-tools-doc
     - xdg-utils-doc
     - xkbcomp-doc

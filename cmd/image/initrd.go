@@ -28,8 +28,9 @@ var initrdTar = filepath.Join(out, "initrd.tar")
 // (its nsswitch.conf names files, compat and dns alone), and the network's daemons, which no
 // initrd unit starts. And LVM, for volume groups no Construct disk has: its tool and the names
 // that link to it, its libraries, units and configuration, and the two udev rules that are its
-// (69-dm-lvm runs lvm on every new disk). Not its package: Wolfi's lvm2 ships device-mapper's
-// own udev rules, which make /dev/mapper/root, and without them the initrd never found the root.
+// (69-dm-lvm runs lvm on every new disk). Not its package: device-mapper depends on lvm2, which
+// brings device-mapper's own udev rules (device-mapper-udev) that make /dev/mapper/root, and
+// without them the initrd never found the root.
 // Globs are filepath.Match's.
 var initrdTrim = []string{
 	"usr/share/doc", "usr/share/man", "usr/share/info", "usr/share/locale", "usr/share/i18n",

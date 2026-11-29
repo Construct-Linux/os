@@ -1,9 +1,9 @@
 package:
   name: pipewire
-  version: "1.6.11"
-  # Replaces Wolfi's pipewire 1.6.11 (epoch 2), which lacks the bluez5 and GStreamer plugins. Its
+  version: "1.6.12"
+  # Replaces Wolfi's pipewire 1.6.12 (epoch 0), which lacks the bluez5 and GStreamer plugins. Its
   # manual pages are built as Wolfi's are, in pipewire-doc: without ours, apko would take Wolfi's.
-  epoch: 4
+  epoch: 1
   description: Server and user space API to deal with multimedia pipelines
   copyright:
     - license: MIT
@@ -39,7 +39,7 @@ pipeline:
     with:
       repository: https://gitlab.freedesktop.org/pipewire/pipewire
       tag: ${{package.version}}
-      expected-commit: 4287f31510771fc999f8a58a024c81ca10b8d55f
+      expected-commit: d3069f761fe7d6e54980d55d59de22ce8cdf6bb4
 
   # Bluetooth codecs: SBC and Opus only; Wolfi has no libldac, libfreeaptx, fdk-aac or liblc3.
   # bluez5-backend-native-mm needs ModemManager, which the desktop does not ship.

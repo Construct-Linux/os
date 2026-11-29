@@ -1,17 +1,21 @@
 #nolint:unused-var-transform
-# Wolfi's glib (wolfi-dev/os glib.yaml, 2.90.1 epoch 0), with one fix: an app that matches a
+# Wolfi's glib (wolfi-dev/os glib.yaml, 2.91.0 epoch 0), with one fix: an app that matches a
 # search token more than once kept whichever of its matches qsort() left first, so it moved
 # between g_desktop_app_info_search()'s groups from one search to the next - GNOME Shell's search
 # put Firefox before or after Google Chrome by the session (patch upstream-ready, in glib/).
 # Its package tests are left out: they use Wolfi's own test pipelines, which melange build does
 # not run.
-# Wolfi's epochs 1 and 2 of the same 2.90.1 (LTO, a static build, and its own patch putting
-# GChecksum and GHmac on OpenSSL 4's libcrypto) are not taken: the desktop needs none of them,
-# and they would make glib, under every app, depend on libcrypto. The epoch stays above Wolfi's.
+# 2.91.0 is GLib's development series, not a stable release (2.90.2 is); it follows Wolfi's
+# because a version below Wolfi's glib is the one apko passes over.
+# Wolfi's LTO, static build and its own patch putting GChecksum and GHmac on OpenSSL 4's
+# libcrypto are not taken: the desktop needs none of them, and they would make glib, under every
+# app, depend on libcrypto. Nor its runtime dependency on glibc-iconv-common: it would put 2 MB
+# of charset converters into the initrd, whose glib converts no charset, and the root installs
+# glibc-iconv, every converter.
 package:
   name: glib
-  version: "2.90.1"
-  epoch: 3
+  version: "2.91.0"
+  epoch: 1
   description: Common C routines used by Gtk+ and other libs
   copyright:
     - license: LGPL-2.1-or-later
@@ -64,7 +68,7 @@ pipeline:
     with:
       repository: https://gitlab.gnome.org/GNOME/glib.git
       tag: ${{package.version}}
-      expected-commit: e05063ccc6c8f222465a1080927f4c14349f3de6
+      expected-commit: 2641aecc10f9686b0711465b1198e79d56317b18
 
   - uses: patch
     with:

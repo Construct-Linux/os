@@ -8,13 +8,14 @@
 package:
   name: lvm2
   version: 2.03.44
-  # Replaces Wolfi's lvm2 2.03.44 (epoch 0): see the header.
-  epoch: 1
+  # Replaces Wolfi's lvm2 2.03.44 (epoch 2): see the header.
+  epoch: 3
   description: Logical Volume Manager 2 utilities
   copyright:
     - license: GPL-2.0-only AND LGPL-2.1-only
   dependencies:
     runtime:
+      - device-mapper-udev
       - merged-lib
       - merged-sbin
       - merged-usrsbin
@@ -68,6 +69,7 @@ pipeline:
         --with-usrsbindir=/usr/bin \
         --with-staticdir=/usr/bin \
         --localstatedir=/var \
+        --with-default-locking-dir=/run/lock/lvm \
         --disable-nls \
         --disable-readline \
         --enable-pkgconfig \
@@ -85,10 +87,11 @@ pipeline:
         --with-cache-repair=/usr/bin/cache_repair \
         --with-cache-restore=/usr/bin/cache_restore \
         --with-dmeventd-path=/usr/bin/dmeventd \
-        --without-systemd-run \
+        --with-systemd-run=/usr/bin/systemd-run \
         --enable-udev_rules \
         --enable-udev_sync \
-        CLDFLAGS="$LDFLAGS"
+        CLDFLAGS="$LDFLAGS" \
+        MODPROBE_CMD=/usr/bin/modprobe
 
   - uses: autoconf/make
 
@@ -155,6 +158,17 @@ subpackages:
   - name: lvm2-dev
     pipeline:
       - uses: split/dev
+      - runs: |
+          # split/dev moves every usr/lib/*.so symlink into this package.
+          # The links to the dmeventd plugins are not for linking.
+          # dmeventd loads each plugin with dlopen() by bare name (for
+          # example libdevmapper-event-lvm2thin.so) and finds it only
+          # through these links. Move the links back into lvm2, next to
+          # the plugins in usr/lib/device-mapper that they point to.
+          for plugin in "${{targets.destdir}}"/usr/lib/device-mapper/*.so; do
+            link="usr/lib/${plugin##*/}"
+            mv "${{targets.contextdir}}/$link" "${{targets.destdir}}/$link"
+          done
     dependencies:
       runtime:
         - merged-lib
@@ -193,6 +207,18 @@ subpackages:
         - merged-sbin
         - merged-usrsbin
         - wolfi-baselayout
+
+  - name: device-mapper-udev
+    description: device-mapper udev rules
+    pipeline:
+      - runs: |
+          mkdir -p ${{targets.subpkgdir}}/usr/lib/udev/rules.d
+          for f in 10-dm.rules 13-dm-disk.rules 95-dm-notify.rules; do
+            mv ${{targets.destdir}}/usr/lib/udev/rules.d/$f ${{targets.subpkgdir}}/usr/lib/udev/rules.d/
+          done
+    dependencies:
+      runtime:
+        - device-mapper-libs
 
 update:
   enabled: true
