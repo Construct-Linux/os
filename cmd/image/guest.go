@@ -35,6 +35,9 @@ func testKey() (ssh.Signer, string, error) {
 			return nil, "", merr
 		}
 		data = pem.EncodeToMemory(block)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			return nil, "", err
+		}
 		if err := os.WriteFile(file, data, 0o600); err != nil {
 			return nil, "", err
 		}

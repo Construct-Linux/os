@@ -493,6 +493,24 @@ func (r *report) systemChecks(g *guest) {
 	// login shell given a command only with --login.
 	path, err := g.run(asLive+`systemctl --user show-environment | grep '^PATH='; runuser -u live -- env -i HOME=/var/home/live PATH=/usr/local/bin:/bin:/usr/bin bash --login -c 'echo "PATH=$PATH"'`, "")
 	r.add("~/.local/bin last on the PATH", err == nil && strings.Count(path, ":/var/home/live/.local/bin\n") == 2, oneLine(path)+errText(err))
+	// The default terminal's shell reads ~/.bashrc, where a person puts their PATH: Ghostty starts
+	// bash --posix with its integration in ENV, which has to source ~/.bashrc itself. The line
+	// answers once and closes its window, so the app checks open Ghostty as before.
+	rc, err := g.run(`f=/var/home/live/.bashrc; cp -a "$f" /tmp/bashrc.saved 2>/dev/null; rm -f /tmp/bashrc-read; `+
+		`echo 'if [ -e /tmp/bashrc-once ]; then rm -f /tmp/bashrc-once; echo "$0 $-" > /tmp/bashrc-read; exit; fi' >> "$f" && chown live: "$f" && touch /tmp/bashrc-once && chmod 666 /tmp/bashrc-once`, "")
+	if err == nil {
+		_, err = g.eval(`Shell.AppSystem.get_default().lookup_app("com.mitchellh.ghostty.desktop").open_new_window(-1)`)
+	}
+	if err == nil {
+		until(20*time.Second, time.Second, func() bool {
+			out, _ := g.run(`cat /tmp/bashrc-read 2>/dev/null`, "")
+			return strings.TrimSpace(out) != ""
+		})
+		rc, err = g.run(`cat /tmp/bashrc-read; rm -f /tmp/bashrc-once; f=/var/home/live/.bashrc; if [ -e /tmp/bashrc.saved ]; then mv /tmp/bashrc.saved "$f"; else rm -f "$f"; fi`, "")
+	}
+	// $0 and $-: bash, interactive.
+	sh := strings.Fields(rc)
+	r.add("ghostty's shell reads ~/.bashrc", err == nil && len(sh) == 2 && strings.HasSuffix(sh[0], "bash") && strings.Contains(sh[1], "i"), oneLine(rc)+errText(err))
 	// Flathub is a static remote (usr/share/flatpak/remotes.d), added the first time flatpak
 	// looks; Chrome is installed as a person does, when asked for.
 	chrome, err := g.run(`timeout 900 flatpak install --system --noninteractive -y flathub com.google.Chrome >/dev/null 2>&1 && flatpak info --system com.google.Chrome | grep -m1 Ref:`, "")
