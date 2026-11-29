@@ -1,7 +1,7 @@
 package:
   name: orchis-theme
   version: "20260914"
-  epoch: 23
+  epoch: 24
   description: Orchis GTK and GNOME Shell theme in Construct's colors, light and dark
   copyright:
     - license: GPL-3.0-only
@@ -22,13 +22,14 @@ pipeline:
   # The gnome-shell-51 branch of a fork, on upstream's master: Shell 51 only, and what 49-51
   # changed in the shell's widgets that upstream's newest stylesheet (48) leaves unstyled; the
   # brand's palette as its one accent, and only GNOME Shell (dark: the shell is), GTK 3 and GTK 4.
-  # The palette is copied from the pinned brand (brand.ref, task fork:brand). awk, which the build
-  # runs, is busybox's.
+  # The palette is copied from the pinned brand (brand.ref, task fork:brand). Keyboard focus is
+  # the accent ring on every GTK 4 widget that takes it, where Orchis left an 8% tint: a machine
+  # without a mouse showed nothing of where Tab had gone. awk, which the build runs, is busybox's.
   - uses: git-checkout
     with:
       repository: https://github.com/Construct-Linux/Orchis-theme
       branch: gnome-shell-51
-      expected-commit: 742d42005257d3b8fcaf5fa3b17f7d4371cfa63c
+      expected-commit: af7cb8ae5eeadbde2cace72a16fc8683d4657a40
 
   # No -l: it links into a home directory, and the image links libadwaita per user.
   - runs: |
