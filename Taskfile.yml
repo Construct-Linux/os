@@ -107,12 +107,11 @@ tasks:
       - mkdir -p _output
       # packages/ holds what every recipe makes before apko reads it: for a recipe whose apk is
       # not there, apko would take Wolfi's package instead, without a word - at-spi2-core's
-      # deletes the systemd user units the screen reader needs. The builder builds them first
-      # (release:packages); a checkout builds each by hand.
+      # deletes the systemd user units the screen reader needs. task packages builds them first.
       - go run ./cmd/image packages missing > _output/unbuilt.txt
       - >-
         test ! -s _output/unbuilt.txt
-        || { echo "rootfs: packages/ lacks what these recipes make, so apko would take Wolfi's instead; task build -- each of:"; cat _output/unbuilt.txt; exit 1; }
+        || { echo "rootfs: packages/ lacks what these recipes make, so apko would take Wolfi's instead; task packages builds them:"; cat _output/unbuilt.txt; exit 1; }
       # The lock, which includes image/apko.yaml and pins every package at the version task lock
       # resolved: the same root on every machine, and Wolfi's bumps only through a commit.
       - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} build-minirootfs --build-arch amd64 image/apko.lock.yaml _output/rootfs.tar
@@ -151,6 +150,21 @@ tasks:
     desc: "Say, as Markdown, what Wolfi's index has newer than the locks and which recipes Wolfi's own package passed. Writes nothing: task lock -- -all moves the pins. The lock workflow runs it every Monday."
     cmds:
       - go run ./cmd/image lock outdated
+
+  update:
+    desc: "Bring the checkout up to date for a release: stop at a recipe Wolfi passed, which is a person's to move, then drop what no recipe makes, build what packages/ lacks, move every Wolfi pin to its newest (task lock -- -all, which builds both roots), and task check; with CONSTRUCT_PACKAGES_BUCKET set, the builder's cache first (task cache:pull). The forks and the kernel are not in it: a fork's merge can need a person (task fork:update), and the kernel moves with build/versions.env. Then commit, push and task release."
+    cmds:
+      # First, as it needs a person: a recipe Wolfi passed is moved by hand, and lock -all would
+      # end in apko's conflict between the two packages instead of naming it.
+      - go run ./cmd/image lock passed
+      # Without the cache, a checkout that has built nothing builds every recipe here, for hours.
+      - '{{if .CONSTRUCT_PACKAGES_BUCKET}}task cache:pull{{else}}echo "update: CONSTRUCT_PACKAGES_BUCKET is not set, so what packages/ lacks is built here"{{end}}'
+      - task: packages:prune
+      - task: packages
+      - task: lock
+        vars: {CLI_ARGS: -all}
+      - task: check
+      - git status --short image/
 
   tools:
     desc: The container the root is laid in, and this repository's programs for it (cmd/image) and for the root (cmd/construct).
@@ -492,9 +506,7 @@ tasks:
           echo "FAILED: recipe $r (recipes/$r.log)"; tail -30 .cache/logs/$r.log | sed 's/^/  /';
           done{{end}}
       - go run ./cmd/image packages sources
-      - aws secretsmanager get-secret-value --secret-id construct/melange-key --query SecretString --output text > melange.rsa
-      - chmod 600 melange.rsa
-      - go run ./cmd/image cache pull
+      - task: cache:pull
       # The cache goes back however the job ends: what a failed check built is not built again.
       - defer: go run ./cmd/image cache push
       # Every build no recipe makes goes first, and the index with it: a recipe renamed since the
@@ -532,6 +544,8 @@ tasks:
   packages:prune:
     desc: "Remove every apk in packages/ that no recipe makes now, and index again: old versions, and a build of a recipe never committed, which apko would take over the recipe's own."
     deps: [keygen]
+    # A checkout that has built nothing yet has nothing to prune.
+    status: [test ! -d packages/x86_64]
     cmds:
       - go run ./cmd/image packages prune
       - >-
@@ -542,10 +556,10 @@ tasks:
   release:inputs:
     desc: "What the cache lacked, side by side: the packages, the kernel, the firmware and the harness's QEMU, none of which needs another. On the builder, after cache pull."
     internal: true
-    deps: [release:packages, release:kernel, release:firmware, release:harness-qemu]
+    deps: [packages, release:kernel, release:firmware, release:harness-qemu]
 
-  release:packages:
-    internal: true
+  packages:
+    desc: "Build every recipe whose package packages/ lacks at the recipe's version, in waves, each wave's recipes side by side (JOBS, 4 by default): what task rootfs and task lock need first."
     vars:
       # Recipes built at once in a wave: each melange build compiles with every core itself, so a
       # few at once fill the machine while the small recipes' configure steps, single-threaded,
@@ -664,6 +678,19 @@ tasks:
     cmds:
       - task: release:index
         vars: {VERSION: '{{.VERSION}}', CHANNEL: '{{.CHANNEL}}', WITHDRAW: 'true'}
+
+  cache:pull:
+    desc: "The builder's cache into this checkout: packages/ as the bucket holds it (what is here and not there goes), the kernel, firmware and QEMU when their inputs' key is there, and the key the packages are signed with, melange.rsa, which replaces this checkout's own. CONSTRUCT_PACKAGES_BUCKET (infra output buckets.packages) and AWS credentials that may read it and construct/melange-key."
+    requires: {vars: [CONSTRUCT_PACKAGES_BUCKET]}
+    cmds:
+      # apk trusts packages/ by the key its index is signed with: the cache's packages need the
+      # builder's key, and a build after the pull signs with it too. The file is unreadable to
+      # others before the key is in it, and moved in whole: a failed fetch leaves the key as it was.
+      - install -m 600 /dev/null melange.rsa.new
+      - aws secretsmanager get-secret-value --secret-id construct/melange-key --query SecretString --output text > melange.rsa.new
+      - mv melange.rsa.new melange.rsa
+      - openssl rsa -in melange.rsa -pubout -out melange.rsa.pub
+      - go run ./cmd/image cache pull
 
   cache:seed:
     desc: "Once, from a machine that has built everything: put its packages/, kernel, firmware and QEMU in the builder's cache (CONSTRUCT_PACKAGES_BUCKET, infra output buckets.packages), so the first release does not build them all."

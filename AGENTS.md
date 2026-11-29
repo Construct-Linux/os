@@ -125,7 +125,7 @@ falling back from a release that does not come up.
 - Built with `task build -- <name>` for **x86-64-v3** (`build/x86-64-v3.env`); a recipe that sets
   `CFLAGS` appends to `$CFLAGS`. `task rootfs` refuses a `packages/` that lacks what a recipe
   makes: apko would take Wolfi's package instead, and an override's whole point is what Wolfi's
-  lacks. After a pull that bumps recipes, build each one it names first.
+  lacks. After a pull that bumps recipes, `task packages` builds what it names.
 - **Every package is pinned in a lock, and a changed recipe goes through it.** `image/apko.lock.yaml`
   and `image/initrd/apko.lock.yaml` are what apko builds: the hand-written configuration plus
   every package at a version, recipes' first, Wolfi's after. **Only `task lock` writes them** (a
@@ -143,7 +143,10 @@ falling back from a release that does not come up.
   Wolfi fix (the `watch` workflow's security issues, `lock:outdated`): `task lock -- -all`, which
   moves every Wolfi pin together; there is no one-package move, for the reason above. A recipe:
   `task build -- <name>`, then `task lock`. `task lock` resolves the recipes from `packages/`, so
-  every recipe must be built at its current version first; it says which is missing. Then the
+  every recipe must be built at its current version first (`task packages`). `task update` is the
+  whole move before a release: it stops at a recipe Wolfi passed (`image lock passed`), then the
+  builder's cache when `CONSTRUCT_PACKAGES_BUCKET` is set, prune, `task packages`,
+  `task lock -- -all`, `task check`. Then the
   "packages, their versions" row below, and the lock's diff in the commit body when it is long.
 - **A recipe whose produced package can change takes a new version or epoch**: the builder's cache
   knows a package by its apk's name. `go test ./cmd/image` fails a changed recipe that can make the

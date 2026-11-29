@@ -3,6 +3,7 @@
 /_output/
 /melange.rsa
 /melange.rsa.pub
+/melange.rsa.new
 /.env
 /.claude/worktrees/
 

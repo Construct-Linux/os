@@ -328,12 +328,15 @@ func readIndex(src string) ([]apkPackage, error) {
 // _output/lock and says what changed, or image lock outdated, which says as Markdown what Wolfi
 // has newer than the locks and writes nothing.
 func lockCmd(args []string) error {
-	if len(args) == 0 || (args[0] != "write" && args[0] != "outdated") {
-		return errors.New("lock write [-all] | lock outdated")
+	if len(args) == 0 || (args[0] != "write" && args[0] != "outdated" && args[0] != "passed") {
+		return errors.New("lock write [-all] | lock outdated | lock passed")
 	}
 	roots := []lockedRoot{lockedRoots["rootfs.tar"], lockedRoots["initrd.tar"]}
-	if args[0] == "outdated" {
+	switch args[0] {
+	case "outdated":
 		return lockOutdated(roots)
+	case "passed":
+		return lockPassed(roots)
 	}
 	all := len(args) > 1 && args[1] == "-all"
 	recipes, err := readRecipes("recipes")
@@ -407,6 +410,32 @@ func lockOutdated(roots []lockedRoot) error {
 	}
 	table("recipes Wolfi's package passed", "recipe | ours | Wolfi's", over)
 	return nil
+}
+
+// lockPassed (image lock passed) fails when Wolfi's index has a recipe's package at a version
+// above the recipe's: apko then resolves Wolfi's in its place, and lock -all ends in a conflict
+// between the two (mesa-libgallium 26.3.1 beside our mesa 26.3.0) instead of naming the recipe.
+func lockPassed(roots []lockedRoot) error {
+	index, err := readIndex(wolfiIndex)
+	if err != nil {
+		return fmt.Errorf("%s: %w", wolfiIndex, err)
+	}
+	recipes, err := readRecipes("recipes")
+	if err != nil {
+		return err
+	}
+	var over []string
+	for _, root := range roots {
+		l, err := readLockFile(root.Lock)
+		if err != nil {
+			return err
+		}
+		_, over = outdated(l, recipes, index)
+	}
+	if len(over) == 0 {
+		return nil
+	}
+	return fmt.Errorf("Wolfi passed these recipes (recipe, ours, Wolfi's): move each to Wolfi's version from its recipe, with an epoch above, and task build -- <recipe>:\n%s", strings.Join(over, "\n"))
 }
 
 // checkLock (image check-lock rootfs.tar|initrd.tar) fails when a root apko built holds a
