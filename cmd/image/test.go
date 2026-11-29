@@ -511,6 +511,13 @@ func (r *report) systemChecks(g *guest) {
 	// $0 and $-: bash, interactive.
 	sh := strings.Fields(rc)
 	r.add("ghostty's shell reads ~/.bashrc", err == nil && len(sh) == 2 && strings.HasSuffix(sh[0], "bash") && strings.Contains(sh[1], "i"), oneLine(rc)+errText(err))
+	// And ssh's, a login shell, which reads ~/.bash_profile, ~/.bash_login or ~/.profile instead:
+	// a home with none of them sources ~/.bashrc (etc/profile.d/construct-bashrc.sh). bash -i -l
+	// with a fresh environment, as sshd starts one.
+	login, err := g.run(`f=/var/home/live/.bashrc; cp -a "$f" /tmp/bashrc.saved 2>/dev/null; echo 'CONSTRUCT_RC=read' >> "$f" && chown live: "$f" && `+
+		`runuser -u live -- env -i HOME=/var/home/live PATH=/usr/bin:/bin bash -i -l -c 'echo "rc=$CONSTRUCT_RC"' 2>/dev/null; `+
+		`if [ -e /tmp/bashrc.saved ]; then mv /tmp/bashrc.saved "$f"; else rm -f "$f"; fi`, "")
+	r.add("a login shell reads ~/.bashrc", err == nil && strings.Contains(login, "rc=read"), oneLine(login)+errText(err))
 	// Flathub is a static remote (usr/share/flatpak/remotes.d), added the first time flatpak
 	// looks; Chrome is installed as a person does, when asked for.
 	chrome, err := g.run(`timeout 900 flatpak install --system --noninteractive -y flathub com.google.Chrome >/dev/null 2>&1 && flatpak info --system com.google.Chrome | grep -m1 Ref:`, "")
