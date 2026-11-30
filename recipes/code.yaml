@@ -6,7 +6,7 @@
 package:
   name: code
   version: 1.148.0
-  epoch: 0
+  epoch: 1
   description: Visual Studio Code, Microsoft's build
   copyright:
     - license: LicenseRef-Microsoft-VSCode
@@ -96,6 +96,29 @@ pipeline:
       Categories=Utility;TextEditor;Development;IDE;
       MimeType=x-scheme-handler/vscode;
       Keywords=vscode;
+      EOF
+      # Defaults a person's settings override, from a built-in extension as construct-theme gives
+      # the theme's. Code 1.148 draws the account's Sign In in the title bar beside the Copilot
+      # panel's own, and its welcome page promotes the Agents window with a "New" badge: three
+      # solid accents where the desktop allows one primary action per view (the harness's
+      # code-workbench). The panel's Sign In stays, the one place signing in does something.
+      install -Dm644 /dev/stdin ${{targets.destdir}}/usr/share/code/resources/app/extensions/construct-defaults/package.json <<'EOF'
+      {
+        "name": "construct-defaults",
+        "displayName": "CONSTRUCT defaults",
+        "description": "The desktop's defaults for Code",
+        "version": "1.0.0",
+        "publisher": "construct",
+        "license": "MIT",
+        "engines": {"vscode": "^1.100.0"},
+        "contributes": {
+          "configurationDefaults": {
+            "chat.titleBar.signIn.enabled": false,
+            "chat.welcomePage.agentsWindowSectionStyle": "none",
+            "chat.welcomePage.agentsWindowGraphic": "none"
+          }
+        }
+      }
       EOF
       test -x ${{targets.destdir}}/usr/share/code/code
       test "$(grep -c '^Exec=env CLR_OPENSSL_VERSION_OVERRIDE=4 ' ${{targets.destdir}}/usr/share/applications/code*.desktop | awk -F: '{n+=$2} END {print n}')" = 3
