@@ -39,8 +39,8 @@ contents:
     - cryptsetup=2.8.9-r0
     - curl=8.23.0-r4
     - cyrus-sasl-heimdal-libs=2.1.28-r59
-    - dbus=1.16.4-r0
-    - dbus-libs=1.16.4-r0
+    - dbus=1.16.4-r1
+    - dbus-libs=1.16.4-r1
     - e2fsprogs=1.47.4-r6
     - e2fsprogs-libs=1.47.4-r6
     - fontconfig-config=2.18.4-r0

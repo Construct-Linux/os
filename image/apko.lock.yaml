@@ -380,9 +380,9 @@ contents:
     - curl-doc=8.23.0-r4
     - cyrus-sasl-heimdal-libs=2.1.28-r59
     - db=2026.10.8-r2
-    - dbus=1.16.4-r0
-    - dbus-doc=1.16.4-r0
-    - dbus-libs=1.16.4-r0
+    - dbus=1.16.4-r1
+    - dbus-doc=1.16.4-r1
+    - dbus-libs=1.16.4-r1
     - dmidecode=3.7-r5
     - dmidecode-doc=3.7-r5
     - docbook-xml=4.5-r10
@@ -917,8 +917,8 @@ contents:
     - libxkbcommon=1.13.2-r5
     - libxkbcommon-doc=1.13.2-r5
     - libxkbfile=1.2.0-r6
-    - libxml2-16=2.15.4-r5
-    - libxml2-utils=2.15.4-r5
+    - libxml2-16=2.15.4-r6
+    - libxml2-utils=2.15.4-r6
     - libxrandr=1.5.5-r8
     - libxrender-dev=0.9.13-r2
     - libxrender1=0.9.13-r2
@@ -1096,8 +1096,8 @@ contents:
     - util-linux-misc=2.42.4-r3
     - util-linux-su=2.42.4-r3
     - util-macros=1.20.2-r6
-    - vim=9.2.1428-r0
-    - vim-doc=9.2.1428-r0
+    - vim=9.2.1434-r0
+    - vim-doc=9.2.1434-r0
     - vulkan-loader=1.4.369-r0
     - vulkan-loader-libs=1.4.369-r0
     - wayland-libs-client=1.26.0-r4
