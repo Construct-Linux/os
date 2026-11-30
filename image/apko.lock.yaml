@@ -58,7 +58,7 @@ contents:
     - folks-lang=0.15.12-r0
     - fprintd=1.94.5-r1
     - fprintd-lang=1.94.5-r1
-    - freerdp-3-libs=3.33.1-r1
+    - freerdp-3-libs=3.34.0-r1
     - fwupd=2.1.9-r0
     - fwupd-lang=2.1.9-r0
     - gcr=3.41.2-r0
