@@ -19,13 +19,13 @@ const (
 	keydProbeOut   = "/run/user/1000/construct-test/keyd.txt"
 )
 
-// keyd checks Super with a letter does what etc/keyd/default.conf says, through everything a key
+// keyd checks Super with C, V and X do what etc/keyd/default.conf says, through everything a key
 // goes through: QEMU's keyboard, the kernel, keyd's virtual keyboard, Mutter and GTK. A field
 // starts empty with "k" on the clipboard and "p" on the primary selection: Super+V pastes the
-// clipboard's, j is typed, Super+A and Super+C copy
-// "kj", End and Super+V make "kjkj", Super+A and Super+X cut it all, m is typed and Super+V pastes
-// the cut. Only all four working leave "mkjkj": a cut that did not cut pastes "kj". And Super,
-// pressed with a letter each time, never opened the overview.
+// clipboard's, j is typed, Ctrl+A and Super+C copy "kj", End and Super+V make "kjkj", Ctrl+A and
+// Super+X cut it all, m is typed and Super+V pastes the cut. Only all three working leave
+// "mkjkj": a cut that did not cut pastes "kj". And Super, pressed with a letter each time, never
+// opened the overview.
 func (r *report) keyd(v *qemu.VM, g *guest) {
 	active, _ := g.run(`systemctl is-active keyd.service`, "")
 	if strings.TrimSpace(active) != "active" {
@@ -55,11 +55,11 @@ func (r *report) keyd(v *qemu.VM, g *guest) {
 	}
 	step("meta_l", "v")
 	step("j")
-	step("meta_l", "a")
+	step("ctrl", "a")
 	step("meta_l", "c")
 	step("end")
 	step("meta_l", "v")
-	step("meta_l", "a")
+	step("ctrl", "a")
 	step("meta_l", "x")
 	step("m")
 	step("meta_l", "v")
@@ -67,37 +67,29 @@ func (r *report) keyd(v *qemu.VM, g *guest) {
 	_ = g.evalJSON(`return String(Main.overview.visible);`, &overview)
 	var got string
 	until(60*time.Second, time.Second, func() bool { got, err = g.run(`cat `+keydProbeOut, ""); return err == nil })
-	r.add("keyd: Super+V, A, C, X", got == "mkjkj" && overview == "false",
+	r.add("keyd: Super+V, C, X", got == "mkjkj" && overview == "false",
 		fmt.Sprintf("the field held %q, want \"mkjkj\"; overview open %s", got, overview)+errText(err))
 	r.terminalPaste(v, g)
-	// The letters keyd sends as plain keys reach the focused application as the chord it binds
-	// (usr/share/construct/keys.json, the keys extension): Super+T, W and R to a window posing as
-	// Files are Ctrl+T, Ctrl+W and Ctrl+R; to one posing as Ghostty, Ctrl+Shift+T and
-	// Ctrl+Shift+W, and nothing for R, which is the shell's own history search.
-	for _, c := range []struct{ pose, want string }{
-		{"org.gnome.Nautilus", "ctrl+t\nctrl+w\nctrl+r"},
-		{"com.mitchellh.ghostty", "ctrl+shift+t\nctrl+shift+w"},
-	} {
-		_, _ = g.run(`rm -f `+keydProbeOut, "")
-		if _, err := g.eval(`GLib.spawn_command_line_async("/usr/lib/construct-test/keyd-probe.py ` + c.pose + `"); true`); err != nil {
-			r.add("keys: "+c.pose, false, "the probe: "+err.Error())
-			continue
-		}
-		if !until(20*time.Second, time.Second, func() bool {
-			var has string
-			_ = g.evalJSON(`return global.get_window_actors().map(a => a.meta_window).filter(w => w.get_title() === "`+keydProbeTitle+`").map(w => (Main.activateWindow(w), w.has_focus())).some(Boolean) ? "true" : "false";`, &has)
-			return has == "true"
-		}) {
-			r.add("keys: "+c.pose, false, "the probe's window never had the focus")
-			continue
-		}
-		step("meta_l", "t")
-		step("meta_l", "w")
-		step("meta_l", "r")
-		var got string
-		until(60*time.Second, time.Second, func() bool { got, err = g.run(`cat `+keydProbeOut, ""); return err == nil })
-		r.add("keys: "+c.pose, strings.TrimSpace(got) == c.want, fmt.Sprintf("the window got %q, want %q", strings.TrimSpace(got), c.want)+errText(err))
+	// Every other Super chord is GNOME's: keyd lets Super+T and Super+W through as they are, and
+	// an application sees them so, not as Ctrl+T and Ctrl+W.
+	_, _ = g.run(`rm -f `+keydProbeOut, "")
+	if _, err := g.eval(`GLib.spawn_command_line_async("/usr/lib/construct-test/keyd-probe.py chords"); true`); err != nil {
+		r.add("keyd: Super+T, W", false, "the probe: "+err.Error())
+		return
 	}
+	if !until(20*time.Second, time.Second, func() bool {
+		var has string
+		_ = g.evalJSON(`return global.get_window_actors().map(a => a.meta_window).filter(w => w.get_title() === "`+keydProbeTitle+`").map(w => (Main.activateWindow(w), w.has_focus())).some(Boolean) ? "true" : "false";`, &has)
+		return has == "true"
+	}) {
+		r.add("keyd: Super+T, W", false, "the probe's window never had the focus")
+		return
+	}
+	step("meta_l", "t")
+	step("meta_l", "w")
+	until(60*time.Second, time.Second, func() bool { got, err = g.run(`cat `+keydProbeOut, ""); return err == nil })
+	r.add("keyd: Super+T, W", strings.TrimSpace(got) == "super+t\nsuper+w", fmt.Sprintf("the window got %q, want \"super+t\\nsuper+w\"", strings.TrimSpace(got))+errText(err))
+	r.filesKeys(v, g)
 }
 
 // usbStick plugs a stick into the running session as a person does: udisks sees it, GNOME mounts
@@ -299,4 +291,68 @@ func (r *report) terminalPaste(v *qemu.VM, g *guest) {
 	clip := strings.Contains(got, hex.EncodeToString([]byte(seedClip)))
 	prim := strings.Contains(got, hex.EncodeToString([]byte(seedPrim)))
 	r.add("Super+V in the terminal", clip && !prim, fmt.Sprintf("Ghostty pasted the clipboard: %v, the primary selection: %v", clip, prim))
+}
+
+// filesKeys checks Super+X, C and V in Files, whose clipboard holds files rather than text. A file
+// cut with Super+X in one folder and pasted with Super+V in another moves; Shift+Delete, which keyd
+// once sent for Super+X, would have opened Files' dialog for deleting it permanently and moved
+// nothing. Copied back with Super+C and Super+V, it is in both.
+func (r *report) filesKeys(v *qemu.VM, g *guest) {
+	const home, from, to = "/var/home/live", "construct-keys-from", "construct-keys-to"
+	const file = "moved.txt"
+	key := func(keys ...string) {
+		_ = v.Key(keys...)
+		time.Sleep(time.Second)
+	}
+	focus := func(title string) bool {
+		return until(20*time.Second, time.Second, func() bool {
+			var has string
+			_ = g.evalJSON(`return global.get_window_actors().map(a => a.meta_window).filter(w => w.get_title() === "`+title+`").map(w => (Main.activateWindow(w), w.has_focus())).some(Boolean) ? "true" : "false";`, &has)
+			return has == "true"
+		})
+	}
+	where := func() string {
+		out, _ := g.run(`cd `+home+` && ls `+from+` `+to+` 2>&1 | tr '\n' ' '`, "")
+		return strings.TrimSpace(out)
+	}
+	defer func() {
+		g.quitApp("org.gnome.Nautilus.desktop")
+		_, _ = g.run(`rm -rf `+home+`/`+from+` `+home+`/`+to, "")
+	}()
+	if _, err := g.run(`cd `+home+` && rm -rf `+from+` `+to+` && mkdir `+from+` `+to+` && echo moved > `+from+`/`+file+` && chown -R live: `+from+` `+to, ""); err != nil {
+		r.add("Files: Super+X, V", false, err.Error())
+		return
+	}
+	_, _ = g.eval(`GLib.spawn_command_line_async("nautilus --new-window --select ` + home + `/` + from + `/` + file + `"); true`)
+	if !focus(from) {
+		r.add("Files: Super+X, V", false, "the window on "+from+" never had the focus")
+		return
+	}
+	key("meta_l", "x")
+	_, _ = g.eval(`GLib.spawn_command_line_async("nautilus --new-window ` + home + `/` + to + `"); true`)
+	if !focus(to) {
+		r.add("Files: Super+X, V", false, "the window on "+to+" never had the focus")
+		return
+	}
+	key("meta_l", "v")
+	moved := until(10*time.Second, time.Second, func() bool {
+		_, err := g.run(`test -e `+home+`/`+to+`/`+file+` && ! test -e `+home+`/`+from+`/`+file, "")
+		return err == nil
+	})
+	r.add("Files: Super+X, V", moved, "a file cut in one folder and pasted in another: "+where())
+	if !moved {
+		return
+	}
+	key("ctrl", "a")
+	key("meta_l", "c")
+	if !focus(from) {
+		r.add("Files: Super+C, V", false, "the window on "+from+" never had the focus again")
+		return
+	}
+	key("meta_l", "v")
+	copied := until(10*time.Second, time.Second, func() bool {
+		_, err := g.run(`test -e `+home+`/`+to+`/`+file+` && test -e `+home+`/`+from+`/`+file, "")
+		return err == nil
+	})
+	r.add("Files: Super+C, V", copied, "the file copied back: "+where())
 }

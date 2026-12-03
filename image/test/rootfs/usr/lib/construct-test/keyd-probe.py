@@ -13,19 +13,18 @@ from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 TITLE = "construct-keyd-probe"
 OUT = "/run/user/1000/construct-test/keyd.txt"
 SECONDS = 40
-# With an application id as the argument the probe poses as that application (the shell's keys
-# extension sends a terminal Ctrl+Shift with the letter, others Ctrl), and writes the chords its
-# window received, one a line - "ctrl+shift+t" - instead of the field's text.
-POSE = sys.argv[1] if len(sys.argv) > 1 else ""
+# With "chords" as the argument it writes the chords its window received, one a line -
+# "super+t" - instead of the field's text.
+CHORDS = sys.argv[1:] == ["chords"]
 
-app = Gtk.Application(application_id=POSE or "io.github.construct_linux.KeydProbe")
+app = Gtk.Application(application_id="io.github.construct_linux.KeydProbe")
 
 
 def activate(app):
     entry = Gtk.Entry()
     win = Gtk.ApplicationWindow(application=app, title=TITLE, child=entry, default_width=400)
     chords = []
-    if POSE:
+    if CHORDS:
         def pressed(_controller, keyval, _keycode, state):
             name = Gdk.keyval_name(keyval) or ""
             if name in ("Control_L", "Shift_L", "Alt_L", "Super_L", "Control_R", "Shift_R"):
@@ -44,7 +43,7 @@ def activate(app):
     def done():
         os.makedirs(os.path.dirname(OUT), exist_ok=True)
         with open(OUT, "w") as f:
-            f.write("\n".join(chords) if POSE else entry.get_text())
+            f.write("\n".join(chords) if CHORDS else entry.get_text())
         app.quit()
 
     GLib.timeout_add_seconds(SECONDS, done)

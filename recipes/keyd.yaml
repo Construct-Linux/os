@@ -1,5 +1,5 @@
 # keyd remaps keys below every application, from the kernel's input devices to a uinput keyboard
-# of its own: Super+C, V, X and the rest act as copy, paste, cut (/etc/keyd/default.conf). GNOME
+# of its own: Super+C, V and X copy, paste and cut (/etc/keyd/default.conf). GNOME
 # cannot do it - each application binds Ctrl+C itself, and Mutter remaps nothing. Wolfi has no
 # keyd. keyd-application-mapper is left out: it rebinds keys over keyd's socket, the path by which
 # a binding could reach command(), which runs a shell as root (the unit allows no exec anyway).

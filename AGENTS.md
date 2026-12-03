@@ -83,15 +83,16 @@ falling back from a release that does not come up.
   every digest for `url-file` sources only; a `regular-file` source is written unchecked. A stick
   is read as `file:///run/construct/update`, the CDN as https. Transfers are generated
   (`cmd/image/transfers.go`), never hand-written.
-- **Super with a letter is one table**, `usr/share/construct/keys.json`: keyd (`etc/keyd/default.conf`,
-  held to the table by `go test ./cmd/image`) swallows Super and sends copy, paste and cut as the
-  Insert chords every application takes, and each other letter as F13 to F24, which xkb knows as
-  such only through `etc/xkb/rules/evdev` (xkeyboard-config's `fkeys(basic_13-24)` under every
-  layout and option); the shell's `keys` extension turns those into the chord the focused
-  application binds (Ctrl, or Ctrl+Shift in a terminal), and `construct-keys` (Super+K) shows the
-  table. keyd sees no window and the shell cannot send a chord cleanly while Super is held, which
-  is why the two share the work; keyd's socket stays closed to the session (recipes/keyd).
-  `task test` presses the letters in windows posing as Files and as Ghostty.
+- **Super copies, pastes and cuts, and nothing else of Super is ours.** keyd (`etc/keyd/default.conf`)
+  sends Super+C, V and X as Ctrl+Insert, Shift+Insert and Ctrl+X, which every application takes
+  for the clipboard without knowing which application it is: keyd sees no window, and a table of
+  what Ctrl+letter means per application grows with every application (#107). Where an
+  application binds those chords otherwise, its recipe fixes it (Ghostty's Shift+Insert, Code's
+  terminal), never a table. `usr/share/construct/keys.json` lists the three and what the shell
+  binds; `go test ./cmd/image` holds keyd's file to it, and `construct-keys` (Super+K) shows it.
+  keyd's socket stays closed to the session (recipes/keyd). `task test` pastes with Super+V in a
+  GTK field and in Ghostty with different text on the clipboard and the primary selection, and
+  moves and copies a file in Files with Super+X, C and V.
 - **Nothing reaches the machine that it did not ask for.** The firewall
   (`usr/lib/construct/firewall.nft`, before any network) drops what comes in but replies, what
   IPv4/IPv6, DHCP and mDNS need, the containers' bridges, Tailscale, and SSH when a person turned it

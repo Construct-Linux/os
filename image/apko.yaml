@@ -103,7 +103,7 @@ contents:
     - pciutils
     - usbutils
     - dmidecode
-    # Super+C, V, X and the rest as copy, paste, cut (recipes/keyd, etc/keyd/default.conf).
+    # Super+C, V and X as copy, paste and cut (recipes/keyd, etc/keyd/default.conf).
     - keyd
     - bluez
     - polkit

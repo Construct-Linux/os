@@ -1,7 +1,7 @@
 #!/usr/bin/python3
-# Keyboard shortcuts: the table of Super with a letter (usr/share/construct/keys.json), as keyd and
-# the shell's keys extension apply it, shown per application. A viewer only: the table is the
-# image's, and go test ./cmd/image keeps keyd's file to it.
+# Keyboard shortcuts: what Super does (usr/share/construct/keys.json), with copy, paste and cut as
+# keyd sends them and the rest as the shell binds it. A viewer only: the table is the image's, and
+# go test ./cmd/image keeps keyd's file to it.
 import gettext
 import json
 import sys
@@ -42,16 +42,10 @@ class Page:
 
 def pages(table):
     everywhere = [(key_label(e["key"]), e["does"], chord_label(e["sends"])) for e in table["everywhere"]]
-    default = [(key_label(e["key"]), e["does"], chord_label(e["sends"])) for e in table["default"]]
-    result = [
+    return [
         Page(_("Everywhere"), _("Super with the letter, in every application, the console and the login screen"), everywhere),
-        Page(_("Most applications"), _("Super with the letter, where the application binds Ctrl with it"), default),
+        Page(_("The shell"), _("Super on its own, and with what the shell binds"), [(e["key"], e["does"], "") for e in table["shell"]]),
     ]
-    for app in table["apps"].values():
-        rows = [(key_label(e["key"]), e["does"], chord_label(e["sends"])) for e in app["keys"]]
-        result.append(Page(app["name"], _("Super with the letter, as this application binds it"), everywhere + rows))
-    result.append(Page(_("The shell"), _("Super on its own, and with what the shell keeps"), [(e["key"], e["does"], "") for e in table["shell"]]))
-    return result
 
 
 class KeysWindow(Adw.ApplicationWindow):

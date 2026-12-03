@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Keyboard Shortcuts
-Comment=Super with a letter, the same in every application
+Comment=Copy, paste and cut with Super, and what Super does in the shell
 Icon=input-keyboard-symbolic
 Exec=construct-keys
 Categories=Settings;System;
