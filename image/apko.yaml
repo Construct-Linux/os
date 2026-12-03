@@ -124,11 +124,10 @@ contents:
     - gnome-settings-daemon
     - gnome-control-center
     - xdg-desktop-portal-gnome
-    # The default terminal: Ghostty, by xdg-terminal-exec (etc/xdg/xdg-terminals.list). Ptyxis
-    # stays for its profile into the Wolfi container.
+    # The terminal: Ghostty, by xdg-terminal-exec (etc/xdg/xdg-terminals.list), and into the Wolfi
+    # container by its own entry (io.github.construct_linux.Wolfi.desktop).
     - ghostty
     - xdg-terminal-exec
-    - ptyxis
     - xwayland
     # at-spi2-core's Xwayland hook (etc/xdg/Xwayland-session.d/00-at-spi) hands X11 clients the
     # accessibility bus through it.
@@ -184,7 +183,7 @@ contents:
     - gnome-disk-utility
     - gnome-system-monitor
     # GNOME 51's core apps (gnome-build-meta's meta-gnome-core-apps), but those that need
-    # WebKitGTK (Web, Help) or SANE (Document Scanner), and Console (Ptyxis is the terminal).
+    # WebKitGTK (Web, Help) or SANE (Document Scanner), and Console (Ghostty is the terminal).
     - showtime
     - decibels
     - gnome-music
@@ -509,14 +508,12 @@ contents:
     - popt-lang
     - fprintd-lang
     - ghostty-lang
-    - ptyxis-lang
     - shared-mime-info-lang
     - showtime-lang
     - snapshot-lang
     - tinysparql-lang
     - totem-pl-parser-lang
     - udisks2-lang
-    - vte3-lang
     - xdg-user-dirs-lang
 
 accounts:

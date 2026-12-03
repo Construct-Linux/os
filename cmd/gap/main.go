@@ -40,7 +40,7 @@ var plumbing = []string{
 // plumbing.
 var desktop = append([]string{
 	"gdm", "gnome-shell", "gnome-session", "gnome-settings-daemon", "gnome-control-center",
-	"nautilus", "ptyxis", "xdg-desktop-portal-gnome", "gnome-keyring", "gvfs",
+	"nautilus", "xdg-desktop-portal-gnome", "gnome-keyring", "gvfs",
 }, plumbing...)
 
 // replaced are Alpine packages Wolfi answers with another: Alpine runs OpenRC and elogind

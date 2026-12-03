@@ -74,9 +74,6 @@ var shortcutTargets = []shortcutTarget{
 	{name: "Ghostty", app: "com.mitchellh.ghostty.desktop", mark: "construct-tty-ghostty",
 		out:   "/run/user/1000/construct-test/tty-ghostty.txt",
 		spawn: "ghostty -e " + ttyProbe + " /run/user/1000/construct-test/tty-ghostty.txt construct-tty-ghostty"},
-	{name: "Ptyxis", app: "org.gnome.Ptyxis.desktop", mark: "construct-tty-ptyxis",
-		out:   "/run/user/1000/construct-test/tty-ptyxis.txt",
-		spawn: "ptyxis --new-window -x '" + ttyProbe + " /run/user/1000/construct-test/tty-ptyxis.txt construct-tty-ptyxis'"},
 	{name: "Firefox", app: "firefox.desktop", mark: `"probe":"web"`,
 		spawn: "firefox --new-window file:///usr/lib/construct-test/key-probe.html"},
 }
@@ -106,7 +103,7 @@ const (
 )
 
 // shortcuts measures what each Super and Ctrl chord does in each kind of application the image
-// carries - GTK 4, two terminals (Ghostty, and VTE's Ptyxis) and a browser - through everything a
+// carries - GTK 4, the terminal (Ghostty) and a browser - through everything a
 // key goes through: QEMU's keyboard, the kernel, keyd, Mutter and the toolkit. It is a
 // measurement, not a check: shortcuts.txt is the matrix, a row per chord with what keyd sends and
 // what GNOME binds it to, and shortcuts.json the same cells for a later run to compare.
@@ -302,8 +299,7 @@ func pressChord(v *qemu.VM, g *guest, t shortcutTarget, c shortcutChord, seq int
 		time.Sleep(time.Second)
 	}
 	// A tab the chord opened or reopened is closed by the application's own close-tab chord, which
-	// keyd does not touch, until the probe's is the window's again: Ptyxis keeps a tab whose shell
-	// has gone.
+	// keyd does not touch, until the probe's is the window's again.
 	closeTab := []string{"ctrl", "w"}
 	if tty {
 		closeTab = []string{"ctrl", "shift", "w"}

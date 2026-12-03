@@ -15,7 +15,7 @@ proved itself there. It is built for one person's laptop at a time, not yet for 
 rough edges, and say where they are.
 
 - **GNOME 51** on Wayland, with GNOME's core apps (Files, Text Editor, Calendar, Maps, Software,
-  Papers, ...), Firefox, Ptyxis and Ghostty, and Flatpak with Flathub, where Chrome comes from.
+  Papers, ...), Firefox, Ghostty, and Flatpak with Flathub, where Chrome comes from.
   For work: Docker and containerd, VS Code (Microsoft's build, under its license), gcc, make and
   git, Tailscale (Trayscale puts it in the tray when opened), CUPS, OpenSSH.
 - **Its own look**: Orchis in Construct's colours for the shell, GTK 3 and libadwaita apps alike,

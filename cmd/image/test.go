@@ -29,7 +29,8 @@ type app struct {
 // window, and leave no core dump behind.
 var apps = []app{
 	{"com.mitchellh.ghostty.desktop", 20 * time.Second},
-	{"org.gnome.Ptyxis.desktop", 20 * time.Second},
+	// Ghostty in the Wolfi container, which systemChecks made before.
+	{"io.github.construct_linux.Wolfi.desktop", 20 * time.Second},
 	{"code.desktop", 40 * time.Second},
 	{"org.gnome.Settings.desktop", 30 * time.Second},
 	{"org.gnome.Nautilus.desktop", 30 * time.Second},
@@ -251,6 +252,12 @@ func (r *report) appsAndPanels(g *guest, l *lf, want map[string]bool) {
 		time.Sleep(5 * time.Second)
 		l.shot(appView(a.id), nil)
 		l.app(a.id, strings.TrimSuffix(a.id, ".desktop"))
+		// Ghostty asks before closing a window unless its shell integration says the shell is at
+		// its prompt, and the container's shell runs without it: the window closes as its
+		// program ends.
+		if a.id == "io.github.construct_linux.Wolfi.desktop" {
+			_, _ = g.run(`pkill -HUP -u live -f 'distrobox(-| )enter wolfi'; true`, "")
+		}
 		r.add(a.id+" quit", g.quitApp(a.id), "its windows gone, so it covers no view after")
 		// A shell dialog an app left open - the camera permission Snapshot asks for - outlives the
 		// app and would cover every screenshot after it.
@@ -473,7 +480,7 @@ func (r *report) systemChecks(g *guest) {
 	// asks in the service its socket starts.
 	suid, err := g.run(`find / -xdev -type f -perm /6000 | sort | tr '\n' ' '; systemctl is-enabled polkit-agent-helper.socket`, "")
 	r.add("setuid programs", err == nil && strings.Join(strings.Fields(suid), " ") == setuidOnRoot()+" enabled", oneLine(suid)+errText(err))
-	// The Wolfi container Ptyxis's Wolfi profile enters: made on Docker, apk inside it, and the
+	// The Wolfi container its entry in the app grid enters: made on Docker, apk inside it, and the
 	// cloud CLIs distrobox.conf installs into it.
 	box, err := g.run(`cd /tmp && `+asLive+`timeout 900 distrobox create --yes >/dev/null 2>&1 && `+asLive+`timeout 600 distrobox enter wolfi -- sh -c 'apk --version; aws --version; gcloud --version | head -1; test -s /usr/share/terminfo/x/xterm-ghostty && echo ghostty-terminfo' 2>&1 | tail -4`, "")
 	r.add("wolfi container", err == nil && strings.Contains(box, "apk-tools") && strings.Contains(box, "aws-cli/2.") && strings.Contains(box, "Google Cloud SDK") && strings.Contains(box, "ghostty-terminfo"), oneLine(box)+errText(err))

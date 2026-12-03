@@ -1894,7 +1894,9 @@ func (l *lf) guestFiles() {
 	parsed, _ := strconv.Atoi(strings.TrimSpace(code))
 	// package.json and the two themes, dark and light.
 	l.check("vscode", "construct-theme", err == nil && parsed >= 3, "JSON files that parse: "+oneLine(code)+errText(err))
+	// A distrobox entry is one distrobox wrote into the home, whose icon it fetched from GitHub
+	// (etc/distrobox/distrobox.conf); the image's own Wolfi entry is in /usr.
 	entries, err := l.g.run(`for f in /usr/share/applications/*.desktop /var/lib/flatpak/exports/share/applications/*.desktop /var/home/live/.local/share/applications/*.desktop; do `+
-		`[ -f "$f" ] || continue; grep -qE '^(NoDisplay|Hidden)=true' "$f" && continue; grep -q '^Icon=/' "$f" && echo "icon:$f"; case "$f" in *[Ww]olfi*.desktop) echo "wolfi:$f";; esac; done; true`, "")
+		`[ -f "$f" ] || continue; grep -qE '^(NoDisplay|Hidden)=true' "$f" && continue; grep -q '^Icon=/' "$f" && echo "icon:$f"; case "$f" in /var/home/*[Ww]olfi*.desktop) echo "wolfi:$f";; esac; done; true`, "")
 	l.check("entries", "icons and wolfi", err == nil && strings.TrimSpace(entries) == "", "absolute Icon= or a distrobox entry: "+oneLine(entries)+errText(err))
 }

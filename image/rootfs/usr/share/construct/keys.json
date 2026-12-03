@@ -37,8 +37,8 @@
         {"key": "o", "does": "Nothing", "sends": ""}
       ]
     },
-    "org.gnome.Ptyxis.desktop": {
-      "name": "Ptyxis",
+    "io.github.construct_linux.Wolfi.desktop": {
+      "name": "Ghostty in the Wolfi container",
       "keys": [
         {"key": "a", "does": "Select all", "sends": "<Control><Shift>a"},
         {"key": "f", "does": "Find", "sends": "<Control><Shift>f"},

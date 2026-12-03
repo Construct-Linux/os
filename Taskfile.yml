@@ -195,7 +195,7 @@ tasks:
         '_output/bin/image disk {{.CLI_ARGS}}; rc=$?; chown -R {{.UID}}:{{.UID}} _output/disk _output/disk.raw _output/root.tar; exit $rc'
 
   test:
-    desc: "Build the test disk and drive the session: every app and Settings panel, failed units, core dumps (task test -- -only org.gnome.Ptyxis.desktop)."
+    desc: "Build the test disk and drive the session: every app and Settings panel, failed units, core dumps (task test -- -only com.mitchellh.ghostty.desktop)."
     cmds:
       - task: disk
         vars: {CLI_ARGS: -test}

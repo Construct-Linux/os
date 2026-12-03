@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Wolfi
+Comment=A terminal in the Wolfi container, where apk installs languages and tools
+Icon=toolbox
+Exec=ghostty --class=io.github.construct_linux.Wolfi -e distrobox enter wolfi
+StartupWMClass=io.github.construct_linux.Wolfi
+Categories=System;Development;
+Keywords=container;distrobox;apk;shell;
+StartupNotify=true
