@@ -14,7 +14,8 @@
 package:
   name: systemd
   version: "262.2"
-  epoch: 2
+  # Above Wolfi's 262.2-r3, a rebuild of its man pages.
+  epoch: 4
   description: The systemd System and Service Manager
   copyright:
     - license: LGPL-2.1-or-later AND GPL-2.0-or-later
