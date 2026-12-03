@@ -6,7 +6,7 @@
 package:
   name: code
   version: 1.148.0
-  epoch: 1
+  epoch: 2
   description: Visual Studio Code, Microsoft's build
   copyright:
     - license: LicenseRef-Microsoft-VSCode
@@ -102,6 +102,9 @@ pipeline:
       # panel's own, and its welcome page promotes the Agents window with a "New" badge: three
       # solid accents where the desktop allows one primary action per view (the harness's
       # code-workbench). The panel's Sign In stays, the one place signing in does something.
+      # Its keybindings are what keyd sends for Super+C and Super+V (etc/keyd/default.conf): the
+      # terminal pastes the primary selection on Shift+Insert, and on Linux Code binds Ctrl+Insert
+      # to nothing, leaving the copy to Chromium's own handling of the key.
       install -Dm644 /dev/stdin ${{targets.destdir}}/usr/share/code/resources/app/extensions/construct-defaults/package.json <<'EOF'
       {
         "name": "construct-defaults",
@@ -116,7 +119,12 @@ pipeline:
             "chat.titleBar.signIn.enabled": false,
             "chat.welcomePage.agentsWindowSectionStyle": "none",
             "chat.welcomePage.agentsWindowGraphic": "none"
-          }
+          },
+          "keybindings": [
+            {"key": "ctrl+insert", "command": "editor.action.clipboardCopyAction", "when": "editorTextFocus"},
+            {"key": "ctrl+insert", "command": "workbench.action.terminal.copySelection", "when": "terminalFocus && terminalTextSelected"},
+            {"key": "shift+insert", "command": "workbench.action.terminal.paste", "when": "terminalFocus"}
+          ]
         }
       }
       EOF

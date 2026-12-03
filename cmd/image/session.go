@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -20,7 +21,8 @@ const (
 
 // keyd checks Super with a letter does what etc/keyd/default.conf says, through everything a key
 // goes through: QEMU's keyboard, the kernel, keyd's virtual keyboard, Mutter and GTK. A field
-// starts empty with "k" on the clipboard: Super+V pastes it, j is typed, Super+A and Super+C copy
+// starts empty with "k" on the clipboard and "p" on the primary selection: Super+V pastes the
+// clipboard's, j is typed, Super+A and Super+C copy
 // "kj", End and Super+V make "kjkj", Super+A and Super+X cut it all, m is typed and Super+V pastes
 // the cut. Only all four working leave "mkjkj": a cut that did not cut pastes "kj". And Super,
 // pressed with a letter each time, never opened the overview.
@@ -32,6 +34,7 @@ func (r *report) keyd(v *qemu.VM, g *guest) {
 	}
 	_, _ = g.run(`rm -f `+keydProbeOut, "")
 	_, err := g.eval(`const St = imports.gi.St; St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, "k"); ` +
+		`St.Clipboard.get_default().set_text(St.ClipboardType.PRIMARY, "p"); ` +
 		`GLib.spawn_command_line_async("/usr/lib/construct-test/keyd-probe.py"); true`)
 	if err != nil {
 		r.add("keyd", false, "the probe: "+err.Error())
@@ -66,6 +69,7 @@ func (r *report) keyd(v *qemu.VM, g *guest) {
 	until(60*time.Second, time.Second, func() bool { got, err = g.run(`cat `+keydProbeOut, ""); return err == nil })
 	r.add("keyd: Super+V, A, C, X", got == "mkjkj" && overview == "false",
 		fmt.Sprintf("the field held %q, want \"mkjkj\"; overview open %s", got, overview)+errText(err))
+	r.terminalPaste(v, g)
 	// The letters keyd sends as plain keys reach the focused application as the chord it binds
 	// (usr/share/construct/keys.json, the keys extension): Super+T, W and R to a window posing as
 	// Files are Ctrl+T, Ctrl+W and Ctrl+R; to one posing as Ghostty, Ctrl+Shift+T and
@@ -258,4 +262,41 @@ func (r *report) screenReader(g *guest) {
 	_, offErr := g.run(gs+`false; for i in $(seq 20); do `+asLive+`systemctl --user -q is-active orca.service || break; sleep 0.5; done`, "")
 	r.add("the screen reader speaks", err == nil && offErr == nil && strings.HasPrefix(strings.TrimSpace(out), "active") &&
 		strings.Contains(out, "sd_espeak-ng"), oneLine(out)+errText(err)+errText(offErr))
+}
+
+// ttyPaste is where tty-probe.py, in the terminal, writes what reached it.
+const ttyPaste = "/run/user/1000/construct-test/tty-paste.txt"
+
+// terminalPaste checks Super+V pastes the clipboard in the terminal, not the primary selection:
+// keyd sends Shift+Insert, which upstream Ghostty binds to the primary selection on Linux
+// (recipes/ghostty). With "CLIP" on the clipboard and "PRIM" on the primary selection, the program
+// in the terminal reads which one came.
+func (r *report) terminalPaste(v *qemu.VM, g *guest) {
+	const mark = "construct-tty-paste"
+	_, _ = g.run(`rm -f `+ttyPaste, "")
+	if _, err := g.eval(`GLib.spawn_command_line_async("ghostty -e ` + ttyProbe + ` ` + ttyPaste + ` ` + mark + `"); true`); err != nil {
+		r.add("Super+V in the terminal", false, "the probe: "+err.Error())
+		return
+	}
+	if !until(20*time.Second, time.Second, func() bool {
+		var has string
+		_ = g.evalJSON(`return global.get_window_actors().map(a => a.meta_window).filter(w => (w.get_title() || "").includes("`+mark+`")).map(w => (Main.activateWindow(w), w.has_focus())).some(Boolean) ? "true" : "false";`, &has)
+		return has == "true"
+	}) {
+		r.add("Super+V in the terminal", false, "the probe's window never had the focus")
+		return
+	}
+	_, _ = g.eval(`const St = imports.gi.St; const c = St.Clipboard.get_default(); ` +
+		`c.set_text(St.ClipboardType.CLIPBOARD, "` + seedClip + `"); c.set_text(St.ClipboardType.PRIMARY, "` + seedPrim + `"); true`)
+	time.Sleep(500 * time.Millisecond)
+	_ = v.Key("meta_l", "v")
+	var got string
+	until(10*time.Second, 500*time.Millisecond, func() bool {
+		got, _ = g.run(`cat `+ttyPaste, "")
+		return strings.Contains(got, hex.EncodeToString([]byte(seedClip))) || strings.Contains(got, hex.EncodeToString([]byte(seedPrim)))
+	})
+	_, _ = g.run(`pkill -f `+mark+`; true`, "")
+	clip := strings.Contains(got, hex.EncodeToString([]byte(seedClip)))
+	prim := strings.Contains(got, hex.EncodeToString([]byte(seedPrim)))
+	r.add("Super+V in the terminal", clip && !prim, fmt.Sprintf("Ghostty pasted the clipboard: %v, the primary selection: %v", clip, prim))
 }

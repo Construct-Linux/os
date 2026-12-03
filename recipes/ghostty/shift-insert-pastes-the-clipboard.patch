@@ -1,0 +1,24 @@
+construct: Shift+Insert pastes the clipboard on Linux, as it does everywhere else in Ghostty's
+defaults. Upstream binds it to paste_from_clipboard for every non-macOS system, then binds the same
+trigger again to paste_from_selection in its Linux block, and the later one wins: the primary
+selection. keyd sends Super+V as Shift+Insert (etc/keyd/default.conf), the chord every GTK,
+Chromium, Firefox and LibreOffice field pastes the clipboard on, so in the terminal it has to
+mean the same. Ghostty reads no system-wide configuration, only the person's own, which can still
+bind shift+insert=paste_from_selection.
+
+--- a/src/config/Config.zig
++++ b/src/config/Config.zig
+@@ -6758,13 +6758,6 @@
+                 .{ .key = .{ .unicode = 'a' }, .mods = .{ .shift = true, .ctrl = true } },
+                 .{ .select_all = {} },
+             );
+-
+-            // Selection clipboard paste
+-            try self.set.put(
+-                alloc,
+-                .{ .key = .{ .physical = .insert }, .mods = .{ .shift = true } },
+-                .{ .paste_from_selection = {} },
+-            );
+         }
+         {
+             // On macOS we default to super but everywhere else
