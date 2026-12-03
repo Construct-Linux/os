@@ -128,9 +128,9 @@ of a forgotten password. Take the stick out and restart.
 - **Copy, paste and cut with Super, everywhere.** Super+C, V and X copy, paste and cut in every
   application and in the terminal, where Ctrl+C would interrupt. Every other shortcut is the
   application's own, with Ctrl, and Super with any other letter is GNOME's: Super+L locks the
-  screen. Super alone is the overview, Super+number the dock, Super+M the notifications,
-  and Super+K shows the table (*Keyboard Shortcuts* in the app grid). Super+S, W, T and the other
-  letters no longer act as Ctrl. A terminal installed apart from Ghostty pastes the primary
+  screen, Super+A opens the app grid and Super+S quick settings. Super alone is the overview,
+  Super+number the dock, Super+M the notifications, and Super+K shows the table (*Keyboard
+  Shortcuts* in the app grid). Super+S, W, T and the other letters no longer act as Ctrl. A terminal installed apart from Ghostty pastes the primary
   selection on Super+V, not the clipboard.
 - **Firmware the image cannot carry.** A few parts boot only their maker's firmware, licensed to
   the machine's owner and to nobody else: the ThinkPad X9-15p's sensor hub (ambient light,

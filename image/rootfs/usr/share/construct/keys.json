@@ -8,7 +8,14 @@
   "shell": [
     {"key": "Super", "does": "The overview; pressed twice, the app grid"},
     {"key": "1 to 9", "does": "The dock's apps, in order"},
+    {"key": "a", "does": "The app grid"},
+    {"key": "s", "does": "Quick settings"},
     {"key": "m", "does": "Notifications"},
+    {"key": "n", "does": "The newest notification"},
+    {"key": "l", "does": "Lock the screen"},
+    {"key": "h", "does": "Hide the window"},
+    {"key": "p", "does": "Switch displays"},
+    {"key": "o", "does": "Lock the screen's rotation"},
     {"key": "k", "does": "This table"},
     {"key": "Tab", "does": "Switch windows"}
   ]

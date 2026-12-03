@@ -89,6 +89,19 @@ func (r *report) keyd(v *qemu.VM, g *guest) {
 	step("meta_l", "w")
 	until(60*time.Second, time.Second, func() bool { got, err = g.run(`cat `+keydProbeOut, ""); return err == nil })
 	r.add("keyd: Super+T, W", strings.TrimSpace(got) == "super+t\nsuper+w", fmt.Sprintf("the window got %q, want \"super+t\\nsuper+w\"", strings.TrimSpace(got))+errText(err))
+	// GNOME's own Super+A and Super+S: the app grid (the overview's controls past the window
+	// picker, state 2), and quick settings.
+	step("meta_l", "a")
+	time.Sleep(time.Second)
+	var grid string
+	_ = g.evalJSON(`return String(Main.overview.visible && Main.overview._overview.controls._stateAdjustment.value > 1.5);`, &grid)
+	step("esc")
+	step("esc")
+	step("meta_l", "s")
+	var quick string
+	_ = g.evalJSON(`return String(Main.panel.statusArea.quickSettings.menu.isOpen);`, &quick)
+	step("esc")
+	r.add("shell: Super+A, S", grid == "true" && quick == "true", "the app grid open "+grid+", quick settings open "+quick)
 	r.filesKeys(v, g)
 }
 

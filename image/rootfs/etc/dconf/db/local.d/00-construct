@@ -122,10 +122,8 @@ enable-smartcard-authentication=false
 [org/gnome/shell/keybindings]
 show-screenshot-ui=['Print', 'XF86SelectiveScreenshot']
 # keyd takes Super+C, V and X (etc/keyd/default.conf), so the notification list keeps only its
-# Super+M. The app grid is Super pressed twice; Quick Settings is the panel's menu.
+# Super+M.
 toggle-message-tray=['<Super>m']
-toggle-application-view=@as []
-toggle-quick-settings=@as []
 
 # Super+K: the table of what Super does (construct-keys).
 [org/gnome/settings-daemon/plugins/media-keys]
