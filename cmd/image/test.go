@@ -1473,7 +1473,8 @@ func sandboxedOK(out string) bool {
 // sshOnNetworkScript sees, as a machine on the network does - a namespace behind a veth, as the
 // firewall's check, under names of its own since deleting that one's is asynchronous - what the
 // firewall lets through and logs, and sshd.service: off until started, then answering on port 22
-// with the one key, Ed25519. A broadcast and an unasked port come first, so that the log's verdict
+// with ML-KEM and the hybrid ML-DSA-44 with Ed25519 host key to the image's own client, and
+// refusing a client that offers X25519 alone. A broadcast and an unasked port come first, so that the log's verdict
 // on each is about this script's packets. sshd_config's keywords have no case, and OpenSSH's -T has
 // printed them in both.
 const sshOnNetworkScript = `echo enabled=$(systemctl is-enabled sshd.service); ` +
@@ -1490,14 +1491,20 @@ const sshOnNetworkScript = `echo enabled=$(systemctl is-enabled sshd.service); `
 	`systemctl start sshd.service; echo start=$?; ` +
 	`ip netns exec sshtest timeout 5 bash -c 'exec 3<>/dev/tcp/10.99.1.1/22; head -1 <&3'; ` +
 	`echo keys=$(ls /etc/ssh/ssh_host_*_key); ` +
-	`sshd -T | tr A-Z a-z | grep -E '^(hostkeyalgorithms|passwordauthentication) '; ` +
+	`sshd -T | tr A-Z a-z | grep -E '^(kexalgorithms|hostkeyalgorithms|passwordauthentication) '; ` +
+	`ip netns exec sshtest ssh -v -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ` +
+	`nobody@10.99.1.1 true 2>&1 | tr -d '\r' | grep -oE 'kex: algorithm: [^ ]+|Server host key: [^ ]+'; ` +
+	`ip netns exec sshtest ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ` +
+	`-o KexAlgorithms=curve25519-sha256 nobody@10.99.1.1 true 2>&1 | grep -q 'no matching key exchange'; echo classical=$?; ` +
 	`systemctl stop sshd.service; ip netns del sshtest`
 
 // sshOnNetworkOK is the verdict on what sshOnNetworkScript wrote.
 func sshOnNetworkOK(out string) bool {
 	for _, want := range []string{
 		"enabled=disabled\n", "rdp=1\n", "before=7\n", "logged=0\n", "broadcast=1\n", "start=0\n", "SSH-2.0-",
-		"keys=/etc/ssh/ssh_host_ed25519_key\n", "hostkeyalgorithms ssh-ed25519\n", "passwordauthentication no\n",
+		"keys=/etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_mldsa44_ed25519_key\n",
+		"kexalgorithms mlkem768x25519-sha256,", "hostkeyalgorithms ssh-mldsa44-ed25519,ssh-ed25519\n", "passwordauthentication no\n",
+		"kex: algorithm: mlkem768x25519-sha256\n", "Server host key: ssh-mldsa44-ed25519\n", "classical=0\n",
 	} {
 		if !strings.Contains(out, want) {
 			return false

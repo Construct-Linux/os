@@ -50,8 +50,10 @@ falling back from a release that does not come up.
 
 ## Security, which nothing may loosen
 
-- **Approved cryptography only.** Today that is Ed25519 for SSH keys and release signing (`image
-  check-key` refuses another signing key), and RSA-2048 where the firmware and TPM require it: the
+- **Approved cryptography only.** Today that is Ed25519 for release signing (`image check-key`
+  refuses another signing key); for SSH, ML-KEM or sntrup761 hybrids for key agreement and ML-DSA-44
+  with Ed25519 or Ed25519 for keys, the hybrids first, since the NSA's December 2026 advisory puts
+  256-bit curves alone in doubt (`etc/ssh/sshd_config.d/10-construct.conf`); and RSA-2048 where the firmware and TPM require it: the
   PCR key signs kernel images' PCR 11 policies and nothing else; Secure Boot's keys use what UEFI
   verifies. Change this profile only with a documented threat-model, compatibility and migration
   review.
@@ -103,7 +105,8 @@ falling back from a release that does not come up.
   sets). `construct firewall` (internal/firewall) reads all of it and writes a person's rules in
   `/etc/nftables.d`, one file each, never by hand; the session is told of a scan by
   `construct firewall watch` (a user unit). `task test` checks that a network cannot reach a server
-  on every address, that sshd answers only once enabled and with its Ed25519 key alone, the log,
+  on every address, that sshd answers only once enabled, with ML-KEM and its hybrid host key, and
+  refuses X25519 alone, the log,
   a scan held and let go, and a port opened and closed with `construct firewall`.
 - **Nothing runs with more rights than its caller unless the image needs it to.** A setuid or
   setgid program runs its caller's environment, arguments and descriptors as root; elevation is

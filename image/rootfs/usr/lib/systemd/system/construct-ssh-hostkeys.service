@@ -1,8 +1,9 @@
-# The host key every sshd here needs (systemd-ssh-generator's, sshd.service) - Ed25519, the only
-# kind it offers - made on the first boot in /etc/ssh, which the /etc overlay keeps on /var:
-# nothing in the image carries one, so every machine has its own. ssh-keygen -A would make RSA and
-# ECDSA keys too. A key that is not one - empty, after a power cut caught it unwritten - is made
-# again, and a new one is synced before sshd may read it.
+# The host keys every sshd here needs (systemd-ssh-generator's, sshd.service) - ML-DSA-44 with
+# Ed25519 and Ed25519, the only kinds it offers (sshd_config.d/10-construct.conf) - made on the
+# first boot in /etc/ssh, which the /etc overlay keeps on /var: nothing in the image carries one,
+# so every machine has its own. ssh-keygen -A would make RSA and ECDSA keys too. A key that is not
+# one - empty, after a power cut caught it unwritten - is made again, and a new one is synced
+# before sshd may read it. A machine installed with only the Ed25519 key gets the other here.
 [Unit]
 Description=SSH host key
 DefaultDependencies=no
@@ -11,7 +12,7 @@ Before=sockets.target sshd-vsock.socket sshd-unix-local.socket
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'k=/etc/ssh/ssh_host_ed25519_key; ssh-keygen -y -f $k >/dev/null 2>&1 && exit 0; rm -f $k $k.pub; ssh-keygen -q -N "" -t ed25519 -f $k && sync $k $k.pub /etc/ssh'
+ExecStart=/bin/sh -c 'for t in mldsa44-ed25519 ed25519; do k=/etc/ssh/ssh_host_$(echo $t | tr - _)_key; ssh-keygen -y -f $k >/dev/null 2>&1 && continue; rm -f $k $k.pub; ssh-keygen -q -N "" -t $t -f $k && sync $k $k.pub /etc/ssh || exit 1; done'
 
 [Install]
 WantedBy=sysinit.target
