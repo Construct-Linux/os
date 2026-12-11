@@ -29,7 +29,9 @@ type app struct {
 // window, and leave no core dump behind.
 var apps = []app{
 	{"com.mitchellh.ghostty.desktop", 20 * time.Second},
-	// Ghostty in the Wolfi container, which systemChecks made before.
+	// Ghostty in the Wolfi container, which systemChecks made before. Its quit is asked as every
+	// app's: Ghostty closes at the container shell's prompt without asking only when that shell
+	// runs Ghostty's integration (usr/share/construct/distrobox/ghostty.sh).
 	{"io.github.construct_linux.Wolfi.desktop", 20 * time.Second},
 	{"code.desktop", 40 * time.Second},
 	{"org.gnome.Settings.desktop", 30 * time.Second},
@@ -252,12 +254,6 @@ func (r *report) appsAndPanels(g *guest, l *lf, want map[string]bool) {
 		time.Sleep(5 * time.Second)
 		l.shot(appView(a.id), nil)
 		l.app(a.id, strings.TrimSuffix(a.id, ".desktop"))
-		// Ghostty asks before closing a window unless its shell integration says the shell is at
-		// its prompt, and the container's shell runs without it: the window closes as its
-		// program ends.
-		if a.id == "io.github.construct_linux.Wolfi.desktop" {
-			_, _ = g.run(`pkill -HUP -u live -f 'distrobox(-| )enter wolfi'; true`, "")
-		}
 		r.add(a.id+" quit", g.quitApp(a.id), "its windows gone, so it covers no view after")
 		// A shell dialog an app left open - the camera permission Snapshot asks for - outlives the
 		// app and would cover every screenshot after it.
