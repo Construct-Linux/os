@@ -80,7 +80,7 @@ func withStick(m qemu.Machine, dir string) (qemu.Machine, error) {
 // powerOff shuts the guest down as a person does, and waits for QEMU to end: a machine killed
 // mid-write is not the life being tested.
 func powerOff(v *qemu.VM, g *guest) {
-	_, _ = g.run("systemctl poweroff", "")
+	g.shutdown("poweroff")
 	v.Shutdown(3 * time.Minute)
 }
 
