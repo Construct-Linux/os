@@ -117,8 +117,8 @@ contents:
     - gnome-shell=51.1-r1
     - gnome-shell-extension-appindicator=66-r6
     - gnome-shell-extension-appindicator-lang=66-r6
-    - gnome-shell-extension-caffeine=61-r0
-    - gnome-shell-extension-caffeine-lang=61-r0
+    - gnome-shell-extension-caffeine=61-r1
+    - gnome-shell-extension-caffeine-lang=61-r1
     - gnome-shell-extension-clipboard-indicator=72-r1
     - gnome-shell-extension-clipboard-indicator-lang=72-r1
     - gnome-shell-extension-dash-to-panel=74-r9
