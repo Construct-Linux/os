@@ -6,7 +6,7 @@
 # carried: nothing on the desktop uses WebRTC through GStreamer.
 package:
   name: gst-plugins-bad-1.28
-  version: "1.28.9"
+  version: "1.28.10"
   epoch: 1
   description: GStreamer streaming media framework bad plug-ins
   copyright:
@@ -76,7 +76,7 @@ pipeline:
     with:
       repository: https://github.com/GStreamer/gstreamer
       tag: ${{package.version}}
-      expected-commit: 3ced45da096032bdac8e0922faa492a079c3180e
+      expected-commit: fea5694389465beb0db27ded66e40c9be4e705bf
 
   - working-directory: subprojects/gst-plugins-bad
     pipeline:
