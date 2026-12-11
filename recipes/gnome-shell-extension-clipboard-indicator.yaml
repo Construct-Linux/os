@@ -1,7 +1,7 @@
 package:
   name: gnome-shell-extension-clipboard-indicator
-  version: "72"
-  epoch: 1
+  version: "73"
+  epoch: 0
   description: Clipboard history manager in the GNOME Shell top bar
   copyright:
     - license: MIT
@@ -20,18 +20,19 @@ vars:
   uuid: clipboard-indicator@tudmotu.com
 
 pipeline:
-  # v72 and upstream master to 60368b1, which takes GNOME 51 and its own fixes for a corrupt or
+  # v73 and upstream master to 4fc7bea, which takes GNOME 51 and its own fixes for a corrupt or
   # oversize cache (#589, #385), atomic registry writes, and move-to-top after the menu closes.
   # The fork's gnome-51 keeps over it: history written once when idle instead of once per change,
-  # clearing on boot once per boot rather than at every unlock (#594's placeholder with it), and
-  # Paste pasting the new clipboard (#443). Upstream's history import and export is left out: it
-  # refuses the fork's SHA-256-named images, can lose an import to a pending write, and signals
-  # the shell through dconf.
+  # each entry hashed (SHA-256, which names its image) and decoded once instead of upstream's
+  # cached 32-bit hash, clearing on boot once per boot rather than at every unlock (#594's
+  # placeholder with it), and Paste pasting the new clipboard (#443). Upstream's history import
+  # and export is left out: it cannot restore the fork's SHA-256-named images, needs tar, and
+  # signals the shell through dconf.
   - uses: git-checkout
     with:
       repository: https://github.com/Construct-Linux/gnome-shell-extension-clipboard-indicator
       branch: gnome-51
-      expected-commit: 0a286404eb6e1488feb7091edadde7b37e814e1b
+      expected-commit: 9d5e9eb6988787207fb396f1a4a6359ec3830948
 
   - runs: |
       glib-compile-schemas --strict --dry-run schemas
