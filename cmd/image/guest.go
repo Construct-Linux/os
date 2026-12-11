@@ -252,8 +252,19 @@ func (g *guest) uptimeOver(d time.Duration) bool {
 
 // reboot asks the guest to restart and waits for it to stop answering.
 func (g *guest) reboot() {
-	_, _ = g.run(`systemctl reboot`, "")
+	g.shutdown("reboot")
 	g.waitGone(2 * time.Minute)
+}
+
+// shutdown asks the guest to reboot or power off from a unit of its own, not from the SSH login:
+// that login is a logind session (openssh-pam-config), and a shutdown asked from inside it ends
+// GNOME Shell while the desktop icons app (gtk4-ding) is drawing a frame, which GTK's Vulkan
+// renderer then never finishes: Mesa answers every acquire on the dead connection with "out of
+// date", GTK makes a new swapchain each time, and the app spins until systemd kills it 90 seconds
+// later. Asked from a unit, as GNOME's menu asks from the person's session, the app exits with
+// the shell.
+func (g *guest) shutdown(verb string) {
+	_, _ = g.run("systemd-run --quiet --no-block systemctl "+verb, "")
 }
 
 // waitGone waits up to d for the guest to stop answering: a reboot, a suspend or a reset it was
