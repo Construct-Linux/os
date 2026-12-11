@@ -1,7 +1,7 @@
 package:
   name: mesa
-  version: "26.3.1"
-  # Replaces Wolfi's mesa 26.3.1 (epoch 0), which has no Intel drivers (iris, crocus, anv).
+  version: "26.3.2"
+  # Replaces Wolfi's mesa 26.3.2 (epoch 0), which has no Intel drivers (iris, crocus, anv).
   epoch: 1
   description: Mesa DRI OpenGL library
   copyright:
@@ -76,7 +76,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://mesa.freedesktop.org/archive/mesa-${{package.version}}.tar.xz
-      expected-sha256: 4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961
+      expected-sha256: a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d
 
   # iris, crocus and anv compile their OpenCL kernels with mesa_clc, which needs LLVMSPIRVLib;
   # Wolfi has no SPIRV-LLVM-Translator. Its major.minor must match LLVM's.
