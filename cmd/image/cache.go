@@ -188,7 +188,8 @@ func packCached(c cached, local string) error {
 	if c.image != "" {
 		return pipeline("", local, nil, []string{"docker", "save", c.image}, []string{"zstd", "-q", "-T0", "-c"})
 	}
-	return run("tar", append([]string{"-I", "zstd -T0", "-cf", local}, c.dirs...)...)
+	// zstd in a pipe, not tar's -I: the host's tar can be BusyBox's, as on Construct itself.
+	return pipeline("", local, nil, append([]string{"tar", "-cf", "-"}, c.dirs...), []string{"zstd", "-q", "-T0", "-c"})
 }
 
 func unpackCached(c cached, local string) error {
@@ -201,5 +202,5 @@ func unpackCached(c cached, local string) error {
 			return err
 		}
 	}
-	return run("tar", "-I", "zstd", "-xf", local)
+	return pipeline("", os.DevNull, nil, []string{"zstd", "-q", "-d", "-c", local}, []string{"tar", "-xf", "-"})
 }
