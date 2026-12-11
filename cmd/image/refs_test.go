@@ -47,7 +47,10 @@ func TestRefsOfAWholeRoot(t *testing.T) {
 		"etc/pam.d/login":                                      "auth include base-auth\n-auth optional pam_gnome_keyring.so\n",
 		"usr/lib/security/pam_unix.so":                         "",
 		"usr/lib/tmpfiles.d/x.conf":                            "d /var/lib/x 0755 root wheel -\nd /run/y 0700 %u - -\n",
-		"usr/lib/udev/rules.d/50.rules":                        `KERNEL=="tpm[0-9]*", MODE="0660", GROUP="wheel"` + "\n",
+		// systemd's, replaced by name with a departure tmpfilesDepartures names.
+		"usr/lib/tmpfiles.d/tmp.conf":   "q /tmp 1777 root root 10d\nq /var/tmp 1777 root root 30d\n",
+		"etc/tmpfiles.d/tmp.conf":       "# kept three days\nq /tmp 1777 root root 3d\nq /var/tmp 1777 root root 30d\n",
+		"usr/lib/udev/rules.d/50.rules": `KERNEL=="tpm[0-9]*", MODE="0660", GROUP="wheel"` + "\n",
 	})
 	if got := refs(root); len(got) != 0 {
 		t.Fatalf("a whole root has problems: %q", got)
@@ -75,6 +78,9 @@ func TestRefsFindWhatIsMissing(t *testing.T) {
 		"etc/cups/cups-files.conf": "SystemGroup lpadmin\n",
 		// a udev rule for a group nobody declares.
 		"usr/lib/udev/rules.d/60-tpm.rules": `KERNEL=="tpmrm[0-9]*", OWNER="tss", GROUP="tss"` + "\n",
+		// an override that drops what systemd's file still makes.
+		"usr/lib/tmpfiles.d/tmp.conf": "q /tmp 1777 root root 10d\nq /var/tmp 1777 root root 30d\n",
+		"etc/tmpfiles.d/tmp.conf":     "q /tmp 1777 root root 3d\n",
 	})
 	got := strings.Join(refs(root), "\n")
 	for _, want := range []string{
@@ -89,6 +95,7 @@ func TestRefsFindWhatIsMissing(t *testing.T) {
 		"etc/shells does not name /bin/bash",
 		"cups-files.conf: SystemGroup lpadmin is declared nowhere",
 		"/bin/bash, a user's shell, is not in the root",
+		"etc/tmpfiles.d/tmp.conf no longer matches the package's usr/lib/tmpfiles.d/tmp.conf",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("not found: %q\nin:\n%s", want, got)

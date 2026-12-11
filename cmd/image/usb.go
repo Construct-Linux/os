@@ -527,8 +527,8 @@ func bake(root, version string) error {
 		"etc/.updated": "",
 		"etc/fstab": `# / is the initrd's: EROFS under dm-verity, read-only, found and checked by the root hash on
 # the command line (cmd/image usb). The initrd mounts /var, from the root's own disk, and lays /etc
-# over it before it switches to the root (image/initrd).
-tmpfs /tmp tmpfs mode=1777,nosuid,nodev 0 0
+# over it before it switches to the root (image/initrd). /tmp is systemd's tmp.mount
+# (usr/lib/systemd/system/tmp.mount.d).
 `,
 		"usr/lib/os-release": fmt.Sprintf(`NAME="Construct"
 ID=construct

@@ -361,6 +361,11 @@ func (r *report) systemChecks(g *guest) {
 		`cat /sys/kernel/mm/transparent_hugepage/defrag /sys/module/zswap/parameters/enabled | tr '\n' ' '`, "")
 	r.add("memory and network settings", strings.Contains(tune, "/dev/zram0 partition;") &&
 		strings.Contains(tune, "150 0 50 268435456 fq bbr 0") && strings.Contains(tune, "[defer+madvise]") && strings.HasSuffix(strings.TrimSpace(tune), "N"), oneLine(tune))
+	// /tmp is RAM, as zram's swap is: a quarter of it (tmp.mount.d), and what is left there goes
+	// after three days (etc/tmpfiles.d/tmp.conf).
+	tmp, err := g.run(`{ stat -f -c '%T %b %S' /tmp; grep '^MemTotal:' /proc/meminfo; } | awk 'NR==1 {print $1; s=$2*$3} NR==2 {printf "%.2f of RAM\n", s/($2*1024)}'; `+
+		`systemd-tmpfiles --cat-config | grep '^q /tmp '`, "")
+	r.add("/tmp: a quarter of RAM, kept three days", err == nil && tmp == "tmpfs\n0.25 of RAM\nq /tmp 1777 root root 3d\n", oneLine(tmp)+errText(err))
 	ping, err := g.run(`runuser -u nobody -- ping -c1 -W2 127.0.0.1`, "")
 	r.add("ping without root", err == nil && strings.Contains(ping, "1 received"), oneLine(ping)+errText(err))
 	qdisc, err := g.run(`tc qdisc show dev "$(ip route show default | awk '{print $5; exit}')"`, "")
