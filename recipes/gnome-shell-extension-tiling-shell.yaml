@@ -1,6 +1,6 @@
 package:
   name: gnome-shell-extension-tiling-shell
-  version: "18.0"
+  version: "18.1"
   epoch: 0
   description: Tiling window management for GNOME Shell (tilingshell@ferrarodomenico.com)
   copyright:
@@ -24,18 +24,17 @@ environment:
       - npm
 
 pipeline:
-  # The fork's gnome-51 branch is upstream's 18.0 (its develop branch, which the release squashed)
-  # plus: the seat taken from the
-  # stage's backend (Clutter.get_default_backend() is gone in mutter 51), a tracked
-  # package-lock.json (upstream ignores it), the tiling managers destroyed on disable again
-  # (upstream #559: they outlived every screen lock), a restored window kept in its tile
-  # (upstream #372), and the tiles and the layout editor drawn in the palette's ink and raised
-  # surface instead of stock greys.
+  # The fork's gnome-51 branch is upstream's 18.1, which now destroys the tiling managers on
+  # disable itself (upstream #559), plus: the seat taken from the stage's backend
+  # (Clutter.get_default_backend() is gone in mutter 51), a tracked package-lock.json (upstream
+  # ignores it), a restored window kept in its tile (upstream #372), an error instead of a fresh
+  # GSettings for settings read after disable, and the tiles and the layout editor drawn in the
+  # palette's ink and raised surface instead of stock greys.
   - uses: git-checkout
     with:
       repository: https://github.com/Construct-Linux/tilingshell
       branch: gnome-51
-      expected-commit: b19aabcf8c1ef4ec9b513fa298cead074bf1842c
+      expected-commit: 759c776da0e897657fa4fcffdeca02d5bbc43417
 
   # TypeScript transpiled by esbuild; npm ci installs exactly the lockfile's versions, each
   # checked against its integrity hash, or fails.
