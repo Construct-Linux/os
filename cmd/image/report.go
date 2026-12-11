@@ -39,6 +39,9 @@ type report struct {
 	// castWindow is when the screen was recorded: PipeWire's report of the format the VM's stream
 	// could not give the recorder, before the one it could, is not an error of the image's.
 	castWindow [2]float64
+	// sleepWindow is from just before the suspend to the guest answering after it: a login of the
+	// harness's that systemd refused while the sessions were frozen is not an error of the image's.
+	sleepWindow [2]float64
 }
 
 func (r *report) add(name string, ok bool, detail string) {
@@ -156,6 +159,7 @@ func (r *report) system(g *guest) {
 	r.add("pam", pamErr == nil && strings.TrimSpace(pam) == "", oneLine(pam)+errText(pamErr))
 	errs = withoutBenchOOM(errs, r.benchWindow)
 	errs = withoutCastFormats(errs, r.castWindow)
+	errs = withoutFrozenLogins(errs, r.sleepWindow)
 	_ = os.WriteFile(filepath.Join(r.dir, "journal-errors.txt"), []byte(errs), 0o644)
 	// What every error came after and with: an error line alone - a read cut short by a process
 	// killed, say - does not name what was killed, and a failure only the release builder's
@@ -270,6 +274,31 @@ func withoutCastFormats(errs string, window [2]float64) string {
 		kept = append(kept, line)
 	}
 	return strings.Join(kept, "\n")
+}
+
+// withoutFrozenLogins is the journal's errors (short-monotonic) without the harness's own root
+// logins that systemd refused while the machine went to sleep: systemd-sleep freezes user.slice
+// before the kernel sleeps and thaws it after, the harness logs in over and over to see the guest
+// go and come back, and a login that lands while the slice is frozen gets no session scope -
+// systemd's "Cannot start frozen unit Session N of User root", pam_systemd's
+// UnitAllocationFailed. Any other error then stays, and the same refusal at any other time.
+func withoutFrozenLogins(errs string, window [2]float64) string {
+	if window[1] == 0 {
+		return errs
+	}
+	var kept []string
+	for _, line := range strings.Split(errs, "\n") {
+		if at, ok := monotonic(line); ok && at >= window[0] && at <= window[1] && frozenLogin(line) {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.Join(kept, "\n")
+}
+
+func frozenLogin(line string) bool {
+	return strings.Contains(line, " systemd[1]: Cannot start frozen unit Session ") && strings.Contains(line, " of User root.") ||
+		strings.Contains(line, " pam_systemd(sshd:session): ") && strings.Contains(line, "io.systemd.Login.UnitAllocationFailed")
 }
 
 // withoutBenchOOM is the journal's errors (short-monotonic) without the kernel's lines while

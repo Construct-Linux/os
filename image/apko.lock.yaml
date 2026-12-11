@@ -244,6 +244,7 @@ contents:
     - networkmanager-wifi=1.58.1-r0
     - openssh-client=10.6_p2-r1
     - openssh-keygen=10.6_p2-r1
+    - openssh-pam-config=10.6_p2-r1
     - openssh-server=10.6_p2-r1
     - openssh-server-config=10.6_p2-r1
     - openssh-sk-helper=10.6_p2-r1

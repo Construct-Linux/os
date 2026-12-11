@@ -396,6 +396,11 @@ func (r *report) systemChecks(g *guest) {
 	r.add("firewall", strings.HasPrefix(fw, "1\n") && strings.Contains(fw, "local=0") && strings.Contains(fw, "network=28"), oneLine(fw))
 	sshOn, sshErr := g.run(sshOnNetworkScript, "")
 	r.add("ssh on the network", sshErr == nil && sshOnNetworkOK(sshOn), oneLine(sshOn)+errText(sshErr))
+	// An SSH login is a logind session (openssh-pam-config): what it runs is in a scope of its own
+	// that systemd-oomd can kill alone, not in sshd's unit with every other connection. The
+	// harness's own login, over vsock, is one.
+	sess, err := g.run(`cat /proc/self/cgroup; loginctl show-session "$XDG_SESSION_ID" -p Service --value`, "")
+	r.add("an ssh login is a session", err == nil && sshLoginIsSession(sess), oneLine(sess)+errText(err))
 	// A rule the person adds (construct firewall allow) opens a port to a network and no other,
 	// counted under its name, and deny takes it back with its file.
 	allow, _ := g.run(`ip netns add fwrule && ip link add fr0 type veth peer name fr1 netns fwrule && `+
@@ -1151,6 +1156,7 @@ func (r *report) installer(v *qemu.VM, g *guest, l *lf, stick bool) {
 // back offline. A key press wakes it: the PS/2 keyboard is made a wakeup source, as a laptop's is.
 func (r *report) suspend(v *qemu.VM, g *guest) {
 	before, _ := g.run(`cat /sys/power/suspend_stats/success`, "")
+	start, serr := g.uptime()
 	_, err := g.run(`echo s2idle > /sys/power/mem_sleep && echo enabled > /sys/devices/platform/i8042/serio0/power/wakeup`, "")
 	if err == nil {
 		// --no-block: the job ends only once the machine is awake again, which this side does.
@@ -1172,6 +1178,12 @@ func (r *report) suspend(v *qemu.VM, g *guest) {
 			err = g.wait(2 * time.Minute)
 		}
 		after, _ = g.run(`cat /sys/power/suspend_stats/success`, "")
+	}
+	// The logins refused while the sessions were frozen are left out of the journal's errors
+	// (withoutFrozenLogins). /proc/uptime counts the sleep and the journal's monotonic clock does
+	// not, so the window's end runs late, never early.
+	if end, eerr := g.uptime(); serr == nil && eerr == nil {
+		r.sleepWindow = [2]float64{start, end}
 	}
 	// What the machine said from the suspend on: what a resume broke is read here.
 	resumed, _ := g.run(`journalctl -b -q --no-pager -o short-monotonic -p warning --since "-5min"`, "")
@@ -1475,9 +1487,10 @@ func sandboxedOK(out string) bool {
 // firewall's check, under names of its own since deleting that one's is asynchronous - what the
 // firewall lets through and logs, and sshd.service: off until started, then answering on port 22
 // with ML-KEM and the hybrid ML-DSA-44 with Ed25519 host key to the image's own client, and
-// refusing a client that offers X25519 alone. A broadcast and an unasked port come first, so that the log's verdict
-// on each is about this script's packets. sshd_config's keywords have no case, and OpenSSH's -T has
-// printed them in both.
+// refusing a client that offers X25519 alone; keys only, PAM asked for the account and the session
+// alone. A broadcast and an unasked port come first, so that the log's verdict on each is about
+// this script's packets. sshd_config's keywords have no case, and OpenSSH's -T has printed them in
+// both.
 const sshOnNetworkScript = `echo enabled=$(systemctl is-enabled sshd.service); ` +
 	`nft list chain inet construct input | grep -q 3389; echo rdp=$?; ` +
 	`ip netns add sshtest && ip link add ssh0 type veth peer name ssh1 netns sshtest && ` +
@@ -1492,12 +1505,20 @@ const sshOnNetworkScript = `echo enabled=$(systemctl is-enabled sshd.service); `
 	`systemctl start sshd.service; echo start=$?; ` +
 	`ip netns exec sshtest timeout 5 bash -c 'exec 3<>/dev/tcp/10.99.1.1/22; head -1 <&3'; ` +
 	`echo keys=$(ls /etc/ssh/ssh_host_*_key); ` +
-	`sshd -T | tr A-Z a-z | grep -E '^(kexalgorithms|hostkeyalgorithms|passwordauthentication) '; ` +
+	`sshd -T | tr A-Z a-z | grep -E '^(kexalgorithms|hostkeyalgorithms|passwordauthentication|kbdinteractiveauthentication|permitemptypasswords|usepam) '; ` +
 	`ip netns exec sshtest ssh -v -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ` +
 	`nobody@10.99.1.1 true 2>&1 | tr -d '\r' | grep -oE 'kex: algorithm: [^ ]+|Server host key: [^ ]+'; ` +
 	`ip netns exec sshtest ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ` +
 	`-o KexAlgorithms=curve25519-sha256 nobody@10.99.1.1 true 2>&1 | grep -q 'no matching key exchange'; echo classical=$?; ` +
 	`systemctl stop sshd.service; ip netns del sshtest`
+
+// sshLoginIsSession is the verdict on an SSH login's cgroup and its logind session's PAM service:
+// a session scope under the user's slice, which sshd registered.
+func sshLoginIsSession(out string) bool {
+	cgroup, service, _ := strings.Cut(out, "\n")
+	scope, ok := strings.CutPrefix(cgroup, "0::/user.slice/user-0.slice/session-")
+	return ok && strings.HasSuffix(scope, ".scope") && strings.TrimSpace(service) == "sshd"
+}
 
 // sshOnNetworkOK is the verdict on what sshOnNetworkScript wrote.
 func sshOnNetworkOK(out string) bool {
@@ -1505,6 +1526,7 @@ func sshOnNetworkOK(out string) bool {
 		"enabled=disabled\n", "rdp=1\n", "before=7\n", "logged=0\n", "broadcast=1\n", "start=0\n", "SSH-2.0-",
 		"keys=/etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_mldsa44_ed25519_key\n",
 		"kexalgorithms mlkem768x25519-sha256,", "hostkeyalgorithms ssh-mldsa44-ed25519,ssh-ed25519\n", "passwordauthentication no\n",
+		"kbdinteractiveauthentication no\n", "permitemptypasswords no\n", "usepam yes\n",
 		"kex: algorithm: mlkem768x25519-sha256\n", "Server host key: ssh-mldsa44-ed25519\n", "classical=0\n",
 	} {
 		if !strings.Contains(out, want) {
