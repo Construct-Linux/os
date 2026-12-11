@@ -35,3 +35,18 @@ func TestParseOnly(t *testing.T) {
 		t.Errorf("installer, system and idle unknown: %v", unknown)
 	}
 }
+
+// A session scope under root's slice that sshd registered; sshd's own unit (issue #109), the user's
+// manager or another PAM service fails.
+func TestSSHLoginIsSession(t *testing.T) {
+	for out, want := range map[string]bool{
+		"0::/user.slice/user-0.slice/session-4.scope\nsshd\n":           true,
+		"0::/system.slice/sshd-vsock@3-2-1.service\n":                   false,
+		"0::/user.slice/user-0.slice/user@0.service/init.scope\nsshd\n": false,
+		"0::/user.slice/user-0.slice/session-4.scope\nsudo\n":           false,
+	} {
+		if got := sshLoginIsSession(out); got != want {
+			t.Errorf("%q: %v, want %v", out, got, want)
+		}
+	}
+}

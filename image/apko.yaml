@@ -59,6 +59,11 @@ contents:
     # a credential: the test harness's way in, and nothing on a machine that has neither. On the
     # network, sshd.service, once a person enables it; not openssh-service, which makes RSA keys.
     - openssh-server
+    # UsePAM yes and /etc/pam.d/sshd: an SSH login is a logind session (pam_systemd), in its own
+    # scope that systemd-oomd can kill alone. Without it what a login ran stayed in sshd's unit,
+    # and oomd killed sshd with every connection (issue #109). Keys only still: PAM's auth stack
+    # is never asked, with password and keyboard-interactive off (etc/ssh/sshd_config.d).
+    - openssh-pam-config
     - sudo
     # Graphics, input and sound below the session.
     - mesa
