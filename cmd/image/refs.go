@@ -379,9 +379,14 @@ func (r *refChecker) shells() {
 	}
 }
 
+// tmpfilesDepartures are what the image's tmpfiles.d overrides change in the package's lines, each
+// for the reason its file gives: root's home, which is /var/roothome here (provision.conf), and
+// /tmp's files kept three days, not ten (tmp.conf).
+var tmpfilesDepartures = strings.NewReplacer(" /root", " /var/roothome", "q /tmp 1777 root root 10d", "q /tmp 1777 root root 3d")
+
 // tmpfilesOverrides checks the tmpfiles.d files the image replaces by name (etc/tmpfiles.d) still
-// say what the package's do, but for root's home, which is /var/roothome here: a copy left behind
-// when systemd changes its own would quietly drop what the new one makes.
+// say what the package's do, but for tmpfilesDepartures: a copy left behind when systemd changes
+// its own would quietly drop what the new one makes.
 func (r *refChecker) tmpfilesOverrides() {
 	ours, _ := filepath.Glob(filepath.Join(r.root, "etc/tmpfiles.d/*.conf"))
 	for _, f := range ours {
@@ -391,7 +396,7 @@ func (r *refChecker) tmpfilesOverrides() {
 		}
 		var want, got []string
 		eachLine(vendor, func(line string) {
-			want = append(want, strings.ReplaceAll(line, " /root", " /var/roothome"))
+			want = append(want, tmpfilesDepartures.Replace(line))
 		})
 		eachLine(f, func(line string) { got = append(got, line) })
 		if !slices.Equal(want, got) {
