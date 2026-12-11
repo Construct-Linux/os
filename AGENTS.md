@@ -249,4 +249,5 @@ initrd, whose units log to the journal.
   appropriate to the release's risk.
 - **Issues are where problems go**, and where open work goes: the issue forms ask for
   `construct report`, the weekly `watch` workflow files security fixes, and pins and forks behind upstream,
-  Dependabot opens the Go modules' and the actions' bumps.
+  `release:check` files each harness check that fails on the builder and closes it once the check
+  passes (`watch harness`), Dependabot opens the Go modules' and the actions' bumps.

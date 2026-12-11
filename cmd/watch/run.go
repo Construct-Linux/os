@@ -55,22 +55,7 @@ func reconcile(ctx context.Context, gh GitHub, checks []check, out io.Writer) er
 	if err != nil {
 		return err
 	}
-	open, closed := map[string]Issue{}, map[string]Issue{}
-	for _, i := range issues {
-		m := markerRE.FindStringSubmatch(i.Body)
-		if m == nil {
-			continue
-		}
-		key := m[1]
-		if i.Open {
-			// Two open issues of one key are a person's doing; the older is the one kept current.
-			if cur, ok := open[key]; !ok || i.Number < cur.Number {
-				open[key] = i
-			}
-		} else if cur, ok := closed[key]; !ok || i.Number > cur.Number {
-			closed[key] = i
-		}
-	}
+	open, closed := byKey(issues)
 	var errs []error
 	for _, c := range checks {
 		found, err := c.find(ctx)
@@ -97,6 +82,28 @@ func reconcile(ctx context.Context, gh GitHub, checks []check, out io.Writer) er
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// byKey is the issues watch filed, by the key of their marker: the open one of each key, and the
+// newest closed one.
+func byKey(issues []Issue) (open, closed map[string]Issue) {
+	open, closed = map[string]Issue{}, map[string]Issue{}
+	for _, i := range issues {
+		m := markerRE.FindStringSubmatch(i.Body)
+		if m == nil {
+			continue
+		}
+		key := m[1]
+		if i.Open {
+			// Two open issues of one key are a person's doing; the older is the one kept current.
+			if cur, ok := open[key]; !ok || i.Number < cur.Number {
+				open[key] = i
+			}
+		} else if cur, ok := closed[key]; !ok || i.Number > cur.Number {
+			closed[key] = i
+		}
+	}
+	return open, closed
 }
 
 // file opens f's issue, or updates the open one when it says something else.

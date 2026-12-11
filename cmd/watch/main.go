@@ -2,6 +2,7 @@
 //
 //	watch labels [-dry-run]                               create or update the issue labels .github/labels.json lists
 //	watch run [-grype FILE [-release TAG]] [-dry-run]     open, update and close the issues of security fixes and big updates
+//	watch harness -commit SHA [-builder ID] [-dry-run]    open, comment on and close the issues of the harness's checks
 //
 // run opens an issue only for what a person must act on: a Critical or High vulnerability a
 // version fixes in the latest release (Grype's report of its SBOM), a new kernel series or the
@@ -10,8 +11,13 @@
 // default branch. Each issue carries a hidden marker, so the next run updates it, and closes it once its finding
 // is gone.
 //
+// harness files what release:check's harness found on the builder: a check that fails opens an
+// issue naming the commit, the check and the end of its task's log, or comments on the open one;
+// a check that passes closes its issue, naming the commit that fixed it.
+//
 // It talks to the repository GITHUB_REPOSITORY names with GITHUB_TOKEN, the two a workflow's job
-// has; -dry-run reads the repository when they are set and writes nothing.
+// has and release:check sets on the builder; -dry-run reads the repository when they are set and
+// writes nothing.
 package main
 
 import (
@@ -24,7 +30,8 @@ import (
 
 const usage = `usage:
   watch labels [-dry-run]
-  watch run    [-grype FILE] [-release TAG] [-dry-run]`
+  watch run    [-grype FILE] [-release TAG] [-dry-run]
+  watch harness -commit SHA [-builder ID] [-dry-run]`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -39,6 +46,8 @@ func main() {
 		err = labelsCmd(ctx, os.Args[2:], os.Stdout)
 	case "run":
 		err = runCmd(ctx, os.Args[2:], os.Stdout)
+	case "harness":
+		err = harnessCmd(ctx, os.Args[2:], os.Stdout)
 	default:
 		err = fmt.Errorf("unknown command %q\n%s", os.Args[1], usage)
 	}

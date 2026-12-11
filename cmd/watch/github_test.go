@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// fakeGitHub is a repository in memory: its labels and issues, and the comments closes left.
+// fakeGitHub is a repository in memory: its labels and issues, and the comments left on them.
 type fakeGitHub struct {
 	labels   []Label
 	issues   []Issue
@@ -65,24 +65,30 @@ func (f *fakeGitHub) UpdateIssue(_ context.Context, n int, title, body string, l
 	return nil
 }
 
-func (f *fakeGitHub) CloseIssue(_ context.Context, n int, comment string) error {
+func (f *fakeGitHub) Comment(_ context.Context, n int, body string) error {
 	f.writes++
-	i := f.issue(n)
-	if i == nil {
+	if f.issue(n) == nil {
 		return fmt.Errorf("no issue %d", n)
 	}
-	i.Open = false
 	if f.comments == nil {
 		f.comments = map[int][]string{}
 	}
-	f.comments[n] = append(f.comments[n], comment)
+	f.comments[n] = append(f.comments[n], body)
+	return nil
+}
+
+func (f *fakeGitHub) CloseIssue(ctx context.Context, n int, comment string) error {
+	if err := f.Comment(ctx, n, comment); err != nil {
+		return err
+	}
+	f.issue(n).Open = false
 	return nil
 }
 
 // The REST client pages through a listing, leaves pull requests out of the issues, reads a
-// person's not-planned close, and escapes a label's colon in its path.
+// person's not-planned close, escapes a label's colon in its path, and comments on an issue.
 func TestRESTClient(t *testing.T) {
-	var patched string
+	var patched, commented string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer tok" {
 			http.Error(w, "no token", http.StatusUnauthorized)
@@ -104,6 +110,12 @@ func TestRESTClient(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(page)
 		case r.Method == http.MethodPatch:
 			patched = r.URL.EscapedPath()
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/o/r/issues/5/comments":
+			var c struct {
+				Body string `json:"body"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&c)
+			commented = c.Body
 		default:
 			http.NotFound(w, r)
 		}
@@ -125,6 +137,9 @@ func TestRESTClient(t *testing.T) {
 	}
 	if patched != "/repos/o/r/labels/area:boot" && patched != "/repos/o/r/labels/area%3Aboot" {
 		t.Errorf("patched %s", patched)
+	}
+	if err := r.Comment(t.Context(), 5, "fails again"); err != nil || commented != "fails again" {
+		t.Errorf("commented %q: %v", commented, err)
 	}
 	if err := (&rest{base: srv.URL, repo: "o/r", token: "bad", client: srv.Client()}).CreateLabel(t.Context(), Label{}); err == nil {
 		t.Error("a refused request was no error")

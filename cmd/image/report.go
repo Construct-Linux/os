@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Construct-Linux/os/internal/harness"
 	"github.com/Construct-Linux/os/internal/needle"
 	"github.com/Construct-Linux/os/internal/qemu"
 )
@@ -86,20 +87,25 @@ func (r *report) write(g *guest) error {
 		r.system(g)
 	}
 	var b strings.Builder
+	checks := make([]harness.Check, 0, len(r.results))
 	bad, skipped := 0, 0
 	for _, x := range r.results {
-		mark := "PASS"
+		c := harness.Check{Name: x.name, Status: harness.Pass, Detail: x.detail}
 		switch {
 		case x.skipped:
-			mark = "SKIP"
+			c.Status = harness.Skip
 			skipped++
 		case !x.ok:
-			mark = "FAIL"
+			c.Status = harness.Fail
 			bad++
 		}
-		fmt.Fprintf(&b, "%s %s: %s\n", mark, x.name, x.detail)
+		checks = append(checks, c)
+		fmt.Fprintf(&b, "%s %s: %s\n", strings.ToUpper(string(c.Status)), x.name, x.detail)
 	}
 	if err := os.WriteFile(filepath.Join(r.dir, "report.txt"), []byte(b.String()), 0o644); err != nil {
+		return err
+	}
+	if err := harness.Write(r.dir, checks); err != nil {
 		return err
 	}
 	ran := len(r.results) - skipped

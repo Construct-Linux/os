@@ -41,6 +41,7 @@ type GitHub interface {
 	Issues(ctx context.Context) ([]Issue, error)
 	CreateIssue(ctx context.Context, title, body string, labels []string) (int, error)
 	UpdateIssue(ctx context.Context, number int, title, body string, labels []string) error
+	Comment(ctx context.Context, number int, body string) error
 	CloseIssue(ctx context.Context, number int, comment string) error
 }
 
@@ -172,8 +173,12 @@ func (r *rest) UpdateIssue(ctx context.Context, number int, title, body string, 
 		map[string]any{"title": title, "body": body, "labels": labels}, nil)
 }
 
+func (r *rest) Comment(ctx context.Context, number int, body string) error {
+	return r.do(ctx, http.MethodPost, fmt.Sprintf("/issues/%d/comments", number), map[string]string{"body": body}, nil)
+}
+
 func (r *rest) CloseIssue(ctx context.Context, number int, comment string) error {
-	if err := r.do(ctx, http.MethodPost, fmt.Sprintf("/issues/%d/comments", number), map[string]string{"body": comment}, nil); err != nil {
+	if err := r.Comment(ctx, number, comment); err != nil {
 		return err
 	}
 	return r.do(ctx, http.MethodPatch, fmt.Sprintf("/issues/%d", number),
@@ -240,6 +245,14 @@ func (l logged) UpdateIssue(ctx context.Context, number int, title, body string,
 		return nil
 	}
 	return l.gh.UpdateIssue(ctx, number, title, body, labels)
+}
+
+func (l logged) Comment(ctx context.Context, number int, body string) error {
+	l.say("comment on #%d\n%s", number, indent(body))
+	if l.dry {
+		return nil
+	}
+	return l.gh.Comment(ctx, number, body)
 }
 
 func (l logged) CloseIssue(ctx context.Context, number int, comment string) error {
