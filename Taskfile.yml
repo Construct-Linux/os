@@ -489,7 +489,7 @@ tasks:
       - go run ./cmd/image release-log {{.CLI_ARGS}}
 
   release:check:
-    desc: "On the builder (CONSTRUCT_BUILDER): the cache, the recipes it lacks, the kernel, firmware and QEMU it lacks, then the harness on a test build - task test:usb and task test:lifecycle - and the cache back. Nothing is signed with KMS or published; the reports are in the logs bucket. A release runs it first."
+    desc: "On the builder (CONSTRUCT_BUILDER): the cache, the recipes it lacks, the kernel, firmware and QEMU it lacks, then the harness on a test build - task test:usb and task test:lifecycle - and the cache back. Each harness check that fails opens an issue, or comments on its open one, and one that passes closes it. Nothing is signed with KMS or published; the reports are in the logs bucket. A release runs it first."
     preconditions:
       - sh: test -n "$CONSTRUCT_BUILDER"
         msg: release:check runs on the builder (infra's release workflow, or task release JOB=release:check, launches one)
@@ -517,8 +517,17 @@ tasks:
       # The harness on a test build of the commit, its roots built from the locks, as a release's
       # stick is: on the builder, not a person's machine, whose load and disk decide whether the
       # harness's machines keep their timings.
-      - task: test:usb
-      - task: test:lifecycle
+      # Each task's output goes to _output/logs, which infra copies to the logs bucket. Once the
+      # harness is reached, its checks are filed however the job ends (cmd/watch harness): a check
+      # that fails opens its issue or comments on it, one that passes closes it. A defer that fails
+      # does not fail the task, so an issue not filed never stops a release.
+      - mkdir -p _output/logs
+      - defer: >-
+          GITHUB_REPOSITORY=$(git remote get-url origin | sed -E 's#^https://github.com/##; s#\.git$##')
+          GITHUB_TOKEN=$(construct-github-token)
+          go run ./cmd/watch harness -commit $(git rev-parse HEAD) -builder "$CONSTRUCT_BUILDER"
+      - set -o pipefail; task test:usb 2>&1 | tee _output/logs/test-usb.log
+      - set -o pipefail; task test:lifecycle 2>&1 | tee _output/logs/test-lifecycle.log
 
   release:build:
     desc: "On the builder (CONSTRUCT_BUILDER): release:check, then the release - built with the next vYYYYMMDD.N, signed with KMS - scanned, published and offered to testing."
