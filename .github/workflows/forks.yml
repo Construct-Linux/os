@@ -3,8 +3,8 @@
 # the job's summary and an artifact. A clean merge is pushed to the fork's upstream-merge branch
 # and its recipe's pin opened as a pull request when FORKS_TOKEN - a token that writes to the
 # Construct-Linux forks and this repository's pull requests - is set; without it the workflow
-# changes nothing. A conflict is never resolved here: the report is for a person or the
-# fork-merge skill.
+# changes nothing and its summary says so. A conflict is never resolved here: the report is for a
+# person or the fork-merge skill.
 name: forks
 
 on:
@@ -98,10 +98,24 @@ jobs:
           path: os/_output/fork
           retention-days: 30
 
+      # A step's if is evaluated before its own env, so the push cannot test the secret it is
+      # given; this step does, and the token stays out of the steps that run the forks' code.
+      - name: Check for FORKS_TOKEN
+        id: token
+        env:
+          FORKS_TOKEN: ${{ secrets.FORKS_TOKEN }}
+        run: |
+          if [ -n "$FORKS_TOKEN" ]; then
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::FORKS_TOKEN is not set: the clean merges were not pushed"
+            printf '\n**FORKS_TOKEN is not set for this repository: the clean merges were not pushed and no pull request was opened.**\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       # The clean merges, pushed and pinned: the fork's upstream-merge branch, and one pull
       # request in this repository per fork with its pin, its recipe comment left for the review.
       - name: Push the clean merges and open their pull requests
-        if: ${{ env.FORKS_TOKEN != '' }}
+        if: steps.token.outputs.set == 'true'
         env:
           FORKS_TOKEN: ${{ secrets.FORKS_TOKEN }}
           GH_TOKEN: ${{ secrets.FORKS_TOKEN }}
