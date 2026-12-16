@@ -168,7 +168,7 @@ contents:
     - iio-sensor-proxy=3.9-r0
     - intel-lpmd=0.1.0-r0
     - intel-media-driver=26.3.5-r0
-    - ipp-usb=0.9.34-r2
+    - ipp-usb=0.9.34-r3
     - iw=6.17-r0
     - iw-doc=6.17-r0
     - json-glib=1.10.8-r0
