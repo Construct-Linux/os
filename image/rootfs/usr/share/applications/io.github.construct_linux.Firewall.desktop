@@ -1,0 +1,11 @@
+# The firewall's scan notices (construct firewall watch) name this entry: GNOME keeps their policy
+# apart from Construct's other notices, so Settings' Notifications lists Firewall to silence alone,
+# and a click on a notice opens the Construct app on its Firewall page. Not an app of its own.
+[Desktop Entry]
+Type=Application
+Name=Firewall
+Comment=What the firewall caught trying to reach this computer
+Icon=security-high
+Exec=construct-app firewall
+NoDisplay=true
+X-GNOME-UsesNotifications=true

@@ -158,11 +158,11 @@ func Unblock(ctx context.Context, addr netip.Addr) error {
 
 // An Event is a line the firewall logged: a scan found, or an unsolicited packet dropped.
 type Event struct {
-	Time   time.Time
-	Scan   bool
-	Source netip.Addr
-	Proto  string
-	Port   int
+	Time   time.Time  `json:"time,omitzero"`
+	Scan   bool       `json:"scan"`
+	Source netip.Addr `json:"source"`
+	Proto  string     `json:"proto"`
+	Port   int        `json:"port"`
 }
 
 var (

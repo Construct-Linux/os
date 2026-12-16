@@ -1,6 +1,8 @@
 # Tells the person when the firewall holds a source as a scanner (usr/lib/construct/firewall.nft
 # logs it to the kernel's journal, which wheel reads): construct firewall watch follows the journal
-# and sends one notification per source every ten minutes, no more.
+# and sends one notification per source every ten minutes, no more, each replacing the last, as
+# the Firewall desktop entry: Settings' Notifications or the Construct app's Firewall page turn
+# them off.
 [Unit]
 Description=Tell the person of a port scan the firewall caught
 After=graphical-session.target

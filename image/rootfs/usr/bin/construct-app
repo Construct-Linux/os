@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import sys
 
 import gi
 
@@ -25,6 +26,9 @@ APP_ID = "io.github.construct_linux.Construct"
 CLI = "/usr/bin/construct"
 ISSUES = "https://github.com/Construct-Linux/os/issues/new/choose"
 REBOOT_MARK = "/run/construct/reboot-required"
+# GNOME's policy for the firewall's notices (io.github.construct_linux.Firewall.desktop), at the
+# path the shell derives from the entry's id.
+FIREWALL_POLICY = "/org/gnome/desktop/notifications/application/io-github-construct-linux-firewall/"
 
 # scx_loader's modes (org.scx.Loader.xml). Gaming and Server are left out: a desktop for work.
 SCHED_MODES = [(0, _("Automatic")), (2, _("Power saving")), (3, _("Low latency"))]
@@ -426,6 +430,56 @@ class TailscalePage(Adw.PreferencesPage):
         proc.wait_async(None, lambda *r: self.refresh())
 
 
+class FirewallPage(Adw.PreferencesPage):
+    """What the firewall caught this boot (construct firewall log), and whether its scan notices
+    show: GNOME's own policy for the notices' desktop entry, the switch Settings' Notifications
+    shows as Firewall."""
+
+    def __init__(self, window):
+        super().__init__(title=_("Firewall"), icon_name="security-high-symbolic")
+        notices = Adw.PreferencesGroup(
+            description=_("The firewall drops whatever reaches this computer without being asked for, and holds a "
+                          "source that tries port after port for ten minutes. Nothing gets in, and there is nothing "
+                          "for you to do."))
+        notify = Adw.SwitchRow(title=_("Notify me of scans"),
+                               subtitle=_("On a public network someone scans often. Turned off, the firewall "
+                                          "blocks just the same, without telling you."))
+        self.policy = Gio.Settings(schema_id="org.gnome.desktop.notifications.application", path=FIREWALL_POLICY)
+        self.policy.bind("enable", notify, "active", Gio.SettingsBindFlags.DEFAULT)
+        notices.add(notify)
+        self.add(notices)
+        self.caught = Adw.PreferencesGroup(title=_("Since this computer started"))
+        self.add(self.caught)
+        run([CLI, "firewall", "log", "--json"], done=self.show)
+
+    def show(self, ok, out, err):
+        if not ok:
+            self.caught.add(Adw.ActionRow(title=_("The firewall's log could not be read"),
+                                          subtitle=GLib.markup_escape_text(last_line(err))))
+            return
+        sources = {}
+        for e in json.loads(out):
+            s = sources.setdefault(e["source"], {"scan": False, "last": "", "ports": []})
+            s["scan"] = s["scan"] or e["scan"]
+            s["last"] = max(s["last"], e.get("time", ""))
+            port = f"{e['port']}/{e['proto']}"
+            if e["port"] and port not in s["ports"]:
+                s["ports"].append(port)
+        if not sources:
+            self.caught.add(Adw.ActionRow(title=_("Nothing reached this computer uninvited")))
+            return
+        for addr, s in sorted(sources.items(), key=lambda kv: kv[1]["last"], reverse=True)[:50]:
+            parts = [_("Scanned port after port") if s["scan"] else _("Dropped")]
+            if s["last"]:
+                when = datetime.datetime.fromisoformat(s["last"]).astimezone().strftime("%H:%M")
+                parts.append(_("last at {}").format(when))
+            if s["ports"]:
+                parts.append(_("tried {}").format(", ".join(s["ports"][:8]) + (" …" if len(s["ports"]) > 8 else "")))
+            row = Adw.ActionRow(title=addr, subtitle=" · ".join(parts), subtitle_selectable=True)
+            row.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic" if s["scan"] else "action-unavailable-symbolic"))
+            self.caught.add(row)
+
+
 class ReportPage(Adw.PreferencesPage):
     """A bug report: what construct report knows of the machine, saved for the person to attach."""
 
@@ -467,7 +521,7 @@ class Window(Adw.ApplicationWindow):
                  ("power", PowerPage(self))]
         if shutil.which("tailscale"):
             pages.append(("tailscale", TailscalePage(self)))
-        pages.append(("report", ReportPage(self)))
+        pages += [("firewall", FirewallPage(self)), ("report", ReportPage(self))]
         for name, page in pages:
             stack.add_titled_with_icon(page, name, page.get_title(), page.get_icon_name())
         sidebar = Adw.ViewSwitcherSidebar(stack=stack)
@@ -479,10 +533,12 @@ class Window(Adw.ApplicationWindow):
             content=content)
         self.toasts.set_child(split)
         self.set_content(self.toasts)
-        page = os.environ.get("CONSTRUCT_APP_PAGE")
-        if page:
-            stack.set_visible_child_name(page)
+        self.stack = stack
         content.set_title(stack.get_visible_child().get_title())
+
+    def show_page(self, name):
+        if self.stack.get_child_by_name(name):
+            self.stack.set_visible_child_name(name)
 
     @staticmethod
     def with_header(child):
@@ -496,12 +552,20 @@ class Window(Adw.ApplicationWindow):
 
 
 class App(Adw.Application):
-    def __init__(self):
-        super().__init__(application_id=APP_ID)
+    """construct-app [PAGE]: a page's name opens it, in the window already open when there is one
+    (the firewall's notices open "firewall")."""
 
-    def do_activate(self):
-        (self.get_active_window() or Window(self)).present()
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+
+    def do_command_line(self, command_line):
+        window = self.get_active_window() or Window(self)
+        args = command_line.get_arguments()[1:]
+        if args:
+            window.show_page(args[0])
+        window.present()
+        return 0
 
 
 if __name__ == "__main__":
-    App().run(None)
+    App().run(sys.argv)

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,7 +20,7 @@ import (
 // firewallCmd is construct firewall (internal/firewall): status, log, allow, deny, unblock, and
 // watch, which construct-firewall-notice.service runs in the session to tell the person of a scan.
 func firewallCmd(ctx context.Context, args []string, out io.Writer) error {
-	usage := errors.New("usage: construct firewall status | log | allow PORT/tcp|udp [from ADDRESS|NETWORK] | deny NAME | unblock ADDRESS | watch")
+	usage := errors.New("usage: construct firewall status | log [--json] | allow PORT/tcp|udp [from ADDRESS|NETWORK] | deny NAME | unblock ADDRESS | watch")
 	if len(args) == 0 {
 		return usage
 	}
@@ -27,9 +28,18 @@ func firewallCmd(ctx context.Context, args []string, out io.Writer) error {
 	case "status":
 		return firewallStatus(ctx, out)
 	case "log":
+		if len(args) > 2 || (len(args) == 2 && args[1] != "--json") {
+			return usage
+		}
 		events, err := firewall.Log(ctx)
 		if err != nil {
 			return err
+		}
+		if len(args) == 2 {
+			if events == nil {
+				events = []firewall.Event{}
+			}
+			return json.NewEncoder(out).Encode(events)
 		}
 		if len(events) == 0 {
 			fmt.Fprintln(out, "nothing logged this boot: no unsolicited packet reached this machine, or none since it booted.")
@@ -133,6 +143,23 @@ func eventLine(e firewall.Event) string {
 	return fmt.Sprintf("%s%s %s %s/%d", when, kind, e.Source, e.Proto, e.Port)
 }
 
+// firewallApp is the desktop entry the scan notices are sent as, so GNOME keeps a policy for them
+// apart from Construct's other notices: Settings' Notifications (or the Construct app's Firewall
+// page) silences scans alone, and a click on one opens that page.
+const firewallApp = "io.github.construct_linux.Firewall"
+
+// scanNotice tells the person of a scan through org.gtk.Notifications, as a GApplication does,
+// and not notify-send: the shell drops a freedesktop notice that names an app as soon as its
+// sender leaves the bus (notificationDaemon.js, _onNameVanished), which notify-send does at once.
+// One id for every scan: a new one replaces the last instead of piling up on a busy network.
+func scanNotice(ctx context.Context, source netip.Addr) error {
+	notice := fmt.Sprintf("{'title': <'Someone is scanning this computer'>, 'body': <'%s tried port after port and got nothing; "+
+		"the firewall holds it for ten minutes. Click for what it tried, or to stop these notices.'>, 'priority': <'normal'>}", source)
+	return (program.With{Stdout: io.Discard}).Run(ctx, "gdbus", "call", "--session", "--dest", "org.gtk.Notifications",
+		"--object-path", "/org/gtk/Notifications", "--method", "org.gtk.Notifications.AddNotification",
+		firewallApp, "scan", notice)
+}
+
 // firewallWatch follows the kernel's journal for scans and tells the person of each source once
 // in a while, through the session's notifications: what the firewall holds, where from.
 func firewallWatch(ctx context.Context, out io.Writer) error {
@@ -153,9 +180,9 @@ func firewallWatch(ctx context.Context, out io.Writer) error {
 			}
 			told[e.Source] = time.Now()
 			fmt.Fprintln(out, eventLine(e))
-			_ = program.Run(ctx, "notify-send", "--app-name=Construct", "--icon=security-high", "--urgency=normal",
-				"Someone is scanning this computer",
-				fmt.Sprintf("%s tried port after port; the firewall holds it for ten minutes. construct firewall log says more.", e.Source))
+			if err := scanNotice(ctx, e.Source); err != nil {
+				fmt.Fprintln(out, "the notice was not sent:", err)
+			}
 		}
 	}
 	return c.Wait()
