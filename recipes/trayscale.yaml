@@ -1,7 +1,7 @@
 package:
   name: trayscale
   version: "0.21.0"
-  epoch: 4
+  epoch: 5
   description: GTK 4 and libadwaita client for the Tailscale daemon, with a tray icon
   copyright:
     - license: MIT
@@ -21,7 +21,8 @@ environment:
       - go
 
 pipeline:
-  # v0.21.0 and upstream master to dca5c6c (Add zh_CN translation) plus, on the fork's gnome-51
+  # v0.21.0 and upstream master to 9519976 (the window skips GTK calls that would set what it
+  # already shows, and restacks only the sidebar pages that moved, #373) plus, on the fork's gnome-51
   # branch: macOS install paths dropped, the README's note that the tray icon needs the
   # AppIndicator extension, the pages' calls to tailscaled moved off the main thread with a
   # timeout, so a slow or stuck daemon no longer freezes the window (upstream #262, #239),
@@ -33,7 +34,7 @@ pipeline:
     with:
       repository: https://github.com/Construct-Linux/trayscale
       branch: gnome-51
-      expected-commit: cc2c71200fde335ecf4b7a91516371505bef3656
+      expected-commit: c42bfa95b63387dceed94b961ea6b9f1b7d0e5f7
 
   # What dist.sh build and install do, which needs bash. The fork carries no tags, so the version
   # is given; -buildvcs=false keeps the checkout's state out of the binary. The translations are
