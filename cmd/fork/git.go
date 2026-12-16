@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
@@ -58,6 +59,37 @@ func (r repo) onBranch(ctx context.Context, branch string) error {
 		return fmt.Errorf("%s has uncommitted changes:\n%s", r.dir, status)
 	}
 	return nil
+}
+
+// atPin brings the checkout to the commit the recipe builds before anything is merged into it:
+// a checkout left behind the pin (another machine merged and pinned, and pushed) merged upstream
+// over a base the recipe no longer builds, and reported as conflicts what the pin had already
+// resolved. Behind, with nothing of its own, it is fast-forwarded (moved says so); ahead of the
+// pin, with merges or fixes not pinned yet, it stays; diverged from it, it is a person's to sort
+// out. The fork's own remote is fetched first when there is one, so a pin made elsewhere is known.
+func (r repo) atPin(ctx context.Context, pin string) (moved bool, err error) {
+	if remotes, _ := r.lines(ctx, "remote"); slices.Contains(remotes, "origin") {
+		if _, err := r.git(ctx, "fetch", "-q", "origin"); err != nil {
+			return false, err
+		}
+	}
+	head, err := r.git(ctx, "rev-parse", "HEAD")
+	if err != nil {
+		return false, err
+	}
+	if head == pin {
+		return false, nil
+	}
+	if _, err := r.git(ctx, "merge-base", "--is-ancestor", pin, "HEAD"); err == nil {
+		return false, nil
+	}
+	if _, err := r.git(ctx, "merge-base", "--is-ancestor", "HEAD", pin); err != nil {
+		return false, fmt.Errorf("%s is at %s, which neither contains nor is contained in the recipe's %s: bring the branch to the pin first", r.dir, short(head), short(pin))
+	}
+	if _, err := r.git(ctx, "merge", "-q", "--ff-only", pin); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // upstreamBranch is the default branch of the upstream remote, asked of the remote itself: the
