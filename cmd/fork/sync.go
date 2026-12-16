@@ -34,6 +34,13 @@ func syncCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err := r.onBranch(ctx, pin.Branch); err != nil {
 		return err
 	}
+	moved, err := r.atPin(ctx, pin.Commit)
+	if err != nil {
+		return err
+	}
+	if moved {
+		fmt.Fprintf(out, "%s: %s fast-forwarded to the recipe's %s\n", pin.Name, pin.Branch, short(pin.Commit))
+	}
 	if _, err := r.git(ctx, "fetch", "-q", "--tags", "upstream"); err != nil {
 		return err
 	}

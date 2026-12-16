@@ -208,6 +208,42 @@ func TestCleanMerge(t *testing.T) {
 	}
 }
 
+// A checkout behind the recipe's pin, with nothing of its own (the pin was merged and pushed from
+// another machine), is brought to the pin before upstream is merged: the merge is over what the
+// recipe builds. One that diverged from the pin is refused, and nothing is merged.
+func TestSyncFromThePin(t *testing.T) {
+	w := setup(t)
+	ctx := context.Background()
+	pinned := git(t, w.fork, "rev-parse", "HEAD")
+	git(t, w.fork, "reset", "-q", "--hard", "HEAD~1")
+	write(t, w.upstream, "c.txt", "c\n")
+	git(t, w.upstream, "add", "-A")
+	git(t, w.upstream, "commit", "-q", "-m", "c: add")
+	var out bytes.Buffer
+	if err := syncCmd(ctx, w.args("thefork"), &out); err != nil {
+		t.Fatal(err)
+	}
+	if r := w.report(t); r.Result != "merged" || git(t, w.fork, "rev-parse", "HEAD^1") != pinned {
+		t.Fatalf("not merged over the pin: %+v, first parent %s\n%s", r, git(t, w.fork, "rev-parse", "HEAD^1"), out.String())
+	}
+	if !strings.Contains(out.String(), "fast-forwarded to the recipe's") {
+		t.Errorf("the move is not said: %s", out.String())
+	}
+
+	w = setup(t)
+	git(t, w.fork, "reset", "-q", "--hard", "HEAD~1")
+	write(t, w.fork, "b.txt", "elsewhere\n")
+	git(t, w.fork, "add", "-A")
+	git(t, w.fork, "commit", "-q", "-m", "b: a commit the pin never saw")
+	head := git(t, w.fork, "rev-parse", "HEAD")
+	if err := syncCmd(ctx, w.args("thefork"), &out); err == nil || !strings.Contains(err.Error(), "neither contains nor is contained") {
+		t.Fatalf("a diverged checkout was synced: %v", err)
+	}
+	if got := git(t, w.fork, "rev-parse", "HEAD"); got != head {
+		t.Errorf("the diverged checkout moved to %s", got)
+	}
+}
+
 // Upstream released the fork's own history as one commit: the sides conflict everywhere they
 // both touched, and nothing differs where only upstream did. -ours records the head.
 func TestSquashedUpstream(t *testing.T) {
