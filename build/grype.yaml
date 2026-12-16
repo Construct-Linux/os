@@ -20,3 +20,24 @@ ignore:
   # A fix a recipe carries from its upstream's branch at a version Wolfi's feed does not know:
   # the feed names the Wolfi build that fixed it, and a recipe below that build is flagged though
   # it holds the same fix. Each rule names the recipe's build, so it lapses at the next one.
+  # task 3.55.0-r0 is built with x/net 0.64.0 (go/bump in recipes/task.yaml), the IDNA label
+  # length fix all three name; Wolfi's feed says its own 3.55.0-r3, a build of a version its index
+  # does not carry yet.
+  - vulnerability: CVE-2026-97044
+    reason: "recipes/task 3.55.0-r0 is built with golang.org/x/net 0.64.0, which carries the fix"
+    package:
+      name: task
+      version: 3.55.0-r0
+      type: apk
+  - vulnerability: GHSA-h87h-c7mg-j78c
+    reason: "recipes/task 3.55.0-r0 is built with golang.org/x/net 0.64.0, which carries the fix"
+    package:
+      name: task
+      version: 3.55.0-r0
+      type: apk
+  - vulnerability: GO-2026-7051
+    reason: "recipes/task 3.55.0-r0 is built with golang.org/x/net 0.64.0, which carries the fix"
+    package:
+      name: task
+      version: 3.55.0-r0
+      type: apk
