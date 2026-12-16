@@ -246,6 +246,37 @@ func lockResolution(resolved []resolvedPackage, old lockFile, all bool, recipes 
 	return l, nil
 }
 
+// lockWorld is the configuration task lock resolves a second time: root's own, with Wolfi's
+// packages that apko resolved from it at Wolfi's newest pinned where the old lock pins them.
+// Resolving the configuration alone is what says which packages the root asks for now, but at
+// Wolfi's newest a package can depend on names its pinned version never needed (openssl 4.0.4-r5's
+// PQC metapackages, beside a lock at 4.0.4-r0), and taking every resolved name would pin and
+// install them. Resolved again with the pins, only what the pinned versions need comes in; a
+// package new to the configuration is still at Wolfi's newest, and one it dropped is not pinned.
+// With all, nothing is pinned and the second resolution is the first.
+func lockWorld(config string, resolved []resolvedPackage, old lockFile, all bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "include: %s\ncontents:\n  packages:\n", config)
+	if all {
+		return b.String()
+	}
+	kept := map[string]string{}
+	for _, p := range old.Wolfi {
+		kept[p.Name] = p.Version
+	}
+	var pins []string
+	for _, p := range resolved {
+		if !p.ours() && kept[p.Name] != "" {
+			pins = append(pins, p.Name+"="+kept[p.Name])
+		}
+	}
+	sort.Strings(pins)
+	for _, p := range pins {
+		fmt.Fprintf(&b, "    - %s\n", p)
+	}
+	return b.String()
+}
+
 // changes says what differs from old to new, a line per package, sorted: bumps, then what came
 // and went.
 func changes(old, new lockFile) []string {
@@ -328,8 +359,8 @@ func readIndex(src string) ([]apkPackage, error) {
 // _output/lock and says what changed, or image lock outdated, which says as Markdown what Wolfi
 // has newer than the locks and writes nothing.
 func lockCmd(args []string) error {
-	if len(args) == 0 || (args[0] != "write" && args[0] != "outdated" && args[0] != "passed") {
-		return errors.New("lock write [-all] | lock outdated | lock passed")
+	if len(args) == 0 || (args[0] != "world" && args[0] != "write" && args[0] != "outdated" && args[0] != "passed") {
+		return errors.New("lock world [-all] | lock write [-all] | lock outdated | lock passed")
 	}
 	roots := []lockedRoot{lockedRoots["rootfs.tar"], lockedRoots["initrd.tar"]}
 	switch args[0] {
@@ -339,6 +370,23 @@ func lockCmd(args []string) error {
 		return lockPassed(roots)
 	}
 	all := len(args) > 1 && args[1] == "-all"
+	if args[0] == "world" {
+		for _, root := range roots {
+			resolved, err := readResolution(filepath.Join(out, "lock", root.Name+".newest.json"))
+			if err != nil {
+				return err
+			}
+			old, err := readLockFile(root.Lock)
+			if err != nil {
+				return err
+			}
+			world := lockWorld(root.Config, resolved, old, all)
+			if err := os.WriteFile(filepath.Join(out, "lock", root.Name+".world.yaml"), []byte(world), 0o644); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	recipes, err := readRecipes("recipes")
 	if err != nil {
 		return err
