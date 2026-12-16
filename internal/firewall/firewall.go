@@ -181,7 +181,7 @@ func ParseLog(r io.Reader) []Event {
 			continue
 		}
 		e := Event{Scan: m[1] == "scan"}
-		if t, err := time.Parse("2006-01-02T15:04:05-0700", strings.Fields(line)[0]); err == nil {
+		if t, err := time.Parse(time.RFC3339, strings.Fields(line)[0]); err == nil {
 			e.Time = t
 		}
 		for _, f := range field.FindAllStringSubmatch(m[2], -1) {
