@@ -48,12 +48,13 @@ func TestParseScanners(t *testing.T) {
 	}
 }
 
-// The kernel's log lines, as journalctl -o short-iso prints them: a scan and a drop, with the
+// The kernel's log lines, as the image's journalctl -o short-iso prints them (RFC 3339, the
+// offset with its colon): a scan and a drop, with the
 // source, the protocol and the port; anything else in the journal is passed over.
 func TestParseLog(t *testing.T) {
-	lines := `2026-10-19T14:00:01-0300 construct kernel: construct-fw scan: IN=enp0s3 OUT= MAC=52:54:00:12:34:56 SRC=10.99.0.2 DST=10.99.0.1 LEN=60 TOS=0x00 PREC=0x00 TTL=64 ID=1 DF PROTO=TCP SPT=43210 DPT=9003 WINDOW=64240 RES=0x00 SYN URGP=0
-2026-10-19T14:00:02-0300 construct kernel: something else entirely
-2026-10-19T14:00:03-0300 construct kernel: construct-fw drop: IN=enp0s3 OUT= SRC=2001:db8::7 DST=2001:db8::1 LEN=80 PROTO=UDP SPT=5000 DPT=161 LEN=60
+	lines := `2026-10-19T14:00:01-03:00 construct kernel: construct-fw scan: IN=enp0s3 OUT= MAC=52:54:00:12:34:56 SRC=10.99.0.2 DST=10.99.0.1 LEN=60 TOS=0x00 PREC=0x00 TTL=64 ID=1 DF PROTO=TCP SPT=43210 DPT=9003 WINDOW=64240 RES=0x00 SYN URGP=0
+2026-10-19T14:00:02-03:00 construct kernel: something else entirely
+2026-10-19T14:00:03-03:00 construct kernel: construct-fw drop: IN=enp0s3 OUT= SRC=2001:db8::7 DST=2001:db8::1 LEN=80 PROTO=UDP SPT=5000 DPT=161 LEN=60
 `
 	ev := ParseLog(strings.NewReader(lines))
 	if len(ev) != 2 {
