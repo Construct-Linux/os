@@ -137,8 +137,14 @@ tasks:
     deps: [keygen]
     cmds:
       - mkdir -p _output/lock
-      - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} lock image/apko.yaml --arch x86_64 --output _output/lock/rootfs.lock.json
-      - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} lock image/initrd/apko.yaml --arch x86_64 --output _output/lock/initrd.lock.json
+      # Twice: the configuration alone says what the root asks for, and again with the lock's pins
+      # (image lock world) says what the pinned versions need, which is what is pinned.
+      - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} lock image/apko.yaml --arch x86_64 --output _output/lock/rootfs.newest.json
+      - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} lock image/initrd/apko.yaml --arch x86_64 --output _output/lock/initrd.newest.json
+      - docker run --rm -v {{.ROOT_DIR}}:/work cgr.dev/chainguard/wolfi-base chown -R {{.UID}}:{{.UID}} /work/_output/lock
+      - go run ./cmd/image lock world {{.CLI_ARGS}}
+      - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} lock _output/lock/rootfs.world.yaml --arch x86_64 --output _output/lock/rootfs.lock.json
+      - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} lock _output/lock/initrd.world.yaml --arch x86_64 --output _output/lock/initrd.lock.json
       - docker run --rm -v {{.ROOT_DIR}}:/work cgr.dev/chainguard/wolfi-base chown -R {{.UID}}:{{.UID}} /work/_output/lock
       - go run ./cmd/image lock write {{.CLI_ARGS}}
       # A lock is written only to be built: apko installs it and check-lock finds every package it

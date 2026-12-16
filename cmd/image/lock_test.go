@@ -71,6 +71,25 @@ func TestLockResolution(t *testing.T) {
 // What Wolfi has newer, as apk orders versions: a Wolfi pin below its newest, a recipe below
 // Wolfi's own package of it (by origin, a subpackage too); a recipe's pin is the recipe's, and a
 // line the index no longer has is no news.
+// The second resolution pins Wolfi's packages the lock already pins, and nothing else: a name only
+// Wolfi's newest version of a pinned package needs (PQC-MLKEM) is left to the pinned version to
+// ask for, a recipe's package stays free to take its build, and nothing is pinned with -all.
+func TestLockWorld(t *testing.T) {
+	resolved := []resolvedPackage{
+		{"openssl-4.0-libcrypto", "https://packages.wolfi.dev/os/x86_64/openssl-4.0-libcrypto-4.0.4-r5.apk", "4.0.4-r5"},
+		{"PQC-MLKEM", "https://packages.wolfi.dev/os/x86_64/PQC-MLKEM-1-r0.apk", "1-r0"},
+		{"trayscale", "./packages/x86_64/trayscale-0.21.0-r5.apk", "0.21.0-r5"},
+	}
+	old := lockFile{Ours: []pin{{"trayscale", "0.21.0-r4"}}, Wolfi: []pin{{"openssl-4.0-libcrypto", "4.0.4-r0"}, {"dropped", "1-r0"}}}
+	want := "include: image/apko.yaml\ncontents:\n  packages:\n    - openssl-4.0-libcrypto=4.0.4-r0\n"
+	if got := lockWorld("image/apko.yaml", resolved, old, false); got != want {
+		t.Errorf("pinned:\n%s\nwant:\n%s", got, want)
+	}
+	if got := lockWorld("image/apko.yaml", resolved, old, true); got != "include: image/apko.yaml\ncontents:\n  packages:\n" {
+		t.Errorf("-all:\n%s", got)
+	}
+}
+
 func TestOutdated(t *testing.T) {
 	l := lockFile{Ours: []pin{{"pcsc-lite", "2.5.3-r1"}}, Wolfi: []pin{{"zlib", "1.3.2.1_rc20260917-r0"}, {"mesa-libs", "18.0_rc20260919-r0"}, {"gone", "1-r0"}, {"nettle", "3.10.2-r2"}}}
 	recipes := []recipe{{File: "pcsc-lite", Name: "pcsc-lite", Version: "2.5.3", Epoch: 1}, {File: "gdm", Name: "gdm", Version: "49.1", Epoch: 2}}
