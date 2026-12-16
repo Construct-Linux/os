@@ -1,7 +1,7 @@
 package:
   name: trayscale
   version: "0.21.0"
-  epoch: 5
+  epoch: 6
   description: GTK 4 and libadwaita client for the Tailscale daemon, with a tray icon
   copyright:
     - license: MIT
@@ -35,6 +35,14 @@ pipeline:
       repository: https://github.com/Construct-Linux/trayscale
       branch: gnome-51
       expected-commit: c42bfa95b63387dceed94b961ea6b9f1b7d0e5f7
+
+  # Upstream pins golang.org/x/net 0.63.0, whose IDNA conversion GO-2026-7051 (High) names: a long
+  # invalid hostname costs unbounded CPU. Drop when the fork's go.mod has x/net 0.64.0 or newer.
+  # go-version keeps go.mod's own: gobump would write 1.27.0 below what tailscale.com requires.
+  - uses: go/bump
+    with:
+      deps: golang.org/x/net@v0.64.0
+      go-version: "1.27.4"
 
   # What dist.sh build and install do, which needs bash. The fork carries no tags, so the version
   # is given; -buildvcs=false keeps the checkout's state out of the binary. The translations are
