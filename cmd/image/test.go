@@ -521,8 +521,13 @@ func (r *report) systemChecks(g *guest) {
 	// entry its ssh-terminfo feature sends a server with infocmp.
 	colors, err := g.run(`TERM=xterm-ghostty tput colors && infocmp -0 -x xterm-ghostty | grep -c '^xterm-ghostty|'`, "")
 	r.add("ghostty's terminfo", err == nil && strings.Join(strings.Fields(colors), " ") == "256 1", oneLine(colors)+errText(err))
+	// Task is the recipe's, which the lock pins, and not Wolfi's older one.
+	task := "the lock's task"
+	if l, err := readLockFile("image/apko.lock.yaml"); err == nil {
+		task, _, _ = strings.Cut(l.pinned()["task"], "-r")
+	}
 	tools, err := g.run(`task --version && ifconfig lo | head -1 && unpigz --version 2>&1 | head -1`, "")
-	r.add("command-line tools", err == nil && strings.Contains(tools, "3.54") && strings.Contains(tools, "lo:"), oneLine(tools)+errText(err))
+	r.add("command-line tools", err == nil && task != "" && strings.HasPrefix(tools, task+"\n") && strings.Contains(tools, "lo:"), oneLine(tools)+errText(err))
 	// Their manuals (the -doc packages), and the index bake made in /usr (etc/man_db.conf), which
 	// whatis reads.
 	manual, err := g.run(`man -w top && whatis ls`, "")
