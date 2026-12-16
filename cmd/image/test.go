@@ -431,8 +431,35 @@ func (r *report) systemChecks(g *guest) {
 		}
 		time.Sleep(time.Second)
 	}
-	_, _ = g.eval(`Main.messageTray.getSources().forEach(s => s.destroy())`)
 	r.add("firewall scan notice", slices.Contains(told, "Someone is scanning this computer"), strings.Join(told, "; "))
+	// The notice is the Firewall entry's, so GNOME keeps a policy for it alone, and a click on it
+	// opens the Construct app (on its Firewall page).
+	var noticeApp string
+	_ = g.evalJSON(`return Main.messageTray.getSources().find(s => s.notifications.some(n => n.title === "Someone is scanning this computer"))?.policy.id ?? "";`, &noticeApp)
+	_, _ = g.eval(`Main.messageTray.getSources().flatMap(s => s.notifications).find(n => n.title === "Someone is scanning this computer")?.activate(); true`)
+	opened := until(20*time.Second, time.Second, func() bool { return g.windows("io.github.construct_linux.Construct.desktop") > 0 })
+	quit := g.quitApp("io.github.construct_linux.Construct.desktop")
+	_, _ = g.eval(`Main.messageTray.getSources().forEach(s => s.destroy())`)
+	r.add("firewall notice opens its page", noticeApp == "io.github.construct_linux.Firewall" && opened && quit,
+		fmt.Sprintf("app %q, window opened %v, quit %v", noticeApp, opened, quit))
+	// Turned off as Settings or the Firewall page turn it off, a scan from another source is logged
+	// and held as before, and no notice comes. The shell keeps a muted app's notice, to show once it
+	// is turned on again: it is taken back first.
+	const policy = `org.gnome.desktop.notifications.application:/org/gnome/desktop/notifications/application/io-github-construct-linux-firewall/`
+	muted, _ := g.run(asLive+`gsettings set `+policy+` enable false; `+
+		`ip netns add fwmute && ip link add fm0 type veth peer name fm1 netns fwmute && `+
+		`ip addr add 10.97.0.1/24 dev fm0 && ip link set fm0 up && ip -n fwmute addr add 10.97.0.2/24 dev fm1 && ip -n fwmute link set fm1 up && `+
+		`for p in $(seq 9001 9015); do ip netns exec fwmute timeout 0.3 bash -c "echo > /dev/tcp/10.97.0.1/$p" 2>/dev/null; done; sleep 3; `+
+		`construct firewall log --json | grep -c '"scan":true,"source":"10.97.0.2"'; `+
+		`construct firewall unblock 10.97.0.2 >/dev/null; ip netns del fwmute`, "")
+	var mutedTold []string
+	_ = g.evalJSON(`return Main.messageTray.getSources().flatMap(s => s.notifications.map(n => n.title));`, &mutedTold)
+	// On again for every view and boot after this one: the disk keeps the live user's dconf.
+	unmuted, _ := g.run(asLive+`gdbus call --session --dest org.gtk.Notifications --object-path /org/gtk/Notifications `+
+		`--method org.gtk.Notifications.RemoveNotification io.github.construct_linux.Firewall scan >/dev/null; `+
+		asLive+`gsettings reset `+policy+` enable; `+asLive+`gsettings get `+policy+` enable`, "")
+	r.add("firewall notice silenced", strings.HasPrefix(muted, "1") && !slices.Contains(mutedTold, "Someone is scanning this computer") && strings.TrimSpace(unmuted) == "true",
+		oneLine(muted)+" told: "+strings.Join(mutedTold, "; ")+"; on again: "+oneLine(unmuted))
 	dock, err := g.run(asLive+`docker run --rm cgr.dev/chainguard/wolfi-base echo container-ran 2>&1`, "")
 	_ = os.WriteFile(filepath.Join(r.dir, "docker.txt"), []byte(dock), 0o644)
 	r.add("docker", err == nil && strings.Contains(dock, "container-ran"), lastLine(dock))
