@@ -34,11 +34,11 @@ maximize=@as []
 unmaximize=@as []
 
 # The set a developer keeps on: tray icons, clipboard history, the panel's tweaks, staying
-# awake, system monitors, tiling, a taskbar, and disks and USB sticks on the desktop. User Themes, Workspace Indicator, Removable
+# awake, system monitors, tiling, a taskbar, disks and USB sticks on the desktop, and AirPods. User Themes, Workspace Indicator, Removable
 # Drive Menu and Night Theme Switcher are installed, off: Orchis is the system shell theme, and
 # the last turns libadwaita light by day while the shell and GTK 3 stay on Orchis's dark theme.
 [org/gnome/shell]
-enabled-extensions=['appindicatorsupport@rgcjonas.gmail.com', 'clipboard-indicator@tudmotu.com', 'just-perfection-desktop@just-perfection', 'caffeine@patapon.info', 'Vitals@CoreCoding.com', 'tilingshell@ferrarodomenico.com', 'dash-to-panel@jderose9.github.com', 'gtk4-ding@smedius.gitlab.com']
+enabled-extensions=['appindicatorsupport@rgcjonas.gmail.com', 'clipboard-indicator@tudmotu.com', 'just-perfection-desktop@just-perfection', 'caffeine@patapon.info', 'Vitals@CoreCoding.com', 'tilingshell@ferrarodomenico.com', 'dash-to-panel@jderose9.github.com', 'gtk4-ding@smedius.gitlab.com', 'earport@anoryth.github.io']
 
 # The dock: Files, the browser, the editor, the terminal, Software, Calendar.
 favorite-apps=['org.gnome.Nautilus.desktop', 'firefox.desktop', 'code.desktop', 'com.mitchellh.ghostty.desktop', 'org.gnome.Software.desktop', 'org.gnome.Calendar.desktop']

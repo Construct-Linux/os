@@ -123,6 +123,8 @@ contents:
     - gnome-shell-extension-clipboard-indicator-lang=73-r0
     - gnome-shell-extension-dash-to-panel=74-r9
     - gnome-shell-extension-drive-menu=51.0-r0
+    - gnome-shell-extension-earport=0.8.1-r0
+    - gnome-shell-extension-earport-lang=0.8.1-r0
     - gnome-shell-extension-gtk4-ding=100.29_git20261002-r3
     - gnome-shell-extension-gtk4-ding-lang=100.29_git20261002-r3
     - gnome-shell-extension-just-perfection=37.0-r1
@@ -1018,6 +1020,7 @@ contents:
     - procps=4.0.8-r0
     - procps-doc=4.0.8-r0
     - protobuf-c=1.5.2-r14
+    - pulseaudio-utils=17.0-r15
     - py3-pip-wheel=26.3.1-r0
     - py3.13-backports.tarfile=1.2.0-r7
     - py3.13-cairo=1.29.2-r3

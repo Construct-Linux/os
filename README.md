@@ -21,9 +21,9 @@ rough edges, and say where they are.
 - **Its own look**: Orchis in Construct's colours for the shell, GTK 3 and libadwaita apps alike,
   following the light/dark switch; Tela icons; Bibata's cursor. A top bar with the clock and
   indicators on the right, and a small centred dock. Extensions: AppIndicator, Caffeine, Clipboard
-  Indicator, Dash to Panel, Desktop Icons, Drive Menu, Just Perfection, Night Theme Switcher,
-  Tiling Shell, User Theme, Vitals, Workspace Indicator.
-- **Built for GNOME 51, fixed where it is not**: the theme, the icons, the cursor, six of the
+  Indicator, Dash to Panel, Desktop Icons, Drive Menu, EarPort (AirPods), Just Perfection,
+  Night Theme Switcher, Tiling Shell, User Theme, Vitals, Workspace Indicator.
+- **Built for GNOME 51, fixed where it is not**: the theme, the icons, the cursor, seven of the
   extensions and Trayscale come from [forks](https://github.com/Construct-Linux) with a
   `gnome-51` branch - upstream's issues triaged against this stack, one commit per fix - and each
   recipe pins its commit and names the fixes it takes.
