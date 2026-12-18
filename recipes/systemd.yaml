@@ -1,8 +1,8 @@
-# Wolfi's systemd (wolfi-dev/os systemd.yaml, 262.2 epoch 1, with its files in systemd/), built
+# Wolfi's systemd (wolfi-dev/os systemd.yaml, 263 epoch 0, with its files in systemd/), built
 # with what Wolfi turns off and the desktop needs:
 # - sysupdate and sysupdated, in their own subpackage: the updates' engine and the D-Bus service
-#   GNOME Software updates the OS through (sysupdated goes in v263, for Varlink: construct-update
-#   and GNOME Software move then).
+#   GNOME Software updates the OS through (sysupdated goes in a release after v263, for Varlink:
+#   construct-update and GNOME Software move then).
 # - FIDO2: Wolfi builds without libfido2, so systemd-cryptenroll cannot enrol a security key and
 #   systemd-cryptsetup has no token to open /var with one (touch and the key's PIN). libfido2 is
 #   opened at run time: the root and the initrd install it themselves.
@@ -13,9 +13,9 @@
 # not run.
 package:
   name: systemd
-  version: "262.2"
-  # Above Wolfi's 262.2-r3, a rebuild of its man pages.
-  epoch: 4
+  version: "263"
+  # Above Wolfi's 263-r0.
+  epoch: 1
   description: The systemd System and Service Manager
   copyright:
     - license: LGPL-2.1-or-later AND GPL-2.0-or-later
@@ -127,7 +127,7 @@ pipeline:
     with:
       repository: https://github.com/systemd/systemd
       tag: v${{package.version}}
-      expected-commit: 63511d7283d7d0e2a2fc28075481afaf1a7be8f5
+      expected-commit: 43cffb16c8aa4da3a4511c8636e3ec925fab15c3
 
   - uses: patch
     with:
@@ -140,7 +140,7 @@ pipeline:
         -Dmode=release \
         -Dvmspawn=enabled \
         -Dinstall-tests=true \
-        -Dstandalone-binaries=true \
+        -Dstandalone-binaries=repart,shutdown,sysusers,tmpfiles \
         -Dsplit-bin=false \
         -Ddefault-dnssec=no \
         -Dman=enabled \
@@ -384,6 +384,9 @@ subpackages:
           mv usr/lib/systemd/system/systemd-imdsd.socket "${{targets.subpkgdir}}/usr/lib/systemd/system/"
           mv usr/lib/systemd/system/systemd-imds-early-network.service "${{targets.subpkgdir}}/usr/lib/systemd/system/"
           mv usr/lib/systemd/system/systemd-imds-import.service "${{targets.subpkgdir}}/usr/lib/systemd/system/"
+          mv usr/lib/systemd/system/systemd-imds-import-initrd.service "${{targets.subpkgdir}}/usr/lib/systemd/system/"
+          mv usr/lib/systemd/system/systemd-imds-metrics.socket "${{targets.subpkgdir}}/usr/lib/systemd/system/"
+          mv usr/lib/systemd/system/systemd-imds-metrics@.service "${{targets.subpkgdir}}/usr/lib/systemd/system/"
 
           # Polkit policy
           mv usr/share/polkit-1/actions/io.systemd.imds.policy "${{targets.subpkgdir}}/usr/share/polkit-1/actions/"
@@ -464,6 +467,20 @@ subpackages:
 
           find . -name '*udev*' -exec rm -f {} \;
           find . -name '*systemd-hwdb*'  -exec rm -f {} \;
+
+          # Make systemd-udevd skip systemd-nsresourced in userdb
+          # lookups. nsresourced answers only after it has loaded its
+          # BPF-LSM programs, which can outlast the udevd start timeout
+          # on slow CPUs. nsresourced never knows the system groups
+          # that udev rules name.
+          #
+          # Written here, not in the main pipeline: the copy above
+          # would ship it in both packages.
+          mkdir -p "${{targets.subpkgdir}}/usr/lib/systemd/system/systemd-udevd.service.d"
+          cat > "${{targets.subpkgdir}}/usr/lib/systemd/system/systemd-udevd.service.d/10-userdb-bypass-nsresourced.conf" <<EOF
+          [Service]
+          Environment=SYSTEMD_BYPASS_USERDB=io.systemd.NamespaceResource
+          EOF
   - name: "systemd-init"
     description: "Configure systemd for use as an init system"
     dependencies:
@@ -514,6 +531,7 @@ subpackages:
           mkdir -p ${{targets.subpkgdir}}/usr/lib/systemd/system/sockets.target.wants
           mv ${{targets.destdir}}/usr/lib/systemd/system/systemd-logind.service ${{targets.subpkgdir}}/usr/lib/systemd/system/
           mv ${{targets.destdir}}/usr/lib/systemd/system/systemd-logind-varlink.socket ${{targets.subpkgdir}}/usr/lib/systemd/system/
+          mv ${{targets.destdir}}/usr/lib/systemd/system/systemd-logind-metrics.socket ${{targets.subpkgdir}}/usr/lib/systemd/system/
           mv ${{targets.destdir}}/usr/lib/systemd/system/dbus-org.freedesktop.login1.service ${{targets.subpkgdir}}/usr/lib/systemd/system/
           mv ${{targets.destdir}}/usr/lib/systemd/system/multi-user.target.wants/systemd-logind.service ${{targets.subpkgdir}}/usr/lib/systemd/system/multi-user.target.wants/
           mv ${{targets.destdir}}/usr/lib/systemd/system/sockets.target.wants/systemd-logind-varlink.socket ${{targets.subpkgdir}}/usr/lib/systemd/system/sockets.target.wants/
