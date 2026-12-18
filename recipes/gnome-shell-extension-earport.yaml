@@ -1,0 +1,74 @@
+package:
+  name: gnome-shell-extension-earport
+  version: "0.8.1"
+  epoch: 0
+  description: AirPods in GNOME Shell's Quick Settings, and the service that talks to them
+  copyright:
+    - license: GPL-3.0-or-later
+  dependencies:
+    # The service runs pactl to restart the AirPods' audio after they come back from another
+    # device: PipeWire's PulseAudio server is in the image, its command line is not.
+    runtime:
+      - bluez
+      - gnome-shell
+      - pipewire-pulse
+      - pulseaudio-utils
+
+environment:
+  contents:
+    packages:
+      - bluez-dev
+      - build-base
+      - busybox
+      - ffmpeg-8.1-dev
+      - gettext
+      - glib-dev
+      - meson
+      - ninja
+      - pipewire-dev
+      - pkgconf
+
+pipeline:
+  # v0.8.1 and upstream main to 06ef75b (a test's timing) plus, on the fork's gnome-51 branch: a
+  # stem press changes the track of the player that started last, one from before the service
+  # included (upstream #28), and a microphone muted with the stem stays muted while a call closes
+  # and reopens it (part of upstream #25). The fallbacks for shells before 51 are gone.
+  - uses: git-checkout
+    with:
+      repository: https://github.com/Construct-Linux/earport
+      branch: gnome-51
+      expected-commit: f7ff72ced0165f7bbf964ab0826e8b7746604872
+
+  # hd_mic: the AirPods' microphone in high quality, decoded by FFmpeg and offered as a PipeWire
+  # source, where the headset profile drops playback to call quality while it records. Required,
+  # not auto: without its libraries the build would leave the feature out and say nothing. FFmpeg
+  # is the one Firefox and GStreamer already bring (recipes/ffmpeg-8.1).
+  # The service's unit is started by D-Bus when the extension asks for it: no preset enables it.
+  - runs: |
+      meson setup output daemon --prefix=/usr --buildtype=plain -Dhd_mic=enabled
+      meson compile -C output
+      DESTDIR="${{targets.destdir}}" meson install -C output --no-rebuild
+
+  # The schema goes system-wide because the image compiles /usr/share/glib-2.0/schemas at build,
+  # and the catalogs to /usr/share/locale (the shell binds the domain there when the extension has
+  # no locale/ dir) so split/locales can carry them.
+  - runs: |
+      uuid=earport@anoryth.github.io
+      dest="${{targets.destdir}}/usr/share/gnome-shell/extensions/$uuid"
+      mkdir -p "$dest"
+      cp -r extension/*.js extension/metadata.json extension/stylesheet.css extension/icons "$dest"/
+      install -Dm644 extension/schemas/org.gnome.shell.extensions.earport.gschema.xml \
+        "${{targets.destdir}}/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.earport.gschema.xml"
+      for po in po/*.po; do
+        lang=$(basename "$po" .po)
+        mkdir -p "${{targets.destdir}}/usr/share/locale/$lang/LC_MESSAGES"
+        msgfmt --check -o "${{targets.destdir}}/usr/share/locale/$lang/LC_MESSAGES/earport.mo" "$po"
+      done
+      grep -q '"51"' "$dest/metadata.json"
+
+  - uses: strip
+
+subpackages:
+  - name: gnome-shell-extension-earport-lang
+    pipeline:
+      - uses: split/locales
