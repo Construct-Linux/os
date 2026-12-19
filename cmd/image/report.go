@@ -133,6 +133,12 @@ func (r *report) system(g *guest) {
 		// logged as it dies, below error priority; the native stack alone stops at GJS.
 		js, _ := g.run(`journalctl -b --no-pager -o cat _COMM=gnome-shell | grep -A80 'Stack trace for context' || true`, "")
 		_ = os.WriteFile(filepath.Join(r.dir, "coredumps.txt"), []byte(js+"\n"+info), 0o644)
+		// The whole journal: a core's error is logged once it is written, so journal-context.txt's
+		// seconds before it can miss the crash - Code's was 73 s earlier (issue #135) - and the
+		// release builder's machine is gone after the run.
+		if all, err := g.run(`journalctl -b -q --no-pager -o short-monotonic`, ""); err == nil {
+			_ = os.WriteFile(filepath.Join(r.dir, "journal.txt"), []byte(all), 0o644)
+		}
 	}
 	errs, errsErr := g.run(`journalctl -b -p err -q --no-pager -o short-monotonic`, "")
 	// What GNOME Shell logs below error priority but is a bug all the same: an extension's
