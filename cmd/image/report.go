@@ -287,7 +287,9 @@ func withoutCastFormats(errs string, window [2]float64) string {
 // before the kernel sleeps and thaws it after, the harness logs in over and over to see the guest
 // go and come back, and a login that lands while the slice is frozen gets no session scope -
 // systemd's "Cannot start frozen unit Session N of User root", pam_systemd's
-// UnitAllocationFailed. Any other error then stays, and the same refusal at any other time.
+// UnitAllocationFailed. The last of those logins to end has logind stop root's manager and runtime
+// directory ten seconds later, which systemd refuses too when that falls due in the freeze. Any
+// other error then stays, and the same refusal at any other time.
 func withoutFrozenLogins(errs string, window [2]float64) string {
 	if window[1] == 0 {
 		return errs
@@ -304,6 +306,8 @@ func withoutFrozenLogins(errs string, window [2]float64) string {
 
 func frozenLogin(line string) bool {
 	return strings.Contains(line, " systemd[1]: Cannot start frozen unit Session ") && strings.Contains(line, " of User root.") ||
+		strings.HasSuffix(line, " systemd[1]: Cannot stop frozen unit User Manager for UID 0.") ||
+		strings.HasSuffix(line, " systemd[1]: Cannot stop frozen unit User Runtime Directory /run/user/0.") ||
 		strings.Contains(line, " pam_systemd(sshd:session): ") && strings.Contains(line, "io.systemd.Login.UnitAllocationFailed")
 }
 

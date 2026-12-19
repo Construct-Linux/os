@@ -45,18 +45,23 @@ func TestWithoutCastFormats(t *testing.T) {
 	}
 }
 
-// A root login refused a scope while the sessions were frozen for the sleep goes; the same refusal
-// at another time, another user's, and anything else's during the sleep stay.
+// A root login refused a scope while the sessions were frozen for the sleep goes, and so does the
+// stop of root's manager refused then; the same refusal at another time, another user's, and
+// anything else's during the sleep stay.
 func TestWithoutFrozenLogins(t *testing.T) {
 	errs := strings.Join([]string{
 		"[  900.000000] construct systemd[1]: Cannot start frozen unit Session 900 of User root.",
 		"[ 1243.704298] construct systemd[1]: Cannot start frozen unit Session 1042 of User root.",
 		"[ 1243.704894] construct sshd-session[36791]: pam_systemd(sshd:session): Varlink call io.systemd.Login.CreateSession failed: io.systemd.Login.UnitAllocationFailed",
+		"[ 1243.800000] construct systemd[1]: Cannot stop frozen unit User Manager for UID 0.",
+		"[ 1243.800034] construct systemd[1]: Cannot stop frozen unit User Runtime Directory /run/user/0.",
+		"[ 1243.900000] construct systemd[1]: Cannot stop frozen unit User Manager for UID 1000.",
 		"[ 1244.000000] construct systemd[1]: Cannot start frozen unit Session 7 of User live.",
 		"[ 1248.240492] construct kernel: xhci_hcd 0000:00:03.0: xHC error in resume, USBSTS 0x401, Reinit",
 	}, "\n")
 	got := withoutFrozenLogins(errs, [2]float64{1240, 1260})
 	if strings.Contains(got, "1042") || strings.Contains(got, "UnitAllocationFailed") ||
+		strings.Contains(got, "UID 0.") || strings.Contains(got, "/run/user/0.") || !strings.Contains(got, "UID 1000.") ||
 		!strings.Contains(got, "Session 900") || !strings.Contains(got, "User live") || !strings.Contains(got, "xHC error") {
 		t.Errorf("kept:\n%s", got)
 	}
