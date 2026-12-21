@@ -41,7 +41,7 @@ func TestKeyListTellsItsPersonWhetherVarIsEncrypted(t *testing.T) {
 			}
 		}
 		var out bytes.Buffer
-		if err := keyList(t.Context(), []string{"--json"}, &out, root); err != nil {
+		if err := keyList([]string{"--json"}, &out, root); err != nil {
 			t.Fatalf("encrypted %v: %v", encrypted, err)
 		}
 		var got struct {

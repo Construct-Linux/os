@@ -15,11 +15,22 @@ import (
 	"strings"
 )
 
+// Encrypted says whether the running /var is LUKS2: whether systemd-cryptsetup opened it as
+// mapper/var under dev (/dev), as the units that run only on an installed machine ask. Anyone may
+// ask it; which partition it was opened from only root may (VarPartition).
+func Encrypted(dev string) (bool, error) {
+	_, err := os.Stat(filepath.Join(dev, "mapper", "var"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // VarPartition is the encrypted partition the running /var is opened from, or "" when /var is not
 // encrypted (a stick). dev is /dev.
 func VarPartition(ctx context.Context, dev string) (string, error) {
-	if _, err := os.Stat(filepath.Join(dev, "mapper", "var")); errors.Is(err, os.ErrNotExist) {
-		return "", nil
+	if encrypted, err := Encrypted(dev); !encrypted {
+		return "", err
 	}
 	var out bytes.Buffer
 	if err := (program.With{Stdout: &out}).Run(ctx, "cryptsetup", "status", "var"); err != nil {

@@ -29,7 +29,7 @@ func keyCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 	}
 	switch args[0] {
 	case "list":
-		return keyList(ctx, args[1:], stdout, "/")
+		return keyList(args[1:], stdout, "/")
 	case "add":
 		return keyAdd(ctx, args[1:], stdin, stdout)
 	case "remove":
@@ -42,7 +42,7 @@ func keyCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 	return fmt.Errorf("key: %q is none of list, add, remove, lock-on-removal, removed", args[0])
 }
 
-func keyList(ctx context.Context, args []string, stdout io.Writer, root string) error {
+func keyList(args []string, stdout io.Writer, root string) error {
 	fl := flag.NewFlagSet("key list", flag.ContinueOnError)
 	asJSON := fl.Bool("json", false, "the keys as JSON")
 	if err := fl.Parse(args); err != nil {
@@ -54,7 +54,7 @@ func keyList(ctx context.Context, args []string, stdout io.Writer, root string) 
 	}
 	if *asJSON {
 		// Encrypted says whether adding a key asks for the password: it unlocks the disk's header.
-		partition, err := securitykey.VarPartition(ctx, filepath.Join(root, "dev"))
+		encrypted, err := securitykey.Encrypted(filepath.Join(root, "dev"))
 		if err != nil {
 			return err
 		}
@@ -64,7 +64,7 @@ func keyList(ctx context.Context, args []string, stdout io.Writer, root string) 
 		return json.NewEncoder(stdout).Encode(struct {
 			Encrypted bool              `json:"encrypted"`
 			Keys      []securitykey.Key `json:"keys"`
-		}{partition != "", keys})
+		}{encrypted, keys})
 	}
 	for _, k := range keys {
 		disk := "opens the disk"

@@ -110,7 +110,7 @@ func diagnoseProbes(person string, measure time.Duration) []diagnose.Probe {
 		cmd("network/resolved.txt", "resolvectl", "status", "--no-pager"),
 		{File: "auth/keys.txt", Run: func(ctx context.Context) ([]byte, error) {
 			var b bytes.Buffer
-			err := keyList(ctx, nil, &b, "/")
+			err := keyList(nil, &b, "/")
 			return b.Bytes(), err
 		}},
 		{File: "auth/luks.txt", Run: luksKinds},
