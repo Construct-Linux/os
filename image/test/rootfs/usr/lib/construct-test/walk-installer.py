@@ -69,10 +69,11 @@ w.nav.push(w.confirm_page())
 w.present()
 
 
-def settle(seconds=1.5):
-    """Runs GTK's loop until the window is laid out and a page pushed has finished sliding in."""
+def settle(seconds=1.5, mapped=True):
+    """Runs GTK's loop until the window is laid out and a page pushed has finished sliding in; with
+    mapped False, for seconds only, as a window asked to close may be gone."""
     end = time.monotonic() + seconds
-    while time.monotonic() < end or not w.get_mapped():
+    while time.monotonic() < end or (mapped and not w.get_mapped()):
         GLib.MainContext.default().iteration(False)
         time.sleep(0.01)
 
@@ -150,6 +151,15 @@ class NoCLI:
         on_screen(w.step, "the installing step")
         on_screen(w.progress, "the progress bar")
         shot("installer-installing")
+        # Closing the window mid-install asks first: gone, it would stop construct, which reads
+        # nobody reading its records as being stopped. Kept on, it goes on installing.
+        w.close()
+        settle(0.5, mapped=False)
+        dialog = w.get_visible_dialog()
+        assert w.get_visible() and dialog is not None, "the window closed mid-install, unasked"
+        dialog.close()
+        settle(0.5, mapped=False)
+        assert w.get_visible() and w.get_visible_dialog() is None, "kept on, the install was stopped"
         raise GLib.Error("not in a test")
 
 

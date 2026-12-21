@@ -54,10 +54,16 @@ const usage = `usage:
                    | removed (udev's, when a key is unplugged)
   construct 1password  install | update`
 
+// interruptible is the context every command runs on, cancelled by what ends a command early, so
+// that the command still undoes what it changed (program.Cleanup). SIGHUP too: a dropped SSH
+// session must still let a command undo what it changed (bench puts the machine's own settings
+// back), which a process killed by the signal never does.
+func interruptible() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+}
+
 func main() {
-	// SIGHUP too: a dropped SSH session must still let a command undo what it changed (bench
-	// puts the machine's own settings back), which a process killed by the signal never does.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	ctx, stop := interruptible()
 	defer stop()
 	// systemd-sleep runs its hooks by name: usr/lib/systemd/system-sleep/construct-power is this.
 	if filepath.Base(os.Args[0]) == "construct-power" {
