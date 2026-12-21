@@ -303,7 +303,11 @@ func lockCmd(args []string) error {
 	if err != nil {
 		return fmt.Errorf("packages/ has no index: task build -- <recipe> makes it: %w", err)
 	}
-	for _, root := range roots {
+	// Every root is resolved before any lock is written: one written before the next root's
+	// resolution fails would leave the tree half moved, and the next build would install it.
+	olds := make([]lock.File, len(roots))
+	locks := make([]lock.File, len(roots))
+	for i, root := range roots {
 		resolved, err := readResolution(filepath.Join(out, "lock", root.Name+".lock.json"))
 		if err != nil {
 			return err
@@ -322,11 +326,14 @@ func lockCmd(args []string) error {
 			return err
 		}
 		l.Provided = l.Uncovered(names)
-		if err := l.Write(root); err != nil {
+		olds[i], locks[i] = old, l
+	}
+	for i, root := range roots {
+		if err := locks[i].Write(root); err != nil {
 			return err
 		}
-		ch := changes(old, l)
-		fmt.Printf("%s: %d packages, %d changed\n", root.Lock, len(l.Ours)+len(l.Wolfi), len(ch))
+		ch := changes(olds[i], locks[i])
+		fmt.Printf("%s: %d packages, %d changed\n", root.Lock, len(locks[i].Ours)+len(locks[i].Wolfi), len(ch))
 		for _, c := range ch {
 			fmt.Println(c)
 		}
