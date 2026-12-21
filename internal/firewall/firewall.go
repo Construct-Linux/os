@@ -317,16 +317,27 @@ func Allow(ctx context.Context, root string, r Rule) error {
 	return nil
 }
 
-// Deny takes a rule back by name, its file under root, and loads the ruleset without it.
+// Deny takes a rule back by name, its file under root, and loads the ruleset without it. The file
+// is set aside where the ruleset's include does not read it, and removed once the ruleset loaded
+// without it: a ruleset nft refuses, or a reload that fails, leaves the rule loaded, and its file
+// is put back so that status lists it as the port is.
 func Deny(ctx context.Context, root, name string) error {
 	path := filepath.Join(root, RulesDir, filepath.Base(name)+".nft")
-	if err := os.Remove(path); err != nil {
+	aside := path + ".denied"
+	if err := os.Rename(path, aside); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("no rule named %s: construct firewall status lists them", name)
 		}
 		return err
 	}
-	return reload(ctx)
+	if err := reload(ctx); err != nil {
+		return errors.Join(err, os.Rename(aside, path))
+	}
+	if err := os.Remove(aside); err != nil {
+		return err
+	}
+	// A rule denied stays denied across a power cut: its file back would open the port at boot.
+	return fsx.SyncDir(filepath.Dir(path))
 }
 
 // reload checks the ruleset with the person's files and loads it, as nftables.service does.
