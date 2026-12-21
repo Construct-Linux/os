@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/foxboron/go-uefi/authenticode"
 	"github.com/foxboron/go-uefi/efi/signature"
 	"github.com/foxboron/go-uefi/pkcs7"
 )
@@ -159,7 +158,8 @@ func TestMicrosoftsDBXUpdateIsSignedUnderTheKEK(t *testing.T) {
 	}
 }
 
-// A binary db's key signs verifies against db's certificate; signing it twice is refused.
+// A binary db's key signs verifies against db's certificate, and against no other, nor unsigned;
+// signing it twice is refused.
 func TestABinaryIsSignedByDBsKey(t *testing.T) {
 	_, key, cert := testKeySet(t)
 	raw, err := os.ReadFile("testdata/HelloWorld.efi")
@@ -170,12 +170,15 @@ func TestABinaryIsSignedByDBsKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pe, err := authenticode.Parse(bytes.NewReader(signed))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := pe.Verify(cert); !ok || err != nil {
+	if err := VerifyEFI(signed, cert); err != nil {
 		t.Errorf("the signature does not verify: %v", err)
+	}
+	_, _, other := testKeySet(t)
+	if err := VerifyEFI(signed, other); err == nil {
+		t.Error("verified under another db certificate")
+	}
+	if err := VerifyEFI(raw, cert); err == nil {
+		t.Error("an unsigned binary verified")
 	}
 	if _, err := EFI(signed, key, cert); err == nil {
 		t.Error("signed a binary twice")

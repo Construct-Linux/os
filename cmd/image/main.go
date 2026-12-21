@@ -11,7 +11,7 @@
 //	image usb-seal -pcr-public pem -secureboot dir  the signed programs in the root, the root sealed and the kernel image, in build/tools
 //	image sign-pcr -key ref                     on the host: sign the kernel image's PCR 11 policy (cmd/image/pcrsig.go)
 //	image usb-join                              the kernel image with its signed policy, in build/tools
-//	image usb-sign -key ref -cert db.crt        on the host: Secure Boot signatures, and the release (cmd/image/secureboot.go)
+//	image usb-sign -key ref                     on the host: the kernel image signed under the stick's db certificate, and the release (cmd/image/usb.go)
 //	image sign-release -key ref -pubring pgp [-index -dir d]  on the host: the release's SHA256SUMS.gpg, or an index's (cmd/image/keys.go)
 //	image secureboot-keys -dir dir -pk -kek -db  PK's, KEK's and db's certificates, once, and their variables, signed again
 //	image release-key -key ref -o release.pgp   the release key's OpenPGP public key, once

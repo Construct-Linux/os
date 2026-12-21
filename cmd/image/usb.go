@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
@@ -136,7 +137,7 @@ func signEFI(args []string) error {
 func usbSeal(args []string) error {
 	fl := flag.NewFlagSet("usb-seal", flag.ExitOnError)
 	pcrPub := fl.String("pcr-public", "", "the PCR key's public half, PEM (pcrsig.go)")
-	sbKeys := fl.String("secureboot", "", "the Secure Boot variables to enroll, PK.auth, KEK.auth and db.auth, and a test build's dbx.auth (secureboot.go)")
+	sbKeys := fl.String("secureboot", "", "the Secure Boot key set the stick ships: PK.crt, KEK.crt and db.crt, the variables to enroll, PK.auth, KEK.auth and db.auth, and a test build's dbx.auth (secureboot.go)")
 	_ = fl.Parse(args)
 	if *pcrPub == "" || *sbKeys == "" {
 		return fmt.Errorf("usb-seal: -pcr-public and -secureboot are required")
@@ -150,12 +151,26 @@ func usbSeal(args []string) error {
 	if b.RootHash != "" {
 		return fmt.Errorf("usb-seal: %s is sealed already: run image usb again", b.Version)
 	}
+	// A machine that enrolls the stick's key set runs only what is signed under its db certificate:
+	// a db.auth another db key left, or programs signed under another certificate, would not boot
+	// where the set is enrolled.
+	db, err := keySetIn(*sbKeys)
+	if err != nil {
+		return fmt.Errorf("%s is not a key set machines enroll: %w", *sbKeys, err)
+	}
+	signed := map[string][]byte{}
 	for _, p := range efiPrograms {
-		signed, err := os.ReadFile(filepath.Join(stage, unsignedEFI, p+".signed"))
+		raw, err := os.ReadFile(filepath.Join(stage, unsignedEFI, p+".signed"))
 		if err != nil {
 			return fmt.Errorf("the EFI programs are not signed (image sign-efi): %w", err)
 		}
-		if err := os.WriteFile(filepath.Join(root, p+".signed"), signed, 0o644); err != nil {
+		if err := sign.VerifyEFI(raw, db); err != nil {
+			return fmt.Errorf("%s is not signed under the db certificate in %s: %w", p, *sbKeys, err)
+		}
+		signed[p] = raw
+	}
+	for p, raw := range signed {
+		if err := os.WriteFile(filepath.Join(root, p+".signed"), raw, 0o644); err != nil {
 			return err
 		}
 	}
@@ -168,6 +183,10 @@ func usbSeal(args []string) error {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(stage, pcrPublic), pub, 0o644); err != nil {
+		return err
+	}
+	// usb-sign signs the kernel image under db's certificate too.
+	if err := os.WriteFile(filepath.Join(stage, dbCert), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: db.Raw}), 0o644); err != nil {
 		return err
 	}
 	esp := filepath.Join(stage, "esp")
@@ -231,20 +250,20 @@ func usbJoin(args []string) error {
 // joinedUKI is the kernel image in the stage once its PCR policy's signature is joined.
 const joinedUKI = "uki.joined.efi"
 
-// usbSign finishes the last usb's release on the host, with db's key from -keys: the kernel image
-// signed for Secure Boot and put in the ESP, and the release written, its SHA256SUMS for gpg to
-// sign before image usb-disk. systemd-boot on the ESP is the root's, signed already (sign-efi).
+// usbSign finishes the last usb's release on the host, with db's key from -key: the kernel image
+// signed for Secure Boot, under the db certificate of the key set usb-seal laid on the ESP, and
+// put in the ESP, and the release written, its SHA256SUMS for gpg to sign before image usb-disk.
+// systemd-boot on the ESP is the root's, signed already (sign-efi).
 func usbSign(args []string) error {
 	fl := flag.NewFlagSet("usb-sign", flag.ExitOnError)
 	ref := fl.String("key", "", "Secure Boot db's key: a PEM file, or kms:<key>")
-	cert := fl.String("cert", "", "db's certificate (image secureboot-keys)")
 	_ = fl.Parse(args)
 	stage := filepath.Join(out, "usb")
 	b, err := buildToSign(*ref, "")
 	if err != nil {
 		return err
 	}
-	key, dbCertificate, err := dbSigner(*ref, *cert)
+	key, dbCertificate, err := dbSigner(*ref, filepath.Join(stage, dbCert))
 	if err != nil {
 		return err
 	}

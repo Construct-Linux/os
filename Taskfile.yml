@@ -298,9 +298,10 @@ tasks:
       - mkdir -p _output/release-key/usr/lib/systemd
       - cp _output/release-key/usr/share/construct/release.pgp _output/release-key/usr/lib/systemd/import-pubring.pgp
       - go run ./cmd/image public-key -key {{.PCR_KEY}} -o _output/release-key/pcr-public.pem
-      # The Secure Boot variables the ESP carries for systemd-boot to enroll: signed, public.
+      # The Secure Boot variables the ESP carries for systemd-boot to enroll, signed, and the
+      # certificates usb-seal checks them against: public, never the keys beside them.
       - mkdir -p _output/release-key/secureboot
-      - cp {{.PUBLIC}}/secureboot/PK.auth {{.PUBLIC}}/secureboot/KEK.auth {{.PUBLIC}}/secureboot/db.auth _output/release-key/secureboot/
+      - for f in PK.crt KEK.crt db.crt PK.auth KEK.auth db.auth; do cp {{.PUBLIC}}/secureboot/$f _output/release-key/secureboot/ || exit 1; done
       # The dbx a test stick enrolls beside them: espTree takes it for a test build alone. What it is,
       # and when it moves, is where the harness checks it (cmd/image/test.go, secureBoot).
       - cp build/dbx.auth _output/release-key/secureboot/
@@ -322,7 +323,7 @@ tasks:
       - >-
         docker run --rm --privileged -v {{.ROOT_DIR}}:/work -w /work construct-tools -c
         '_output/bin/image usb-join; rc=$?; chown -R {{.UID}}:{{.UID}} _output/usb; exit $rc'
-      - go run ./cmd/image usb-sign -key {{.DB_KEY}} -cert {{.PUBLIC}}/secureboot/db.crt
+      - go run ./cmd/image usb-sign -key {{.DB_KEY}}
       - go run ./cmd/image sign-release -key {{.RELEASE_KEY}} -pubring {{.PUBLIC}}/release.pgp
       - >-
         docker run --rm --privileged -v /dev:/dev -v {{.ROOT_DIR}}:/work -w /work construct-tools -c

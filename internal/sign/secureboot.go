@@ -274,6 +274,19 @@ func EFI(raw []byte, key crypto.Signer, cert *x509.Certificate) ([]byte, error) 
 	return pe.Bytes(), nil
 }
 
+// VerifyEFI is nil when the EFI binary raw is signed under cert, as the firmware checks it against
+// a db that holds cert.
+func VerifyEFI(raw []byte, cert *x509.Certificate) error {
+	pe, err := authenticode.Parse(bytes.NewReader(raw))
+	if err != nil {
+		return fmt.Errorf("not a PE image: %w", err)
+	}
+	if ok, err := pe.Verify(cert); !ok || err != nil {
+		return fmt.Errorf("not signed under %q: %v", cert.Subject.CommonName, err)
+	}
+	return nil
+}
+
 // DBKey is db's key, ref, with its certificate (PEM), refusing a key that is not the certificate's
 // or not RSA-2048: what it signed would boot nowhere.
 func DBKey(ctx context.Context, ref string, certPEM []byte) (crypto.Signer, *x509.Certificate, error) {

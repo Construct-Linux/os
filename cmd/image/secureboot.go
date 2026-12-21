@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/Construct-Linux/os/internal/sign"
 )
@@ -93,6 +94,36 @@ func secureBootKeys(args []string) error {
 		}
 	}
 	return nil
+}
+
+// keySetIn is the key set's public half in dir - each key's certificate and the three variables
+// - checked as the firmware enrolls it (sign.VerifySecureBootKeySet). It answers db's
+// certificate: what the set enrolls runs only what is signed under it.
+func keySetIn(dir string) (*x509.Certificate, error) {
+	files := map[string][]byte{}
+	for _, name := range append(slices.Clone(secureBootCerts), sign.SecureBootVariables()...) {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return nil, err
+		}
+		files[name] = b
+	}
+	var certs [3]*x509.Certificate
+	for i, c := range secureBootCerts {
+		block, _ := pem.Decode(files[c])
+		if block == nil {
+			return nil, fmt.Errorf("%s: no PEM certificate", filepath.Join(dir, c))
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Join(dir, c), err)
+		}
+		certs[i] = cert
+	}
+	if err := sign.VerifySecureBootKeySet(files, certs[0], certs[1], certs[2]); err != nil {
+		return nil, err
+	}
+	return certs[2], nil
 }
 
 // dbSigner is db's key (ref) and its certificate (certFile), refusing a key that is not the

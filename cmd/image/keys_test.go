@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -144,7 +143,7 @@ func TestATestBuildIsNotSignedWithAReleasesKey(t *testing.T) {
 		for cmd, run := range map[string]func() error{
 			"sign-efi": func() error { return signEFI([]string{"-key", kms, "-cert", "db.crt"}) },
 			"sign-pcr": func() error { return signPCR([]string{"-key", kms}) },
-			"usb-sign": func() error { return usbSign([]string{"-key", kms, "-cert", "db.crt"}) },
+			"usb-sign": func() error { return usbSign([]string{"-key", kms}) },
 			"sign-release": func() error {
 				return signRelease([]string{"-key", kms, "-pubring", "release.pgp", "-dir", releaseDir(b.Version)})
 			},
@@ -479,7 +478,7 @@ func TestSecureBootKeysKeepTheCertificatesAndSignTheVariablesAgain(t *testing.T)
 			t.Errorf("%s made again", c)
 		}
 	}
-	if err := verifyKeySet(dir, second); err != nil {
+	if _, err := keySetIn(dir); err != nil {
 		t.Error(err)
 	}
 	other, err := sign.SecureBootCertificate("Construct db", newRSA(t))
@@ -511,24 +510,6 @@ func dirContents(t *testing.T, dir string) map[string][]byte {
 	return got
 }
 
-// verifyKeySet checks the signed variables in files against the certificates in dir, as the
-// firmware checks them when it enrolls them (sign.VerifySecureBootKeySet).
-func verifyKeySet(dir string, files map[string][]byte) error {
-	var certs [3]*x509.Certificate
-	for i, c := range secureBootCerts {
-		block, _ := pem.Decode(files[c])
-		if block == nil {
-			return fmt.Errorf("%s: no PEM certificate", filepath.Join(dir, c))
-		}
-		cert, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			return fmt.Errorf("%s: %w", c, err)
-		}
-		certs[i] = cert
-	}
-	return sign.VerifySecureBootKeySet(files, certs[0], certs[1], certs[2])
-}
-
 // The committed key set, keys/secureboot, is the one machines hold: its certificates (and
 // release.pgp) never change from what heldKeys pins - a certificate made again for the same key
 // is a stranger to every machine that enrolled the first, as release 20261014.1 was - and its
@@ -540,7 +521,7 @@ func TestTheCommittedKeySetIsTheOneMachinesHold(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(root, "keys", "secureboot")
-	if err := verifyKeySet(dir, dirContents(t, dir)); err != nil {
+	if _, err := keySetIn(dir); err != nil {
 		t.Errorf("%s: %v (task keys:kms --force signs the variables again under the certificates)", dir, err)
 	}
 	changed, err := changedKeys(root)
