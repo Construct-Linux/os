@@ -337,8 +337,9 @@ small{color:#9FB3C0}</style><h1>Look: this run against the needles</h1>`)
 // needlesPropose opens a pull request in the needles repository with the views this run drew
 // differently from their needles, or that have none: GitHub shows each image's difference (side by
 // side, swipe, onion skin), and merging it is approving the new look. A run whose views all match
-// proposes nothing. The branch is look/<version>, from the needles' main. Each needle it writes
-// carries its whole spec and its approval; tolerance.json is written beside them.
+// proposes nothing. The branch is look/<version>, from the needles' main, and the checkout is
+// left as it was. Each needle it writes carries its whole spec and its approval; tolerance.json is
+// written beside them.
 func needlesPropose(args []string) error {
 	fl := flag.NewFlagSet("needles-propose", flag.ExitOnError)
 	from := fl.String("from", filepath.Join(out, "test"), "the run")
@@ -372,8 +373,8 @@ func needlesPropose(args []string) error {
 	if l.Version == "" || l.OS == "" {
 		return fmt.Errorf("needles-propose: look.json names build %q at os commit %q: a needle records both", l.Version, l.OS)
 	}
-	git := func(args ...string) error {
-		c := exec.Command("git", append([]string{"-C", *needles}, args...)...)
+	git := func(dir string, args ...string) error {
+		c := exec.Command("git", append([]string{"-C", dir}, args...)...)
 		var e bytes.Buffer
 		c.Stderr = &e
 		if err := c.Run(); err != nil {
@@ -381,13 +382,21 @@ func needlesPropose(args []string) error {
 		}
 		return nil
 	}
-	if err := git("fetch", "-q", "origin"); err != nil {
+	if err := git(*needles, "fetch", "-q", "origin"); err != nil {
 		return err
 	}
-	// Back on main whatever happens: the checkout is where the next run compares from, and one
-	// left on the branch, dirty, is said.
+	// The proposals are written in a worktree of their own, never in the checkout: the checkout is
+	// where the next run compares from, and a proposal that stops part way leaves nothing there.
+	wt, err := os.MkdirTemp("", "needles-propose-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(wt)
+	if err := git(*needles, "worktree", "add", "-q", "--detach", wt, "origin/main"); err != nil {
+		return err
+	}
 	defer func() {
-		if err := git("checkout", "-q", "main"); err != nil {
+		if err := git(*needles, "worktree", "remove", "--force", wt); err != nil {
 			fmt.Fprintln(os.Stderr, "needles-propose:", err)
 		}
 	}()
@@ -397,31 +406,31 @@ func needlesPropose(args []string) error {
 			branch += "/" + b.group
 			title = fmt.Sprintf("Look of %s, %s: %d view(s)", l.Version, b.group, len(b.views))
 		}
-		if err := git("checkout", "-q", "-B", branch, "origin/main"); err != nil {
+		if err := git(wt, "checkout", "-q", "--detach", "origin/main"); err != nil {
 			return err
 		}
 		var paths []string
 		// What is the whole repository's goes with the first proposal alone.
 		if i == 0 {
-			if err := writeTolerance(*needles); err != nil {
+			if err := writeTolerance(wt); err != nil {
 				return err
 			}
 			paths = append(paths, toleranceFile)
 		}
 		for _, v := range b.views {
-			if err := proposeNeedle(*from, *needles, l, v); err != nil {
+			if err := proposeNeedle(*from, wt, l, v); err != nil {
 				return err
 			}
 			paths = append(paths, v.Name+".png", v.Name+".json")
 		}
-		if err := git(append([]string{"add", "--"}, paths...)...); err != nil {
+		if err := git(wt, append([]string{"add", "--"}, paths...)...); err != nil {
 			return err
 		}
 		table := proposalTable(l, b.views)
-		if err := git("commit", "-q", "-m", title, "-m", table); err != nil {
+		if err := git(wt, "commit", "-q", "-m", title, "-m", table); err != nil {
 			return err
 		}
-		if err := git("push", "-q", "-f", "origin", branch); err != nil {
+		if err := git(wt, "push", "-q", "-f", "origin", "HEAD:refs/heads/"+branch); err != nil {
 			return err
 		}
 		// A proposal run again for the same build updates its pull request, which the branch's
