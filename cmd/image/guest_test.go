@@ -58,8 +58,8 @@ func fakeMachine(t *testing.T) string {
 	t.Helper()
 	bin := t.TempDir()
 	for name, script := range map[string]string{
-		"qemu-system-x86_64": "#!/bin/sh\nfor a; do case $a in unix:*) s=${a#unix:}; echo $$ > \"${s%%,*}\";; esac; done\nexec sleep 30\n",
-		"ssh":                "#!/bin/sh\nfor a; do last=$a; done\n[ \"$last\" = true ] && exit 0\nexec sleep 30\n",
+		"qemu-system-x86_64": "#!/bin/sh\nfor a; do case $a in unix:*) s=${a#unix:}; echo $$ > \"${s%%,*}\";; esac; done\nexec sleep 300\n",
+		"ssh":                "#!/bin/sh\nfor a; do last=$a; done\n[ \"$last\" = true ] && exit 0\nexec sleep 300\n",
 		"docker":             "#!/bin/sh\nexit 1\n",
 	} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
@@ -107,17 +107,7 @@ func TestASecondMachineInACheckoutIsRefused(t *testing.T) {
 				t.Fatal(err)
 			}
 			qmp := filepath.Join(co, out, "qmp.sock")
-			var running []byte
-			for range 100 {
-				if b, err := os.ReadFile(qmp); err == nil && len(b) > 0 {
-					running = b
-					break
-				}
-				time.Sleep(100 * time.Millisecond)
-			}
-			if running == nil {
-				t.Fatal("the first machine never started")
-			}
+			running := []byte(strconv.Itoa(machineUp(t, co)) + "\n")
 
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
@@ -134,5 +124,115 @@ func TestASecondMachineInACheckoutIsRefused(t *testing.T) {
 				t.Errorf("the stick was written over: %q", b)
 			}
 		})
+	}
+}
+
+// machineUp waits for the fake QEMU in the checkout co to run, and answers its process id, which
+// it writes where QMP's socket goes.
+func machineUp(t *testing.T, co string) int {
+	t.Helper()
+	return pidIn(t, filepath.Join(co, out, "qmp.sock"))
+}
+
+// pidIn waits for a fake to write its process id in file.
+func pidIn(t *testing.T, file string) int {
+	t.Helper()
+	for range 100 {
+		if b, err := os.ReadFile(file); err == nil && strings.HasSuffix(string(b), "\n") {
+			pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return pid
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("nothing wrote a process id in %s", file)
+	return 0
+}
+
+// ends says whether the process pid has ended within d: gone, or a zombie its new parent has not
+// reaped yet.
+func ends(pid int, d time.Duration) bool {
+	return until(d, 100*time.Millisecond, func() bool {
+		b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+		if err != nil {
+			return true
+		}
+		// pid (comm) state ...: comm may hold spaces, so the state is after its last parenthesis.
+		s := string(b)
+		return strings.HasPrefix(strings.TrimSpace(s[strings.LastIndexByte(s, ')')+1:]), "Z")
+	})
+}
+
+// A harness killed outright - by timeout(1), a closed session, the OOM killer - took nothing with
+// it: its QEMU ran on, holding its memory, KVM and the vsock address the next run's machine needs.
+func TestAKilledHarnessTakesItsMachine(t *testing.T) {
+	co, bin := t.TempDir(), fakeMachine(t)
+	harness := imageCommand(t, t.Context(), co, bin, "run", "--", "hold")
+	if err := harness.Start(); err != nil {
+		t.Fatal(err)
+	}
+	qemu := machineUp(t, co)
+	_ = harness.Process.Kill()
+	_ = harness.Wait()
+	if !ends(qemu, 5*time.Second) {
+		t.Error("the killed harness's QEMU still runs")
+	}
+}
+
+// fakeContainers writes into a directory, put first on PATH by imageCommand, a docker with the
+// harness's QEMU, whose container runs on past its client's end until it is removed, as docker's
+// does, and writes its process id where QMP's socket goes; and the ssh fakeMachine has.
+func fakeContainers(t *testing.T) string {
+	t.Helper()
+	bin := fakeMachine(t)
+	docker := `#!/bin/sh
+state=` + bin + `
+case $1 in
+image) exit 0 ;;
+rm) [ -f "$state/$3.pid" ] && kill -9 "$(cat "$state/$3.pid")"; rm -f "$state/$3.pid"; exit 0 ;;
+run)
+	name=unnamed prev=
+	for a; do [ "$prev" = --name ] && name=$a; prev=$a; done
+	sleep 300 </dev/null >/dev/null 2>&1 &
+	echo $! > "$state/$name.pid"
+	for a; do case $a in unix:*) s=${a#unix:}; echo $! > "${s%%,*}";; esac; done
+	echo $$ > "$state/client.pid"
+	wait ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(docker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+// docker's client ends and leaves its container running: a harness killed outright with its client
+// left its machine running in one, which the next run's machine, wanting its vsock address, could
+// not remove, and a machine Stop killed was its client alone. The next machine in the directory
+// removes what one left so, and a machine's end is its container's.
+func TestAMachinesContainerEndsWithIt(t *testing.T) {
+	co, bin := t.TempDir(), fakeContainers(t)
+	harness := imageCommand(t, t.Context(), co, bin, "run", "--", "hold")
+	if err := harness.Start(); err != nil {
+		t.Fatal(err)
+	}
+	left := machineUp(t, co)
+	client := pidIn(t, filepath.Join(bin, "client.pid"))
+	_ = harness.Process.Kill()
+	_ = harness.Wait()
+	_ = syscall.Kill(client, syscall.SIGKILL)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	if msg, err := imageCommand(t, ctx, co, bin, "run", "--", "true").CombinedOutput(); err != nil {
+		t.Fatalf("the next machine in the directory: %v: %s", err, msg)
+	}
+	if !ends(left, 0) {
+		t.Error("the container a killed harness left still runs after the next machine started")
+	}
+	if next := machineUp(t, co); next == left || !ends(next, 5*time.Second) {
+		t.Errorf("the container of a machine that ended still runs (%d)", next)
 	}
 }
