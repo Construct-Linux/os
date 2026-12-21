@@ -397,10 +397,10 @@ func verifyKeySet(dir string, files map[string][]byte) error {
 }
 
 // The committed key set, keys/secureboot, is the one machines hold: its certificates (and
-// release.pgp) never change from what origin/main has - a certificate made again for the same
-// key is a stranger to every machine that enrolled the first, as release 20261014.1 was - and
-// its variables hold what internal/sign puts in them, signed under those certificates, so a
-// machine that enrolled the set enrolls them again when they change (task keys:kms --force).
+// release.pgp) never change from what heldKeys pins - a certificate made again for the same key
+// is a stranger to every machine that enrolled the first, as release 20261014.1 was - and its
+// variables hold what internal/sign puts in them, signed under those certificates, so a machine
+// that enrolled the set enrolls them again when they change (task keys:kms --force).
 func TestTheCommittedKeySetIsTheOneMachinesHold(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	if err != nil {
@@ -412,33 +412,39 @@ func TestTheCommittedKeySetIsTheOneMachinesHold(t *testing.T) {
 	}
 	changed, err := changedKeys(root)
 	if err != nil {
-		t.Skip(err)
+		t.Fatal(err)
 	}
 	for _, p := range changed {
-		t.Errorf("%s changed since origin/main: it is what machines hold, and what they hold signs for them alone", p)
+		t.Errorf("%s is not the file machines hold: what they hold signs for them alone", p)
 	}
 }
 
-// changedKeys are the files of root's key set that machines hold and that changed since
-// origin/main.
+// heldKeys are the files of the key set that machines hold, by their SHA-256 (sha256sum): pinned
+// here, not compared with a ref, so the check holds on every ref, main's pushes among them, whose
+// checkout has origin/main at the commit pushed. A digest changes here only with the key it is
+// of, which no machine trusts until it is given the new one.
+var heldKeys = map[string]string{
+	"keys/release.pgp":        "eac3d9e169db1a3af1f119419cecedbb6492cfdb511ae0d2b3b96694f31fe0ac",
+	"keys/secureboot/PK.crt":  "a2c30af1ad6a3e68bd4849d617cde01cbe1f4b5a7bab5427af2e06d858c87879",
+	"keys/secureboot/KEK.crt": "a779fec50cb4b57c15890cc546915e4ef7b7e09146b16e195533712d5e585c7e",
+	"keys/secureboot/db.crt":  "6f2e618456fc31ecaa3f125cecebdcb90237100f6faf636da5cdafa597123ff1",
+}
+
+// changedKeys are the files of root's key set that machines hold and that are not as heldKeys
+// pins them, sorted.
 func changedKeys(root string) ([]string, error) {
-	git := func(args ...string) (string, error) {
-		out, err := exec.Command("git", append([]string{"-C", root}, args...)...).Output()
-		return string(out), err
+	var changed []string
+	for p, want := range heldKeys {
+		b, err := os.ReadFile(filepath.Join(root, p))
+		if err != nil {
+			return nil, err
+		}
+		if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != want {
+			changed = append(changed, p)
+		}
 	}
-	base, err := git("merge-base", "HEAD", "origin/main")
-	if err != nil {
-		return nil, fmt.Errorf("no merge-base with origin/main to compare the keys with: %w", err)
-	}
-	held := []string{"keys/release.pgp"}
-	for _, c := range secureBootCerts {
-		held = append(held, "keys/secureboot/"+c)
-	}
-	changed, err := git(append([]string{"diff", "--name-only", strings.TrimSpace(base), "--"}, held...)...)
-	if err != nil {
-		return nil, err
-	}
-	return strings.Fields(changed), nil
+	slices.Sort(changed)
+	return changed, nil
 }
 
 // A certificate machines hold, made again in a commit pushed to main, fails the key set's check:

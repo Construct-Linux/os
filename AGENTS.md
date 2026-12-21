@@ -66,9 +66,10 @@ falling back from a release that does not come up.
 - **A certificate is made once and never again**: firmware holds the certificate, not the key, and
   refuses a signature under a new certificate for the same key. A KEK or db that must hold
   something new is signed again under the same certificates (`task keys:kms --force`);
-  `go test ./cmd/image` fails a certificate changed since origin/main. The KEK holds Microsoft's
-  KEK CAs so that its dbx revocations apply; db holds its option ROM CAs and never the CAs for
-  Windows or others' boot loaders (internal/sign/secureboot.go says why each).
+  `go test ./cmd/image` fails a certificate, or `release.pgp`, whose SHA-256 is not the one it
+  pins, on every ref (against origin/main, a push to main would compare nothing). The KEK
+  holds Microsoft's KEK CAs so that its dbx revocations apply; db holds its option ROM CAs and
+  never the CAs for Windows or others' boot loaders (internal/sign/secureboot.go says why each).
 - **A test build is never signed with a release's keys**: `image usb` records the test layer and
   `-append` in `built.json`, and the signing steps refuse a KMS key for either, and for any
   release but the one `usb-sign` wrote for that build. `image/test/` (unsafe-mode shell,
