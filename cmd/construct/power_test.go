@@ -42,3 +42,19 @@ func TestShortSleep(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// The suspends listed are this boot's, as the Construct app's Power page says: a persistent
+// journal holds every boot's, and the list would grow without end. The journal here answers as
+// journalctl does, every boot's entries unless asked for this one's.
+func TestPowerSuspendListsThisBootsSuspends(t *testing.T) {
+	fakePrograms(t, map[string]string{"journalctl": `for a; do [ "$a" = -b ] && boot=1; done
+[ -n "$boot" ] || echo '{"__REALTIME_TIMESTAMP":"1765000000000000","MESSAGE":"Slept 8h, in an earlier boot."}'
+echo '{"__REALTIME_TIMESTAMP":"1766300000000000","MESSAGE":"Slept 1h, in this boot."}'`})
+	var out strings.Builder
+	if err := powerCmd(t.Context(), []string{"suspend"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "in this boot") || strings.Contains(out.String(), "earlier boot") {
+		t.Errorf("construct power suspend says\n%s", out.String())
+	}
+}
