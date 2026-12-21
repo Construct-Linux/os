@@ -71,6 +71,45 @@ func TestSecurityFindings(t *testing.T) {
 	}
 }
 
+// Whose a vulnerable package is, the locks say: what they pin from packages/ is recipes/', a
+// subpackage melange names from a range or a variable too (mesa's drivers, the shell's
+// extensions), and is updated in its recipe; what they pin from Wolfi is task lock -- -all's.
+func TestSecurityCheckTakesRecipesPackagesFromTheLocks(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"recipes/mesa.yaml": "package:\n  name: mesa\n  version: 26.3.0\n  epoch: 1\n\ndata:\n  - name: libs\n    items:\n      libgallium: libgallium\n\nsubpackages:\n  - range: libs\n    name: mesa-${{range.key}}\n",
+		"image/apko.lock.yaml": "include: image/apko.yaml\ncontents:\n  packages:\n    # recipes/' packages, at their build in packages/.\n    - mesa-libgallium=26.3.0-r1\n" +
+			"    # Wolfi's: as pinned, or at Wolfi's newest with task lock -- -all.\n    - zlib=1.3.1-r0\n",
+		"image/initrd/apko.lock.yaml": "include: image/initrd/apko.yaml\ncontents:\n  packages:\n    # recipes/' packages, at their build in packages/.\n" +
+			"    # Wolfi's: as pinned, or at Wolfi's newest with task lock -- -all.\n    - zlib=1.3.1-r0\n",
+		"grype.json": `{"matches": [
+			{"vulnerability": {"id": "CVE-1", "severity": "High", "fix": {"versions": ["26.3.1"]}}, "artifact": {"name": "mesa-libgallium", "version": "26.3.0-r1"}},
+			{"vulnerability": {"id": "CVE-2", "severity": "High", "fix": {"versions": ["1.3.2-r0"]}}, "artifact": {"name": "zlib", "version": "1.3.1-r0"}}]}`,
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fs, err := securityCheck(filepath.Join(dir, "grype.json"), "v20261220.1", filepath.Join(dir, "recipes")).find(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]string{}
+	for _, f := range fs {
+		by[f.key] = f.body
+	}
+	if b := by["security:mesa-libgallium"]; !strings.Contains(b, "`mesa-libgallium` is built by recipes/") {
+		t.Errorf("mesa-libgallium is a recipe's:\n%s", b)
+	}
+	if b := by["security:zlib"]; !strings.Contains(b, "`zlib` is Wolfi's") {
+		t.Errorf("zlib is Wolfi's:\n%s", b)
+	}
+}
+
 const kernelJSON = `{"releases": [
 	{"moniker": "mainline", "version": "7.4-rc5", "iseol": false},
 	{"moniker": "stable", "version": "7.3.2", "iseol": false},
