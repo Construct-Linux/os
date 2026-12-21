@@ -88,13 +88,13 @@ func Run(ctx context.Context, dir string, seconds int) (Result, error) {
 	return m, nil
 }
 
-// Use puts the machine under p: its settings, zram swap on or off with it, then the page cache
-// emptied so each run starts from the same place.
-func Use(p Profile) error {
-	if err := apply("/", p); err != nil {
+// Use puts the machine under root under p: its settings, zram swap on or off with it, then the
+// page cache emptied so each run starts from the same place.
+func Use(root string, p Profile) error {
+	if err := apply(root, p); err != nil {
 		return err
 	}
-	if _, err := os.Stat("/dev/zram0"); err == nil && p.Zram != ZramOn() {
+	if _, err := os.Stat(filepath.Join(root, "dev/zram0")); err == nil && p.Zram != ZramOn() {
 		// zram-generator's units own the device: stopping its setup turns the swap off and resets
 		// the device, which a second setup needs; starting the swap sets it up again.
 		args := []string{"stop", "systemd-zram-setup@zram0.service"}
@@ -124,7 +124,7 @@ func Use(p Profile) error {
 		}
 	}
 	_ = exec.Command("sync").Run()
-	return os.WriteFile("/proc/sys/vm/drop_caches", []byte("3"), 0o644)
+	return os.WriteFile(filepath.Join(root, "proc/sys/vm/drop_caches"), []byte("3"), 0o644)
 }
 
 // zramEmpty waits for the stop's reset to empty the device, and resets it itself if the reset did

@@ -43,16 +43,25 @@ func benchCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	// Whatever happens, the machine's own settings come back.
-	defer func() { _ = bench.Use(construct) }()
 	if err := os.MkdirAll(benchDir, 0o755); err != nil {
 		return err
 	}
 	defer os.RemoveAll(benchDir)
+	runs, err := compare(ctx, stdout, "/", *rounds, *seconds, kernel, construct)
+	if err != nil {
+		return err
+	}
+	fmt.Fprint(stdout, benchTable(runs[kernel.Name], runs[construct.Name]))
+	return saveBench(runs)
+}
 
+// compare runs the workloads rounds times under kernel and under construct, the machine under
+// root's own settings, in A B B A order, and puts construct back whatever happens.
+func compare(ctx context.Context, stdout io.Writer, root string, rounds, seconds int, kernel, construct bench.Profile) (map[string][]bench.Result, error) {
+	defer func() { _ = bench.Use(root, construct) }()
 	runs := map[string][]bench.Result{}
 	order := []bench.Profile{kernel, construct}
-	for r := 0; r < *rounds; r++ {
+	for r := 0; r < rounds; r++ {
 		for i := range order {
 			p := order[i]
 			if r%2 == 1 {
@@ -60,21 +69,20 @@ func benchCmd(ctx context.Context, args []string, stdout io.Writer) error {
 			}
 			// A signal ends the run between rounds too, so the deferred restore runs at once.
 			if err := ctx.Err(); err != nil {
-				return err
+				return nil, err
 			}
-			if err := bench.Use(p); err != nil {
-				return err
+			if err := bench.Use(root, p); err != nil {
+				return nil, err
 			}
 			fmt.Fprintf(stdout, "round %d, %s settings...\n", r+1, p.Name)
-			res, err := bench.Run(ctx, benchDir, *seconds)
+			res, err := bench.Run(ctx, benchDir, seconds)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			runs[p.Name] = append(runs[p.Name], res)
 		}
 	}
-	fmt.Fprint(stdout, benchTable(runs[kernel.Name], runs[construct.Name]))
-	return saveBench(runs)
+	return runs, nil
 }
 
 // The metrics, how each reads, and whether more is better.
