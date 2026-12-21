@@ -310,9 +310,14 @@ func runIn(args []string) error {
 	if err != nil {
 		return err
 	}
-	m := qemu.Machine{Memory: vmMemory, PubKey: pub, Vars: *vars, NVMe: *nvme, TPM: *tpm, Dir: out}
+	d, err := qemu.LockDir(out)
+	if err != nil {
+		return err
+	}
+	defer d.Unlock()
+	m := qemu.Machine{Memory: vmMemory, PubKey: pub, Vars: *vars, NVMe: *nvme, TPM: *tpm, Dir: d}
 	if *vars == "" {
-		if m, err = testMachine(vmMemory, pub, *stick); err != nil {
+		if m, err = testMachine(d, vmMemory, pub, *stick); err != nil {
 			return err
 		}
 	} else if *sticks != "" {

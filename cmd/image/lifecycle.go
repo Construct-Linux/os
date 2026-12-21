@@ -40,6 +40,11 @@ func lifecycle(args []string) error {
 	if err != nil {
 		return err
 	}
+	d, err := qemu.LockDir(out)
+	if err != nil {
+		return err
+	}
+	defer d.Unlock()
 	nvme, vars, tpm := filepath.Join(dir, "nvme.raw"), filepath.Join(dir, "OVMF_VARS.fd"), filepath.Join(dir, "tpm")
 	_ = os.Remove(nvme)
 	if err := os.RemoveAll(tpm); err != nil {
@@ -57,7 +62,7 @@ func lifecycle(args []string) error {
 	// token plugin, which reads cryptsetup.luks2-pin. No passphrase credential: a TPM that refuses
 	// leaves the boot waiting, and the check fails.
 	l := &lifeRun{dir: dir, versions: versions,
-		m: qemu.Machine{Memory: vmMemory, PubKey: pub, Vars: vars, NVMe: nvme, TPM: tpm, Dir: out,
+		m: qemu.Machine{Memory: vmMemory, PubKey: pub, Vars: vars, NVMe: nvme, TPM: tpm, Dir: d,
 			Credentials: []string{"cryptsetup.luks2-pin=" + lifecyclePassword}}}
 	l.first = l.m
 	l.first.Credentials = nil

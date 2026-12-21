@@ -38,7 +38,7 @@ const uuid = "5f1d2c3a-7b8e-4c6d-9a0b-1c2d3e4f5a6b"
 type Machine struct {
 	Memory string
 	// Dir is where its QMP socket and serial log go.
-	Dir string
+	Dir *Dir
 	// Kernel and Disk are what a machine without Vars boots: the kernel given directly, the ext4
 	// disk its root.
 	Kernel, Disk string
@@ -72,6 +72,52 @@ type Machine struct {
 	VNC bool
 }
 
+// A Dir is a directory this process holds for its machines: their QMP socket and serial log, and
+// what its caller writes for them - a stick, the firmware's variables, a report. A second machine
+// in it would take the first's QMP socket away and write over the stick the first has open, so
+// it is held from before its caller writes anything until its last machine has ended.
+type Dir struct {
+	Path string
+	lock *os.File
+}
+
+// LockDir holds path for this process's machines, by an flock on path/machine.lock that ends with
+// the process, and fails at once when another process holds it.
+func LockDir(path string) (*Dir, error) {
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(path, "machine.lock"), os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		holder, _ := os.ReadFile(f.Name())
+		_ = f.Close()
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return nil, fmt.Errorf("a machine already runs in %s, started by process %s: stop it first", path, strings.TrimSpace(string(holder)))
+		}
+		return nil, fmt.Errorf("lock %s: %w", f.Name(), err)
+	}
+	// Who holds it, for the next process's refusal to name: go run's binary is in a temporary
+	// directory, so the program by its name.
+	if err := f.Truncate(0); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	command := append([]string{filepath.Base(os.Args[0])}, os.Args[1:]...)
+	if _, err := fmt.Fprintf(f, "%d (%s)\n", os.Getpid(), strings.Join(command, " ")); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return &Dir{Path: path, lock: f}, nil
+}
+
+// Unlock lets another process run machines in d.
+func (d *Dir) Unlock() error {
+	return d.lock.Close()
+}
+
 // VM is a running QEMU, or one Attach found running.
 type VM struct {
 	cmd *exec.Cmd
@@ -97,10 +143,11 @@ func Attach(qmp string, cid int) *VM {
 
 // Start starts m.
 func (m Machine) Start() (*VM, error) {
-	if m.Dir == "" {
+	if m.Dir == nil {
 		return nil, errors.New("qemu: a machine without a Dir has nowhere for its QMP socket")
 	}
-	qmp := filepath.Join(m.Dir, "qmp.sock")
+	qmp := filepath.Join(m.Dir.Path, "qmp.sock")
+	// The last machine's, which has ended: its Dir is this process's.
 	_ = os.Remove(qmp)
 	cid := m.CID
 	if cid == 0 {
@@ -148,7 +195,7 @@ func (m Machine) Start() (*VM, error) {
 		"-device", "virtio-net-pci,netdev=n0", "-netdev", "user,id=n0",
 		"-device", "qemu-xhci,id=xhci", "-device", "usb-tablet",
 		"-device", "ich9-intel-hda", "-device", "hda-duplex,audiodev=snd0",
-		"-serial", "file:"+filepath.Join(m.Dir, "serial.log"),
+		"-serial", "file:"+filepath.Join(m.Dir.Path, "serial.log"),
 		"-qmp", "unix:"+qmp+",server,nowait",
 	)
 	// After the xHCI controller they plug into; the firmware boots the first stick first.

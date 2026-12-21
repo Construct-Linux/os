@@ -76,6 +76,11 @@ func test(args []string) error {
 	_ = fl.Parse(args)
 	sc := screenX9
 
+	d, err := qemu.LockDir(out)
+	if err != nil {
+		return err
+	}
+	defer d.Unlock()
 	dir := filepath.Join(out, "test")
 	_ = os.RemoveAll(dir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -85,7 +90,7 @@ func test(args []string) error {
 	if err != nil {
 		return err
 	}
-	m, err := testMachine(vmMemory, pub, *stick)
+	m, err := testMachine(d, vmMemory, pub, *stick)
 	if err != nil {
 		return err
 	}

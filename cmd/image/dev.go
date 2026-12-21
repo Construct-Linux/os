@@ -53,10 +53,12 @@ func devUp(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(devDir, 0o755); err != nil {
+	d, err := qemu.LockDir(devDir)
+	if err != nil {
 		return err
 	}
-	m, err := withStick(qemu.Machine{Memory: vmMemory, PubKey: pub, Dir: devDir, CID: devCID, Width: sc.W, Height: sc.H}, devDir)
+	defer d.Unlock()
+	m, err := withStick(qemu.Machine{Memory: vmMemory, PubKey: pub, Dir: d, CID: devCID, Width: sc.W, Height: sc.H}, devDir)
 	if err != nil {
 		return err
 	}

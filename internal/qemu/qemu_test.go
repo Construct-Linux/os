@@ -121,7 +121,12 @@ func TestAMachineWithoutQMPIsEnded(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			pidFile := fakeQEMU(t)
-			v, err := Machine{Dir: t.TempDir(), Memory: "1G", Kernel: "k", Disk: "d"}.Start()
+			d, err := LockDir(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Unlock()
+			v, err := Machine{Dir: d, Memory: "1G", Kernel: "k", Disk: "d"}.Start()
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -19,7 +19,12 @@ func boot(args []string) error {
 	shots := fl.Int("shots", 0, "take this many screenshots, one a second from the start, into _output/boot/, then stop")
 	_ = fl.Parse(args)
 
-	m, err := testMachine(*mem, "", *stick)
+	d, err := qemu.LockDir(out)
+	if err != nil {
+		return err
+	}
+	defer d.Unlock()
+	m, err := testMachine(d, *mem, "", *stick)
 	if err != nil {
 		return err
 	}
@@ -50,12 +55,12 @@ func boot(args []string) error {
 	return err
 }
 
-// testMachine is the machine that boots _output/disk.raw with the kernel given directly, or with
-// stick the USB disk (_output/usb/disk.raw) as a machine boots it: UEFI firmware with variables of
-// its own, the image on a USB stick of 32 GB, of which the first boot makes /var. With pubkey the
-// harness reaches the guest's sshd (qemu.Machine.PubKey).
-func testMachine(mem, pubkey string, stick bool) (qemu.Machine, error) {
-	m := qemu.Machine{Memory: mem, PubKey: pubkey, Dir: out,
+// testMachine is the machine, in d, that boots _output/disk.raw with the kernel given directly, or
+// with stick the USB disk (_output/usb/disk.raw) as a machine boots it: UEFI firmware with
+// variables of its own, the image on a USB stick of 32 GB, of which the first boot makes /var.
+// With pubkey the harness reaches the guest's sshd (qemu.Machine.PubKey).
+func testMachine(d *qemu.Dir, mem, pubkey string, stick bool) (qemu.Machine, error) {
+	m := qemu.Machine{Memory: mem, PubKey: pubkey, Dir: d,
 		Kernel: filepath.Join(out, "kernel", "bzImage"), Disk: filepath.Join(out, "disk.raw")}
 	if stick {
 		return withStick(m, filepath.Join(out, "usb"))
@@ -94,14 +99,19 @@ func play(args []string) error {
 	mem := fl.String("m", "8G", "memory")
 	_ = fl.Parse(args)
 	dir := filepath.Join(out, "play")
-	stick, nvme, vars := filepath.Join(dir, "stick.raw"), filepath.Join(dir, "nvme.raw"), filepath.Join(dir, "OVMF_VARS.fd")
-	if *fresh {
-		if err := os.RemoveAll(dir); err != nil {
-			return err
-		}
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	stick, nvme, vars, tpm := filepath.Join(dir, "stick.raw"), filepath.Join(dir, "nvme.raw"), filepath.Join(dir, "OVMF_VARS.fd"), filepath.Join(dir, "tpm")
+	d, err := qemu.LockDir(dir)
+	if err != nil {
 		return err
+	}
+	defer d.Unlock()
+	if *fresh {
+		// What the machine kept, not the directory: its lock is in it.
+		for _, f := range []string{stick, nvme, vars, tpm} {
+			if err := os.RemoveAll(f); err != nil {
+				return err
+			}
+		}
 	}
 	if _, err := os.Stat(stick); err != nil {
 		src := filepath.Join(out, "usb", "disk.raw")
@@ -123,7 +133,7 @@ func play(args []string) error {
 		}
 	}
 	// With a TPM, as a laptop has: the install seals /var's key in it.
-	m := qemu.Machine{Memory: *mem, Vars: vars, NVMe: nvme, Window: true, TPM: filepath.Join(dir, "tpm"), Dir: dir}
+	m := qemu.Machine{Memory: *mem, Vars: vars, NVMe: nvme, Window: true, TPM: tpm, Dir: d}
 	if *plugged {
 		m.Sticks = []string{stick}
 	}
