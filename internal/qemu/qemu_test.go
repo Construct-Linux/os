@@ -75,15 +75,15 @@ func TestAnSwtpmNoQEMUUsesIsStopped(t *testing.T) {
 	gone(t, pidFile)
 }
 
-// fakeQEMU puts first on PATH a qemu-system-x86_64 that makes no QMP socket and runs until it is
-// killed, and a docker without the harness's image, so that Start runs the host's; it answers the
-// file its process id is written to.
-func fakeQEMU(t *testing.T) string {
+// fakeQEMU puts first on PATH a qemu-system-x86_64 that makes no QMP socket and then runs then, a
+// shell command, and a docker without the harness's image, so that Start runs the host's; it
+// answers the file its process id is written to.
+func fakeQEMU(t *testing.T, then string) string {
 	t.Helper()
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "pid")
 	for name, script := range map[string]string{
-		"qemu-system-x86_64": "#!/bin/sh\necho $$ > " + pidFile + ".new && mv " + pidFile + ".new " + pidFile + "\nexec sleep 1000\n",
+		"qemu-system-x86_64": "#!/bin/sh\necho $$ > " + pidFile + ".new && mv " + pidFile + ".new " + pidFile + "\n" + then + "\n",
 		"docker":             "#!/bin/sh\nexit 1\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
@@ -120,7 +120,7 @@ func TestAMachineWithoutQMPIsEnded(t *testing.T) {
 		"Shutdown": func(v *VM) { v.Shutdown(100 * time.Millisecond) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			pidFile := fakeQEMU(t)
+			pidFile := fakeQEMU(t, "exec sleep 1000")
 			d, err := LockDir(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -139,6 +139,38 @@ func TestAMachineWithoutQMPIsEnded(t *testing.T) {
 				_ = unix.Kill(pid, unix.SIGKILL)
 				<-done
 				t.Fatalf("%s had not ended a machine whose QMP socket is gone after 5 s", name)
+			}
+			gone(t, pidFile)
+		})
+	}
+}
+
+// image run -poweroff is the check that a shutdown left the disks clean, and a power cut does not:
+// Shutdown says whether QEMU ended by itself, as a guest's power-off ends it, or was stopped once
+// the wait was up, or ended otherwise.
+func TestShutdownSaysWhetherTheGuestPoweredOff(t *testing.T) {
+	for _, c := range []struct {
+		name, then string
+		poweredOff bool
+	}{
+		{"powered off", "sleep 0.2; exit 0", true},
+		{"still running", "exec sleep 1000", false},
+		{"ended otherwise", "sleep 0.2; exit 1", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			pidFile := fakeQEMU(t, c.then)
+			d, err := LockDir(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Unlock()
+			v, err := Machine{Dir: d, Memory: "1G", Kernel: "k", Disk: "d"}.Start()
+			if err != nil {
+				t.Fatal(err)
+			}
+			pidIn(t, pidFile)
+			if err := v.Shutdown(2 * time.Second); (err == nil) != c.poweredOff {
+				t.Errorf("Shutdown = %v; the guest powered off: %v", err, c.poweredOff)
 			}
 			gone(t, pidFile)
 		})

@@ -236,3 +236,36 @@ func TestAMachinesContainerEndsWithIt(t *testing.T) {
 		t.Errorf("the container of a machine that ended still runs (%d)", next)
 	}
 }
+
+// image run -poweroff is the check that a shutdown left the disks clean (AGENTS.md), so it fails
+// when the machine did not end as a guest's power-off ends QEMU: a QEMU killed is a power cut, and
+// the disks are what one leaves. The fake QEMU ends on SIGUSR1 as QEMU ends on a power-off, by
+// itself and with status 0, and the fake ssh sends it what the power-off brings.
+func TestRunPoweroffFailsWithoutAPowerOff(t *testing.T) {
+	for _, c := range []struct {
+		signal     string
+		poweredOff bool
+	}{{"USR1", true}, {"KILL", false}} {
+		t.Run(c.signal, func(t *testing.T) {
+			co, bin := t.TempDir(), fakeMachine(t)
+			for name, script := range map[string]string{
+				"qemu-system-x86_64": "#!/bin/sh\nfor a; do case $a in unix:*) s=${a#unix:}; echo $$ > \"${s%%,*}\";; esac; done\n" +
+					"trap 'kill $!; exit 0' USR1\nsleep 300 </dev/null >/dev/null 2>&1 & wait\n",
+				"ssh": "#!/bin/sh\nfor a; do last=$a; done\ncase $last in *poweroff*) kill -" + c.signal + " \"$(cat " + filepath.Join(out, "qmp.sock") + ")\";; esac\nexit 0\n",
+			} {
+				if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			msg, err := imageCommand(t, ctx, co, bin, "run", "-poweroff", "--", "true").CombinedOutput()
+			if ctx.Err() != nil {
+				t.Fatalf("run -poweroff had not ended after 30 s: %s", msg)
+			}
+			if (err == nil) != c.poweredOff {
+				t.Errorf("run -poweroff: %v, the machine powered off: %v: %s", err, c.poweredOff, msg)
+			}
+		})
+	}
+}
