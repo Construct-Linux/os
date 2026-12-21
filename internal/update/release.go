@@ -227,6 +227,17 @@ var (
 	ukiName    = regexp.MustCompile(`^` + ImageID + `_` + versionPattern + `\.efi$`)
 )
 
+// FileVersion is the version a release file's name carries (Names), and whether name is one of a
+// release's files.
+func FileVersion(name string) (string, bool) {
+	for _, re := range []*regexp.Regexp{rootName, verityName, ukiName} {
+		if m := re.FindStringSubmatch(name); m != nil {
+			return m[1], true
+		}
+	}
+	return "", false
+}
+
 // Find is the release sums lists: exactly one root, one hash tree and one kernel image, all of one
 // version. Anything else it lists is no business of a machine's.
 func Find(sums map[string]string) (Release, error) {

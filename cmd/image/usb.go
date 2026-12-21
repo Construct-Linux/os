@@ -36,8 +36,10 @@ func usb(args []string) error {
 	broken := fl.Bool("broken", false, "add image/test/broken: a release whose GDM fails, for the lifecycle test's rollback")
 	release := fl.String("version", "", "the release's version, YYYYMMDD.N (image release-version); without it, the build's time")
 	_ = fl.Parse(args)
-	if *release != "" && !calver.MatchString(*release) {
-		return fmt.Errorf("usb: -version %q is not YYYYMMDD.N", *release)
+	if *release != "" {
+		if _, _, err := parseCalVer(*release); err != nil {
+			return fmt.Errorf("usb: -version: %w", err)
+		}
 	}
 	// A release checks for updates at the builder's CONSTRUCT_UPDATE_URL, the update CDN.
 	updates := os.Getenv("CONSTRUCT_UPDATE_URL")

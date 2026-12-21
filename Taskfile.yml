@@ -643,6 +643,8 @@ tasks:
       REL: _output/release/{{.VERSION}}
       PUB: _output/publish
       DIST: s3://{{.CONSTRUCT_DIST_BUCKET}}
+      # The stick's name at dl.<domain>, as channel-index reads it (cmd/image stickName).
+      STICK: construct_{{.VERSION}}.raw.xz
     cmds:
       # The version's tag first, before anything is uploaded: GitHub refuses a ref that exists, so
       # a second builder that took the same version - release-version reads the tags hours before
@@ -679,9 +681,9 @@ tasks:
       # release's, and kept by channel-index as a channel's index - lists them. NEW=true, on the
       # first release, starts it as it starts the testing channel. channel-index adds only what
       # the release key signed: the stick's digest is signed as a release's SHA256SUMS is.
-      - xz -T0 -6 -c _output/usb/disk.raw > _output/construct_{{.VERSION}}.raw.xz
-      - aws s3 cp --only-show-errors _output/construct_{{.VERSION}}.raw.xz {{.DIST}}/dl/
-      - rm -rf _output/stick && mkdir -p _output/stick && (cd _output && sha256sum construct_{{.VERSION}}.raw.xz) > _output/stick/SHA256SUMS
+      - xz -T0 -6 -c _output/usb/disk.raw > _output/{{.STICK}}
+      - aws s3 cp --only-show-errors _output/{{.STICK}} {{.DIST}}/dl/
+      - rm -rf _output/stick && mkdir -p _output/stick && (cd _output && sha256sum {{.STICK}}) > _output/stick/SHA256SUMS
       - go run ./cmd/image sign-release -key kms:{{.CONSTRUCT_KMS_RELEASE}} -pubring keys/release.pgp -dir _output/stick
       - task: release:index
         vars: {VERSION: '{{.VERSION}}', CHANNEL: dl, ADD: _output/stick/SHA256SUMS, NEW: '{{.NEW}}'}

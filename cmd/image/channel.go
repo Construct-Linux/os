@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -30,30 +29,36 @@ import (
 // updates.
 var channels = []string{"testing", "stable"}
 
-// releaseFile is a release file's name: its version is what a channel keeps or drops it by.
-var releaseFile = regexp.MustCompile(`^construct_([0-9]{8}\.[0-9]+)(?:_[0-9a-f-]{36}\.(?:root|verity)\.raw\.xz|\.efi)$`)
+// stickName is a version's stick at dl.<domain>, one file a version, which dl's SHA256SUMS lists
+// as a channel's index lists releases.
+func stickName(version string) string { return update.ImageID + "_" + version + ".raw.xz" }
 
-// stickFile is a stick's name at dl.<domain>, one file a version, which dl's SHA256SUMS lists as
-// a channel's index lists releases.
-var stickFile = regexp.MustCompile(`^construct_([0-9]{8}\.[0-9]+)\.raw\.xz$`)
+// stickVersion is the version a stick's name carries (stickName), and whether name is one.
+func stickVersion(name string) (string, bool) {
+	v, ok := strings.CutPrefix(name, update.ImageID+"_")
+	if !ok {
+		return "", false
+	}
+	return strings.CutSuffix(v, ".raw.xz")
+}
 
-// indexKind is an index channel-index writes: the files it lists, and what a version's files must
-// be.
+// indexKind is an index channel-index writes: the version of each file it may list, and what a
+// version's files must be.
 type indexKind struct {
-	file    *regexp.Regexp
-	version func(files map[string]string) error
+	fileVersion func(name string) (string, bool)
+	release     func(files map[string]string) error
 }
 
 var (
 	// A channel's versions are releases, each what a machine takes for one (update.Find): a root,
-	// its hash tree and a kernel image.
-	channelKind = indexKind{releaseFile, func(files map[string]string) error {
+	// its hash tree and a kernel image, a version kept or dropped by its files' names.
+	channelKind = indexKind{update.FileVersion, func(files map[string]string) error {
 		_, err := update.Find(files)
 		return err
 	}}
 	// dl's are sticks, one a version: a stick's name is its version's alone, and update.ParseSums
 	// refuses a name twice.
-	dlKind     = indexKind{stickFile, func(map[string]string) error { return nil }}
+	dlKind     = indexKind{stickVersion, func(map[string]string) error { return nil }}
 	indexKinds = map[string]indexKind{"channel": channelKind, "dl": dlKind}
 )
 
@@ -70,18 +75,23 @@ func parseIndex(raw []byte, kind indexKind) (index, error) {
 	}
 	versions := map[string]map[string]string{}
 	for name, sum := range sums {
-		m := kind.file.FindStringSubmatch(name)
-		if m == nil {
+		v, ok := kind.fileVersion(name)
+		if !ok {
 			return nil, fmt.Errorf("index: %q is not a release's file", name)
 		}
-		if versions[m[1]] == nil {
-			versions[m[1]] = map[string]string{}
+		// A version a build made: a release's, or a test build's time, which test:lifecycle's
+		// CDN lists; KMS's release key signs no build's time (refuseKMS).
+		if _, err := builtAt(v); err != nil {
+			return nil, fmt.Errorf("index: %q: %w", name, err)
 		}
-		versions[m[1]][name] = sum
+		if versions[v] == nil {
+			versions[v] = map[string]string{}
+		}
+		versions[v][name] = sum
 	}
 	idx := index{}
 	for v, files := range versions {
-		if err := kind.version(files); err != nil {
+		if err := kind.release(files); err != nil {
 			return nil, fmt.Errorf("index: %s: %w", v, err)
 		}
 		for name, sum := range files {
