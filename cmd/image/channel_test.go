@@ -196,6 +196,30 @@ func TestChannelIndexTakesOnlyReleases(t *testing.T) {
 	}
 }
 
+// An index lists the versions a build makes - a release's, YYYYMMDD.N from .1 on a day of the
+// calendar, or a test build's time, which test:lifecycle's CDN lists - and nothing else of their
+// shape: what image usb could not have built is refused, in a channel's index and in dl's.
+func TestChannelIndexTakesOnlyBuiltVersions(t *testing.T) {
+	dir, key := t.TempDir(), newTestRelease(t)
+	for v, built := range map[string]bool{
+		"20261004.1": true, "20261004.12": true, "20261004.093015": true, "20261004.142233": true,
+		"20261004.0": false, "20261004.01": false, "20261340.1": false, "20260230.1": false,
+	} {
+		for kind, sums := range map[string]string{"channel": releaseSums(v), "dl": strings.Repeat("b", 64) + "  construct_" + v + ".raw.xz\n"} {
+			add := filepath.Join(dir, kind+"-"+v)
+			if err := os.WriteFile(add, []byte(sums), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			err := key.index(t, []string{"-new", "-kind", kind, "-add", add, "-version", v, "-o", filepath.Join(dir, "out", kind, v)})
+			if built && err != nil {
+				t.Errorf("%s's index refused %s: %v", kind, v, err)
+			} else if !built && err == nil {
+				t.Errorf("%s's index took %s, which no build makes", kind, v)
+			}
+		}
+	}
+}
+
 // A channel's index gains a release, keeps the newest versions, and loses a withdrawn one; a
 // release with a missing file is refused.
 func TestChannelIndex(t *testing.T) {
