@@ -225,22 +225,27 @@ func (r *report) firstBoot(l *lifeRun) (bool, error) {
 // refuseForged is step 3: sticks that are not a release its key signed are refused, and change
 // nothing. It reports whether each forged stick's machine booted.
 func (r *report) refuseForged(l *lifeRun) (bool, error) {
-	for _, bad := range []string{"unsigned", "badsig", "sums", "uki"} {
-		s, err := l.stick("v2-" + bad)
+	for _, f := range forgeries {
+		s, err := l.stick("v2-" + f.name)
 		if err != nil {
 			return false, err
 		}
 		v, g, err := l.boot(s)
 		if err != nil {
-			r.add("refuse "+bad, false, err.Error())
+			r.add("refuse "+f.name, false, err.Error())
 			return false, nil
 		}
 		u := g.waitUpdate(15 * time.Minute)
 		esp, err := g.run(`ls /boot/EFI/Linux/`, "")
-		// Refused by systemd-sysupdate itself: a unit that never ran, or failed before sysupdate
-		// read the stick (its mount), refused nothing.
-		refused := u.ended && !u.ok && u.sysupdate != "" && err == nil && !strings.Contains(esp, l.versions["v2"]) && g.version() == l.versions["v1"]
-		r.add("refuse a stick: "+bad, refused, u.detail()+"; ESP: "+oneLine(esp)+errText(err))
+		// Refused by systemd-pull for what the stick forges: a unit that never ran, failed before
+		// it read the stick (its mount), or refused it for something else tried nothing of this.
+		why := u.refusal(f.refusal)
+		refused := why != "" && err == nil && !strings.Contains(esp, l.versions["v2"]) && g.version() == l.versions["v1"]
+		detail := u.detail()
+		if why != "" {
+			detail = u.unit + ": " + why
+		}
+		r.add("refuse a stick: "+f.name, refused, detail+"; ESP: "+oneLine(esp)+errText(err))
 		powerOff(v, g)
 		_ = os.Remove(s)
 	}
@@ -510,17 +515,39 @@ func (g *guest) polkitAuth(answer string) polkitResult {
 }
 
 // updateEnd is how the construct-update@ unit a plugged stick started ended: whether it did, and
-// well, systemd's line for it, and what systemd-sysupdate last said.
+// well, systemd's line for it, and what was logged in the unit until then - systemd-sysupdate's
+// words, systemd-pull's and gpg's, and systemd's own of the unit.
 type updateEnd struct {
-	ended, ok       bool
-	unit, sysupdate string
+	ended, ok bool
+	unit, log string
 }
 
 func (u updateEnd) detail() string {
 	if !u.ended {
 		return "no construct-update@ unit ended"
 	}
-	return u.unit + ": systemd-sysupdate: " + oneLine(u.sysupdate)
+	// What its programs said last: systemd's own lines name the unit.
+	var said []string
+	for _, line := range strings.Split(u.log, "\n") {
+		if line != "" && !strings.HasPrefix(line, "construct-update@") && !strings.HasPrefix(line, "Starting Update") {
+			said = append(said, line)
+		}
+	}
+	return u.unit + ": " + oneLine(strings.Join(said[max(0, len(said)-3):], " "))
+}
+
+// refusal is the line in which the unit refused its stick in words that contain why, or "" when it
+// did not.
+func (u updateEnd) refusal(why string) string {
+	if !u.ended || u.ok {
+		return ""
+	}
+	for _, line := range strings.Split(u.log, "\n") {
+		if strings.Contains(line, why) {
+			return line
+		}
+	}
+	return ""
 }
 
 // waitUpdate waits for the construct-update@ unit a plugged stick started to end. It reads the
@@ -528,15 +555,34 @@ func (u updateEnd) detail() string {
 func (g *guest) waitUpdate(d time.Duration) updateEnd {
 	var end updateEnd
 	until(d, 3*time.Second, func() bool {
-		log, _ := g.run(`journalctl -b --no-pager -o cat -u 'construct-update@*' | grep -E '^(Finished|Failed to start) Update' | tail -1`, "")
-		if log = strings.TrimSpace(log); log == "" {
+		// Every line of the unit's: systemd-pull, which says why a stick is refused, logs as itself.
+		journal, err := g.run(`journalctl -b --no-pager -o cat -u 'construct-update@*'`, "")
+		ends := updateEnds(journal)
+		if err != nil || len(ends) == 0 {
 			return false
 		}
-		tail, _ := g.run(`journalctl -b --no-pager -o cat -u 'construct-update@*' -t systemd-sysupdate | tail -3`, "")
-		end = updateEnd{ended: true, ok: strings.HasPrefix(log, "Finished"), unit: log, sysupdate: strings.TrimSpace(tail)}
+		end = ends[0]
 		return true
 	})
 	return end
+}
+
+// updateEnds are the construct-update@ units that ended in journal, their units' journal as
+// journalctl -o cat prints it: each ends at systemd's line saying it finished or failed, and logged
+// what came after the one before.
+func updateEnds(journal string) []updateEnd {
+	var ends []updateEnd
+	var log []string
+	for _, line := range strings.Split(journal, "\n") {
+		ok := strings.HasPrefix(line, "Finished Update")
+		if !ok && !strings.HasPrefix(line, "Failed to start Update") {
+			log = append(log, line)
+			continue
+		}
+		ends = append(ends, updateEnd{ended: true, ok: ok, unit: line, log: strings.Join(log, "\n")})
+		log = nil
+	}
+	return ends
 }
 
 // updateCDN is the update CDN (infra updates.tf) on this host, where a guest reaches it at
