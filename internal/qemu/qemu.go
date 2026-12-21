@@ -7,6 +7,8 @@ package qemu
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +20,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -126,6 +129,8 @@ type VM struct {
 	// did - a QEMU that refused a later argument - which would otherwise wait until the harness
 	// exits.
 	stopTPM func()
+	// container is the name of the harness's container QEMU runs in, or "" for the host's QEMU.
+	container string
 	// done closes once QEMU has ended and its swtpm with it, and err is how QEMU ended: one
 	// goroutine waits for it, so Wait, Stop and Shutdown can each wait as long as they mean to.
 	done chan struct{}
@@ -234,20 +239,45 @@ func (m Machine) Start() (*VM, error) {
 		args = append(args, "-chardev", "socket,id=chrtpm,path="+sock,
 			"-tpmdev", "emulator,id=tpm0,chardev=chrtpm", "-device", "tpm-crb,tpmdev=tpm0")
 	}
-	cmd := command(inContainer, m.TPM, args...)
+	container := ""
+	if inContainer {
+		container = containerName(m.Dir.Path)
+		// The Dir is this process's, so a container by its name is one a harness killed outright
+		// left running with its client, holding the vsock address this machine needs.
+		_ = exec.Command("docker", "rm", "-f", container).Run()
+	}
+	cmd := command(inContainer, m.TPM, container, args...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.SysProcAttr = endsWithHarness()
 	if err := cmd.Start(); err != nil {
 		// swtpm ends with the QEMU that connects to it (--terminate), and none will.
 		stopTPM()
 		return nil, err
 	}
-	v := &VM{cmd: cmd, stopTPM: stopTPM, done: make(chan struct{}), QMP: qmp, CID: cid}
+	v := &VM{cmd: cmd, stopTPM: stopTPM, container: container, done: make(chan struct{}), QMP: qmp, CID: cid}
 	go func() {
 		v.err = cmd.Wait()
 		v.ended()
 		close(v.done)
 	}()
 	return v, nil
+}
+
+// endsWithHarness has the kernel send a process SIGTERM when this one ends, however it ends - a
+// signal it does not catch, SIGKILL, a panic - so that QEMU and its swtpm do not run on, holding
+// memory, KVM and the vsock address. The docker client passes a SIGTERM on to its container's QEMU,
+// which ends on it; it cannot pass a SIGKILL. The signal follows the thread that started the
+// process, and Go ends a thread only for a goroutine locked to it, which nothing here does.
+func endsWithHarness() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
+}
+
+// containerName is the harness's container for the machines of dir: one per directory, as a
+// directory runs one machine at a time (LockDir).
+func containerName(dir string) string {
+	abs, _ := filepath.Abs(dir)
+	sum := sha256.Sum256([]byte(abs))
+	return harnessImage + "-" + hex.EncodeToString(sum[:6])
 }
 
 // gpu is QEMU's display device for the panel: virtio-vga's xres and yres are what the virtio GPU
@@ -272,6 +302,7 @@ func startTPM(dir string) (sock string, stop func(), err error) {
 	cmd := exec.Command("swtpm", "socket", "--tpm2", "--tpmstate", "dir="+dir,
 		"--ctrl", "type=unixio,path="+sock, "--terminate")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.SysProcAttr = endsWithHarness()
 	if err := cmd.Start(); err != nil {
 		return "", nil, fmt.Errorf("swtpm: %w", err)
 	}
@@ -334,20 +365,24 @@ func harnessBuilt(window bool) bool {
 	return !window && exec.Command("docker", "image", "inspect", harnessImage).Run() == nil
 }
 
-// command is QEMU with args: the harness's own (task harness-qemu) in a container - one that sees
-// the repository at the same path, the host's KVM, vsock and network (the lifecycle's HTTP server
-// at 10.0.2.2 is the host's), the host's UEFI firmware, and the TPM in tpm, whose swtpm it starts
-// itself - or the host's QEMU. The caller decides which once (harnessBuilt), since the TPM it
-// starts depends on it too.
-func command(inContainer bool, tpm string, args ...string) *exec.Cmd {
+// command is QEMU with args: the harness's own (task harness-qemu) in a container named name, when
+// it has one - one that sees the repository at the same path, the host's KVM, vsock and network
+// (the lifecycle's HTTP server at 10.0.2.2 is the host's), the host's UEFI firmware, and the TPM in
+// tpm, whose swtpm it starts itself - or the host's QEMU. The caller decides which once
+// (harnessBuilt), since the TPM it starts depends on it too.
+func command(inContainer bool, tpm, name string, args ...string) *exec.Cmd {
 	if !inContainer {
 		return exec.Command("qemu-system-x86_64", args...)
 	}
 	wd, _ := os.Getwd()
-	run := []string{"run", "--rm", "-i", "--network", "host", "-e", "SWTPM_STATE=" + tpm,
+	run := []string{"run", "--rm", "-i"}
+	if name != "" {
+		run = append(run, "--name", name)
+	}
+	run = append(run, "--network", "host", "-e", "SWTPM_STATE="+tpm,
 		"--device", "/dev/kvm", "--device", "/dev/vhost-vsock",
 		"-u", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--group-add", groupOf("/dev/kvm"),
-		"-v", wd + ":" + wd, "-w", wd, "-v", "/usr/share/OVMF:/usr/share/OVMF:ro", harnessImage}
+		"-v", wd+":"+wd, "-w", wd, "-v", "/usr/share/OVMF:/usr/share/OVMF:ro", harnessImage)
 	return exec.Command("docker", append(run, args...)...)
 }
 
@@ -363,7 +398,7 @@ func groupOf(path string) string {
 // HasCanoKey is whether the QEMU the harness runs was built with CanoKey (libcanokey-qemu), the
 // emulated security key the lifecycle opens /var with; most distributions' QEMU is not.
 func HasCanoKey() bool {
-	out, err := command(harnessBuilt(false), "", "-device", "help").CombinedOutput()
+	out, err := command(harnessBuilt(false), "", "", "-device", "help").CombinedOutput()
 	return err == nil && strings.Contains(string(out), `"canokey"`)
 }
 
@@ -389,15 +424,24 @@ func (v *VM) Stop() error {
 		return err
 	}
 	if err != nil {
-		_ = v.cmd.Process.Kill() // fails only when it already ended
+		v.kill()
 	}
 	select {
 	case <-v.done:
 	case <-time.After(quitWait):
-		_ = v.cmd.Process.Kill()
+		v.kill()
 		<-v.done
 	}
 	return err
+}
+
+// kill ends QEMU at once. The docker client's end would leave its container's QEMU running, so the
+// container goes first.
+func (v *VM) kill() {
+	if v.container != "" {
+		_ = exec.Command("docker", "rm", "-f", v.container).Run()
+	}
+	_ = v.cmd.Process.Kill() // fails only when it already ended
 }
 
 // Shutdown waits up to d for QEMU to end - the guest asked to power off - and then stops it.
