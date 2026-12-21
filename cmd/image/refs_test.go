@@ -52,6 +52,8 @@ func TestRefsOfAWholeRoot(t *testing.T) {
 		"etc/tmpfiles.d/tmp.conf":       "# kept three days\nq /tmp 1777 root root 3d\nq /var/tmp 1777 root root 30d\n",
 		"usr/lib/udev/rules.d/50.rules": `KERNEL=="tpm[0-9]*", MODE="0660", GROUP="wheel"` + "\n",
 	})
+	elfObject(t, root, "usr/bin/bluetoothctl", true, "", "libc.so.6")
+	elfObject(t, root, "usr/lib/libc.so.6", false, "")
 	if got := refs(root); len(got) != 0 {
 		t.Fatalf("a whole root has problems: %q", got)
 	}
@@ -82,6 +84,8 @@ func TestRefsFindWhatIsMissing(t *testing.T) {
 		"usr/lib/tmpfiles.d/tmp.conf": "q /tmp 1777 root root 10d\nq /var/tmp 1777 root root 30d\n",
 		"etc/tmpfiles.d/tmp.conf":     "q /tmp 1777 root root 3d\n",
 	})
+	// a program whose package did not declare the library it links: the loader refuses to start it.
+	elfObject(t, root, "usr/bin/geoclue-agent", true, "", "libgeoclue-2.so.0")
 	got := strings.Join(refs(root), "\n")
 	for _, want := range []string{
 		"bluetooth.service links to /usr/lib/systemd/system/bluetooth.service",
@@ -96,6 +100,7 @@ func TestRefsFindWhatIsMissing(t *testing.T) {
 		"cups-files.conf: SystemGroup lpadmin is declared nowhere",
 		"/bin/bash, a user's shell, is not in the root",
 		"etc/tmpfiles.d/tmp.conf no longer matches the package's usr/lib/tmpfiles.d/tmp.conf",
+		"usr/bin/geoclue-agent: libgeoclue-2.so.0",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("not found: %q\nin:\n%s", want, got)
