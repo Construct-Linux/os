@@ -25,8 +25,12 @@ const noUpdates = "https://updates.construct.invalid"
 // make systemd-sysupdate (through systemd-pull) check SHA256SUMS.gpg against import-pubring.pgp
 // and each file against SHA256SUMS as it copies it - a regular-file source is taken unchecked.
 // updates is where machines check for updates: the update CDN (infra updates.tf), each channel's
-// index at <updates>/<channel>/, or noUpdates.
+// index at <updates>/<channel>/, or noUpdates. The directory is made whole each time: the root
+// lays all of it in, and what an earlier build wrote would ship with this one.
 func writeTransfers(updates string) error {
+	if err := os.RemoveAll(transfersDir); err != nil {
+		return err
+	}
 	sets := map[string]string{"usr/lib/construct/sysupdate-stick": "file:///run/construct/update"}
 	for _, ch := range channels {
 		sets["usr/lib/sysupdate."+ch+".d"] = updates + "/" + ch
