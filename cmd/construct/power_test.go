@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -56,5 +58,21 @@ echo '{"__REALTIME_TIMESTAMP":"1766300000000000","MESSAGE":"Slept 1h, in this bo
 	}
 	if !strings.Contains(out.String(), "in this boot") || strings.Contains(out.String(), "earlier boot") {
 		t.Errorf("construct power suspend says\n%s", out.String())
+	}
+}
+
+// journalctl is run as construct runs every program: a refusal says why in its own words, and a
+// command interrupted (Ctrl-C, SIGTERM) stops it rather than waiting for it.
+func TestPowerSuspendRunsJournalctlAsEveryProgram(t *testing.T) {
+	fakePrograms(t, map[string]string{"journalctl": `echo "Failed to open the journal: Permission denied" >&2; exit 1`})
+	if err := powerCmd(t.Context(), []string{"suspend"}, io.Discard); err == nil || !strings.Contains(err.Error(), "Permission denied") {
+		t.Errorf("a journalctl that refused: %v", err)
+	}
+	fakePrograms(t, map[string]string{"journalctl": `exec sleep 5`})
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := powerCmd(ctx, []string{"suspend"}, io.Discard); err == nil || time.Since(start) > 2*time.Second {
+		t.Errorf("interrupted after 100ms, it ended after %s: %v", time.Since(start).Round(time.Millisecond), err)
 	}
 }

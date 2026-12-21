@@ -197,3 +197,15 @@ func TestGatherRunsProbesSideBySideAndAMeasureAlone(t *testing.T) {
 		t.Errorf("the measure ran beside %d probes, after %d of %d: want alone, after all", alongside, before, n)
 	}
 }
+
+// A program's file holds what it wrote to either output, and one that failed says at its end
+// which program it was and why.
+func TestCommandSaysWhichProgramFailed(t *testing.T) {
+	files := Gather(t.Context(), []Probe{Command("x.txt", "sh", "-c", "echo found; echo 'cannot read /dev/mem' >&2; exit 3")})
+	got := string(files["x.txt"])
+	for _, want := range []string{"found\n", "cannot read /dev/mem\n", "[construct diagnose: sh -c ", "exit status 3: cannot read /dev/mem]"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("x.txt holds %q, without %q", got, want)
+		}
+	}
+}
