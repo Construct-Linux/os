@@ -5,7 +5,9 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -26,18 +28,21 @@ import (
 
 // A test build is signed with files alone: a release's key (KMS) is refused for it, and taken for
 // a release.
-func TestRefuseKMS(t *testing.T) {
-	if err := refuseKMS(built{Version: "20261004.1", Test: true}, "kms:alias/construct-release"); err == nil {
-		t.Error("a test build with a KMS key: no error")
-	}
-	if err := refuseKMS(built{Version: "20261004.1", Test: true}, ".cache/test-keys/pcr.pem"); err != nil {
-		t.Errorf("a test build with a file: %v", err)
-	}
-	if err := refuseKMS(built{Version: "20261004.1", Release: true}, "kms:alias/construct-pcr"); err != nil {
-		t.Errorf("a release with a KMS key: %v", err)
-	}
-	if err := refuseKMS(built{Version: "20261004.150701"}, "kms:alias/construct-release"); err == nil {
-		t.Error("a build without a release's version, with a KMS key: no error")
+func TestBuildToSign(t *testing.T) {
+	for _, c := range []struct {
+		b      built
+		ref    string
+		refuse bool
+	}{
+		{built{Version: "20261004.1", Test: true}, "kms:alias/construct-release", true},
+		{built{Version: "20261004.1", Test: true}, ".cache/test-keys/pcr.pem", false},
+		{built{Version: "20261004.1", Release: true}, "kms:alias/construct-pcr", false},
+		{built{Version: "20261004.150701"}, "kms:alias/construct-release", true},
+	} {
+		inOutput(t, c.b)
+		if _, err := buildToSign(c.ref, ""); (err != nil) != c.refuse {
+			t.Errorf("%+v with %s: %v", c.b, c.ref, err)
+		}
 	}
 }
 
@@ -171,15 +176,42 @@ func TestAReleasesKeySignsOnlyTheReleaseLastBuilt(t *testing.T) {
 			}
 		})
 	}
-	// What refuseKMSRelease lets by: the release last built, a channel's index, a file key.
-	inOutput(t, built{Version: "20261004.1", Release: true})
-	for _, c := range []struct{ dir, ref string }{
-		{filepath.Join(out, "release", "20261004.1"), kms},
-		{filepath.Join(out, "channel", "testing"), kms},
-		{filepath.Join(out, "release", "20261004.9"), "release.pem"},
+	// What a release's key goes on to sign: the release usb-sign wrote, wherever it is, and an
+	// index. A file key signs any release. Each goes on to the signature, which needs release.pgp.
+	written := stageRelease(t, built{Version: "20261004.1", Release: true, RootHash: testRootHash})
+	copied := filepath.Join(out, "copy")
+	if err := os.CopyFS(copied, os.DirFS(written)); err != nil {
+		t.Fatal(err)
+	}
+	channel := filepath.Join(out, "channel", "testing")
+	if err := os.MkdirAll(channel, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(written, update.SumsFile), filepath.Join(channel, update.SumsFile)); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(out, "lifecycle", "v1.release")
+	writeReleaseDir(t, other, "20261004.1", otherRootHash)
+	for name, args := range map[string][]string{
+		"the release usb-sign wrote": {"-key", kms},
+		"a copy of it":               {"-key", kms, "-dir", copied},
+		"a channel's index":          {"-key", kms, "-dir", channel, "-index"},
+		"another's, with a file key": {"-key", "release.pem", "-dir", other},
 	} {
-		if err := refuseKMSRelease(c.dir, c.ref); err != nil {
-			t.Errorf("%s with %s: %v", c.dir, c.ref, err)
+		if err := signRelease(append(args, "-pubring", "release.pgp")); !refusedFor(err, "release.pgp") {
+			t.Errorf("%s: not let by to be signed: %v", name, err)
+		}
+	}
+	// Another build's release, and a release passed as an index, are refused all the same.
+	for name, c := range map[string]struct {
+		args []string
+		why  string
+	}{
+		"another build's":     {[]string{"-key", kms, "-dir", other}, "is not the release"},
+		"a release, as index": {[]string{"-key", kms, "-dir", other, "-index"}, "it is a release, not an index"},
+	} {
+		if err := signRelease(append(c.args, "-pubring", "release.pgp")); !refusedFor(err, c.why) {
+			t.Errorf("%s: not refused: %v", name, err)
 		}
 	}
 }
@@ -204,6 +236,17 @@ func TestUSBDiskLaysTheStagedBuildsReleaseAlone(t *testing.T) {
 			}
 		})
 	}
+	// Its own goes on to be laid, under the partition UUIDs of the stage's root hash.
+	dir := stageRelease(t, built{Version: "20261004.2", Release: true, RootHash: testRootHash})
+	t.Setenv("PATH", t.TempDir())
+	writeFile(t, filepath.Join(dir, update.SignatureFile), []byte("signature"))
+	if err := usbDisk(nil); !refusedFor(err, "systemd-repart") {
+		t.Errorf("not laid: %v", err)
+	}
+	root, _ := update.SlotUUIDs(testRootHash)
+	if def, err := os.ReadFile(filepath.Join(out, "usb", "repart.d", "20-root.conf")); err != nil || !strings.Contains(string(def), "UUID="+root+"\n") {
+		t.Errorf("the root's partition: %q, %v; want UUID=%s", def, err, root)
+	}
 }
 
 // Root hashes of two builds: the halves of each are its partitions' UUIDs, which differ.
@@ -211,6 +254,22 @@ var (
 	testRootHash  = strings.Repeat("ab", 16) + strings.Repeat("cd", 16)
 	otherRootHash = strings.Repeat("12", 16) + strings.Repeat("34", 16)
 )
+
+// stageRelease runs the test in a directory of its own whose _output holds b as usb-sign leaves
+// it: its release written, and recorded in built.json. It answers the release's directory.
+func stageRelease(t *testing.T, b built) string {
+	t.Helper()
+	inOutput(t, b)
+	dir := releaseDir(b.Version)
+	sum := sha256.Sum256(writeReleaseDir(t, dir, b.Version, b.RootHash))
+	b.Sums = hex.EncodeToString(sum[:])
+	raw, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(out, "usb", builtFile), raw)
+	return dir
+}
 
 // writeReleaseDir lays a release of version and root hash rh in dir as usb-sign does, its files
 // stand-ins, and answers its SHA256SUMS.

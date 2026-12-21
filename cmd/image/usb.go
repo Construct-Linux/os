@@ -104,11 +104,8 @@ func signEFI(args []string) error {
 	cert := fl.String("cert", "", "db's certificate (image secureboot-keys)")
 	_ = fl.Parse(args)
 	stage := filepath.Join(out, "usb")
-	b, err := readBuilt(stage)
+	b, err := buildToSign(*ref, "")
 	if err != nil {
-		return err
-	}
-	if err := refuseKMS(b, *ref); err != nil {
 		return err
 	}
 	key, dbCertificate, err := dbSigner(*ref, *cert)
@@ -199,6 +196,10 @@ type built struct {
 	Release bool `json:"release"`
 	// Append is -append's options, which image usb-seal puts on the kernel's command line.
 	Append string `json:"append,omitempty"`
+	// Sums is the SHA-256 of the SHA256SUMS usb-sign wrote for the build's release, which names
+	// every file of it and the root hash's halves: what makes a directory this build's release,
+	// wherever it is (releaseOf).
+	Sums string `json:"sums,omitempty"`
 }
 
 const builtFile = "built.json"
@@ -239,11 +240,8 @@ func usbSign(args []string) error {
 	cert := fl.String("cert", "", "db's certificate (image secureboot-keys)")
 	_ = fl.Parse(args)
 	stage := filepath.Join(out, "usb")
-	b, err := readBuilt(stage)
+	b, err := buildToSign(*ref, "")
 	if err != nil {
-		return err
-	}
-	if err := refuseKMS(b, *ref); err != nil {
 		return err
 	}
 	key, dbCertificate, err := dbSigner(*ref, *cert)
@@ -272,6 +270,12 @@ func usbSign(args []string) error {
 	if err != nil {
 		return err
 	}
+	if b.Sums, err = sumsDigest(rel); err != nil {
+		return err
+	}
+	if err := writeBuilt(stage, b); err != nil {
+		return err
+	}
 	fmt.Printf("%s: %s; sign SHA256SUMS, then image usb-disk\n", rel, label)
 	return nil
 }
@@ -286,20 +290,53 @@ func readBuilt(stage string) (built, error) {
 	return b, json.Unmarshal(raw, &b)
 }
 
-// refuseKMS refuses a release's key (KMS) for a build with the test layer, or one without a
-// release's version (image usb without -version): signed with it, either would be a release to
-// every machine.
-func refuseKMS(b built, ref string) error {
-	if !sign.IsKMS(ref) {
-		return nil
+// buildToSign is the build image usb staged last, for ref to sign: every step that signs for a
+// build takes it here. A release's key (KMS) is refused for a build with the test layer, or one
+// without a release's version (image usb without -version), and, when release is not "", for any
+// directory but the release usb-sign wrote for the build, wherever it is: signed with it, any of
+// these would be a release to every machine.
+func buildToSign(ref, release string) (built, error) {
+	b, err := readBuilt(filepath.Join(out, "usb"))
+	if err != nil || !sign.IsKMS(ref) {
+		return b, err
 	}
 	if b.Test {
-		return fmt.Errorf("%s is a test build: it is never signed with a release's key (%s)", b.Version, ref)
+		return b, fmt.Errorf("%s is a test build: it is never signed with a release's key (%s)", b.Version, ref)
 	}
 	if !b.Release {
-		return fmt.Errorf("%s is a build's time, not a release's version (-version): it is never signed with a release's key (%s)", b.Version, ref)
+		return b, fmt.Errorf("%s is a build's time, not a release's version (-version): it is never signed with a release's key (%s)", b.Version, ref)
+	}
+	if release != "" {
+		if err := releaseOf(b, release); err != nil {
+			return b, fmt.Errorf("%w: it is never signed with a release's key (%s)", err, ref)
+		}
+	}
+	return b, nil
+}
+
+// releaseOf is nil when dir holds the release usb-sign wrote for b: its SHA256SUMS is the one b
+// recorded. A release an earlier build left, a test build's of the same version among them, has
+// another.
+func releaseOf(b built, dir string) error {
+	not := fmt.Sprintf("%s is not the release usb-sign wrote for %s, the build in %s", dir, b.Version, filepath.Join(out, "usb"))
+	sum, err := sumsDigest(dir)
+	if err != nil {
+		return fmt.Errorf("%s: %w", not, err)
+	}
+	if b.Sums == "" || sum != b.Sums {
+		return errors.New(not)
 	}
 	return nil
+}
+
+// sumsDigest is the SHA-256 of the SHA256SUMS in dir.
+func sumsDigest(dir string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, update.SumsFile))
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // releaseDir is where a version's release is written: what an update reads, and what the stick's
@@ -353,32 +390,22 @@ func usbDisk(args []string) error {
 	if len(args) > 0 {
 		return fmt.Errorf("usb-disk takes no arguments")
 	}
-	version, err := currentRelease()
+	stage := filepath.Join(out, "usb")
+	b, err := readBuilt(stage)
 	if err != nil {
 		return err
 	}
-	rel := releaseDir(version)
+	// The stick boots the uncompressed root and tree the build left in its stage, under the
+	// partition UUIDs its release names: another build's release names another root's.
+	rel := releaseDir(b.Version)
+	if err := releaseOf(b, rel); err != nil {
+		return err
+	}
 	if _, err := os.Stat(filepath.Join(rel, update.SignatureFile)); err != nil {
 		return fmt.Errorf("%s is not signed: %w", rel, err)
 	}
-	b, err := os.ReadFile(filepath.Join(rel, update.SumsFile))
-	if err != nil {
-		return err
-	}
-	sums, err := update.ParseSums(b)
-	if err != nil {
-		return err
-	}
-	r, err := update.Find(sums)
-	if err != nil {
-		return err
-	}
-	label := update.ImageID + "_" + version
-	stage := filepath.Join(out, "usb")
-	// The stick boots the uncompressed root and tree the build left in its stage; the release
-	// names the partition UUIDs they take.
-	v := verity{rootImg: filepath.Join(stage, "root.img"), treeImg: filepath.Join(stage, "root.verity"),
-		rootUUID: r.Root.UUID, vUUID: r.Verity.UUID}
+	label := update.ImageID + "_" + b.Version
+	v := verityOf(b.RootHash, filepath.Join(stage, "root.img"), filepath.Join(stage, "root.verity"))
 	disk := filepath.Join(stage, "disk.raw")
 	_ = os.Remove(disk)
 	if err := repart(stage, disk, label, v, rel); err != nil {

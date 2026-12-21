@@ -58,53 +58,60 @@ func releaseKey(args []string) error {
 }
 
 // signRelease signs a release's SHA256SUMS as SHA256SUMS.gpg with the release key, and checks the
-// signature against release.pgp before it is written.
+// signature against release.pgp before it is written. With -index it signs a channel's or dl's
+// index instead (channel-index), which names files that are elsewhere: a directory that holds
+// them is a release, and is held to its build.
 func signRelease(args []string) error {
 	fl := flag.NewFlagSet("sign-release", flag.ExitOnError)
 	ref := fl.String("key", "", "the release key: a PEM file, or kms:<key>")
 	pubring := fl.String("pubring", "", "its public key (release.pgp)")
-	dir := fl.String("dir", "", "the release (default: the one in _output/release)")
+	dir := fl.String("dir", "", "the release (default: the one in _output/release), or the index")
+	index := fl.Bool("index", false, "-dir is a channel's or dl's index, not a release")
 	_ = fl.Parse(args)
 	if *ref == "" || *pubring == "" {
 		return errors.New("sign-release: -key and -pubring are required")
 	}
-	if *dir == "" {
-		v, err := currentRelease()
-		if err != nil {
+	if *index {
+		if *dir == "" {
+			return errors.New("sign-release: -index signs the index in -dir")
+		}
+		if err := refuseRelease(*dir); err != nil {
 			return err
 		}
-		*dir = releaseDir(v)
+	} else {
+		if *dir == "" {
+			v, err := currentRelease()
+			if err != nil {
+				return err
+			}
+			*dir = releaseDir(v)
+		}
+		if sign.IsKMS(*ref) {
+			if _, err := buildToSign(*ref, *dir); err != nil {
+				return err
+			}
+		}
 	}
-	if err := refuseKMSRelease(*dir, *ref); err != nil {
-		return err
-	}
-	return signSums(*ref, *pubring, filepath.Join(*dir, "SHA256SUMS"))
+	return signSums(*ref, *pubring, filepath.Join(*dir, update.SumsFile))
 }
 
-// refuseKMSRelease holds a release directory's SHA256SUMS to what sign-pcr and usb-sign hold the
-// build to: a release's key (KMS) signs it only as the release image usb last built, which
-// refuseKMS takes. A channel's or dl's index, also signed by sign-release, is no release
-// directory.
-func refuseKMSRelease(dir, ref string) error {
-	abs, err := filepath.Abs(dir)
+// refuseRelease refuses a directory that holds a file its SHA256SUMS names, as a release's does:
+// an index names releases' files, which are in each release's own directory.
+func refuseRelease(dir string) error {
+	raw, err := os.ReadFile(filepath.Join(dir, update.SumsFile))
 	if err != nil {
 		return err
 	}
-	releases, err := filepath.Abs(filepath.Join(out, "release"))
+	sums, err := update.ParseSums(raw)
 	if err != nil {
 		return err
 	}
-	if !sign.IsKMS(ref) || filepath.Dir(abs) != releases {
-		return nil
+	for name := range sums {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return fmt.Errorf("%s holds %s, which its %s names: it is a release, not an index", dir, name, update.SumsFile)
+		}
 	}
-	b, err := readBuilt(filepath.Join(out, "usb"))
-	if err != nil {
-		return err
-	}
-	if b.Version != filepath.Base(abs) {
-		return fmt.Errorf("%s is not the release image usb last built (%s): it is not signed with a release's key", filepath.Base(abs), b.Version)
-	}
-	return refuseKMS(b, ref)
+	return nil
 }
 
 // signSums signs a SHA256SUMS file - a release's, or a channel's index - next to it.
