@@ -27,7 +27,7 @@ const sleepMessageID = "8b1d2f6c3a4e4d0f9c7b5a2e1f6d3c4b"
 const sleepState = "/run/construct/power-sleep.json"
 
 // powerCmd says what the machine draws, measured over a few seconds, or with "suspend" what each
-// suspend since the journal began cost.
+// suspend since this boot cost.
 func powerCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	if len(args) > 0 && args[0] == "suspend" {
 		return powerSuspends(stdout)
@@ -148,9 +148,9 @@ func sleepSummary(s power.Sleep) string {
 	return msg + "."
 }
 
-// powerSuspends lists what each suspend the journal recorded cost.
+// powerSuspends lists what each suspend of this boot cost: /var's journal keeps every boot's.
 func powerSuspends(stdout io.Writer) error {
-	out, err := exec.Command("journalctl", "--no-pager", "-o", "json", "MESSAGE_ID="+sleepMessageID).Output()
+	out, err := exec.Command("journalctl", "-b", "--no-pager", "-o", "json", "MESSAGE_ID="+sleepMessageID).Output()
 	if err != nil {
 		return fmt.Errorf("journalctl: %w", err)
 	}
@@ -167,7 +167,7 @@ func powerSuspends(stdout io.Writer) error {
 		n++
 	}
 	if n == 0 {
-		fmt.Fprintln(stdout, "No suspend recorded yet.")
+		fmt.Fprintln(stdout, "No suspend this boot yet.")
 	}
 	return sc.Err()
 }
