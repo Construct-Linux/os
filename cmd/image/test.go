@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Construct-Linux/os/internal/lock"
 	"github.com/Construct-Linux/os/internal/needle"
 	"github.com/Construct-Linux/os/internal/pixels"
 	"github.com/Construct-Linux/os/internal/qemu"
@@ -523,8 +524,8 @@ func (r *report) systemChecks(g *guest) {
 	r.add("ghostty's terminfo", err == nil && strings.Join(strings.Fields(colors), " ") == "256 1", oneLine(colors)+errText(err))
 	// Task is the recipe's, which the lock pins, and not Wolfi's older one.
 	task := "the lock's task"
-	if l, err := readLockFile("image/apko.lock.yaml"); err == nil {
-		task, _, _ = strings.Cut(l.pinned()["task"], "-r")
+	if l, err := lock.Read("image/apko.lock.yaml"); err == nil {
+		task, _, _ = strings.Cut(l.Pinned()["task"], "-r")
 	}
 	tools, err := g.run(`task --version && ifconfig lo | head -1 && unpigz --version 2>&1 | head -1`, "")
 	r.add("command-line tools", err == nil && task != "" && strings.HasPrefix(tools, task+"\n") && strings.Contains(tools, "lo:"), oneLine(tools)+errText(err))

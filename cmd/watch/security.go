@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Construct-Linux/os/internal/grype"
+	"github.com/Construct-Linux/os/internal/lock"
 )
 
 // kernelPackages are the names Grype gives the kernel it finds in an SBOM.
@@ -17,8 +18,9 @@ var kernelPackages = map[string]bool{"linux": true, "linux-kernel": true}
 
 // securityCheck finds, in Grype's report of the latest release's SBOM, each package with a
 // Critical or High vulnerability a newer version fixes: one issue a package, whatever the number
-// of its vulnerabilities. One nobody has fixed has nothing to update to and is no issue.
-func securityCheck(path, release, recipes string) check {
+// of its vulnerabilities. One nobody has fixed has nothing to update to and is no issue. Whose
+// package it is, the locks of the checkout at dir say.
+func securityCheck(path, release, dir string) check {
 	return check{
 		scope: "security",
 		gone:  "The latest release's SBOM has no Critical or High vulnerability a version fixes in this package any more: closing.",
@@ -31,7 +33,7 @@ func securityCheck(path, release, recipes string) check {
 			if err := json.Unmarshal(b, &r); err != nil {
 				return nil, fmt.Errorf("%s: %w", path, err)
 			}
-			ours, err := grype.RecipePackages(recipes)
+			ours, err := lock.RecipePackages(dir)
 			if err != nil {
 				return nil, err
 			}

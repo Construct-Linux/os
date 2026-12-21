@@ -2,33 +2,20 @@ package main
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Construct-Linux/os/internal/lock"
 )
 
-// A lock written is the lock read back: the configuration it includes and its two parts, each
-// sorted by name.
-func TestLockFileRoundTrip(t *testing.T) {
-	root := lockedRoot{Name: "rootfs", Config: "image/apko.yaml", Lock: filepath.Join(t.TempDir(), "apko.lock.yaml"), Task: "rootfs"}
-	l := lockFile{Config: root.Config, Ours: []pin{{"pcsc-lite", "2.5.3-r1"}, {"mesa", "26.2.5-r1"}}, Wolfi: []pin{{"zlib", "1.3.2.1_rc20260921-r0"}, {"glib", "2.86.0-r0"}}, Provided: []string{"glibc-locale-es", "glibc-locale-en"}}
-	if err := l.write(root); err != nil {
-		t.Fatal(err)
+// pins are name=version pins, as a lock writes them.
+func pins(nv ...string) []lock.Pin {
+	var ps []lock.Pin
+	for _, s := range nv {
+		name, version, _ := strings.Cut(s, "=")
+		ps = append(ps, lock.Pin{Name: name, Version: version})
 	}
-	got, err := readLockFile(root.Lock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := lockFile{Config: root.Config, Ours: []pin{{"mesa", "26.2.5-r1"}, {"pcsc-lite", "2.5.3-r1"}}, Wolfi: []pin{{"glib", "2.86.0-r0"}, {"zlib", "1.3.2.1_rc20260921-r0"}}}
-	if strings.Join(changes(want, got), "\n") != "" || got.Config != want.Config || len(got.Ours) != 2 || len(got.Wolfi) != 2 || strings.Join(got.Provided, " ") != "glibc-locale-en glibc-locale-es" {
-		t.Errorf("read back %+v, want %+v", got, want)
-	}
-	if un := got.uncovered([]string{"mesa", "glibc-locale-en", "new"}); strings.Join(un, " ") != "glibc-locale-en new" {
-		t.Errorf("uncovered: %v", un)
-	}
-	if none, err := readLockFile(filepath.Join(t.TempDir(), "none")); err != nil || len(none.pinned()) != 0 {
-		t.Errorf("a lock not written yet is empty: %+v, %v", none, err)
-	}
+	return ps
 }
 
 // The lock apko's resolution makes pins the recipes' packages as resolved from packages/ and
@@ -42,7 +29,7 @@ func TestLockResolution(t *testing.T) {
 		{"zlib", "https://packages.wolfi.dev/os/x86_64/zlib-1.3.2.1_rc20260921-r0.apk", "1.3.2.1_rc20260921-r0"},
 		{"glib", "https://packages.wolfi.dev/os/x86_64/glib-2.86.0-r0.apk", "2.86.0-r0"},
 	}
-	old := lockFile{Config: "image/apko.yaml", Ours: []pin{{"pcsc-lite", "2.5.2-r1"}}, Wolfi: []pin{{"zlib", "1.3.2.1_rc20260917-r0"}, {"gone", "1-r0"}}}
+	old := lock.File{Config: "image/apko.yaml", Ours: pins("pcsc-lite=2.5.2-r1"), Wolfi: pins("zlib=1.3.2.1_rc20260917-r0", "gone=1-r0")}
 	l, err := lockResolution(resolved, old, false, recipes, ours)
 	if err != nil {
 		t.Fatal(err)
@@ -87,12 +74,12 @@ func TestLockResolutionPinsOnlyTheRecipesBuild(t *testing.T) {
 		{"a subpackage of it", resolvedPackage{"foo-doc", "/work/packages/x86_64/foo-doc-1.0-r3.apk", "1.0-r3"}, "packages/ holds foo-doc=1.0-r3, not recipes/foo.yaml's 1.0-r2"},
 		{"a recipe that is gone", resolvedPackage{"bar", "/work/packages/x86_64/bar-1-r0.apk", "1-r0"}, "packages/ holds bar=1-r0, which no recipe makes now"},
 	} {
-		l, err := lockResolution([]resolvedPackage{c.resolved}, lockFile{}, false, recipes, ours)
+		l, err := lockResolution([]resolvedPackage{c.resolved}, lock.File{}, false, recipes, ours)
 		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "task packages:prune") {
 			t.Errorf("%s: pinned %+v, %v; want %q", c.why, l.Ours, err, c.want)
 		}
 	}
-	if _, err := lockResolution([]resolvedPackage{{"foo", "/work/packages/x86_64/foo-1.0-r2.apk", "1.0-r2"}}, lockFile{}, false, recipes, ours); err != nil {
+	if _, err := lockResolution([]resolvedPackage{{"foo", "/work/packages/x86_64/foo-1.0-r2.apk", "1.0-r2"}}, lock.File{}, false, recipes, ours); err != nil {
 		t.Errorf("the recipe's build: %v", err)
 	}
 }
@@ -109,7 +96,7 @@ func TestLockWorld(t *testing.T) {
 		{"PQC-MLKEM", "https://packages.wolfi.dev/os/x86_64/PQC-MLKEM-1-r0.apk", "1-r0"},
 		{"trayscale", "./packages/x86_64/trayscale-0.21.0-r5.apk", "0.21.0-r5"},
 	}
-	old := lockFile{Ours: []pin{{"trayscale", "0.21.0-r4"}}, Wolfi: []pin{{"openssl-4.0-libcrypto", "4.0.4-r0"}, {"dropped", "1-r0"}}}
+	old := lock.File{Ours: pins("trayscale=0.21.0-r4"), Wolfi: pins("openssl-4.0-libcrypto=4.0.4-r0", "dropped=1-r0")}
 	want := "include: image/apko.yaml\ncontents:\n  packages:\n    - openssl-4.0-libcrypto=4.0.4-r0\n"
 	if got := lockWorld("image/apko.yaml", resolved, old, false); got != want {
 		t.Errorf("pinned:\n%s\nwant:\n%s", got, want)
@@ -120,7 +107,7 @@ func TestLockWorld(t *testing.T) {
 }
 
 func TestOutdated(t *testing.T) {
-	l := lockFile{Ours: []pin{{"pcsc-lite", "2.5.3-r1"}}, Wolfi: []pin{{"zlib", "1.3.2.1_rc20260917-r0"}, {"mesa-libs", "18.0_rc20260919-r0"}, {"gone", "1-r0"}, {"nettle", "3.10.2-r2"}}}
+	l := lock.File{Ours: pins("pcsc-lite=2.5.3-r1"), Wolfi: pins("zlib=1.3.2.1_rc20260917-r0", "mesa-libs=18.0_rc20260919-r0", "gone=1-r0", "nettle=3.10.2-r2")}
 	recipes := []recipe{{File: "pcsc-lite", Name: "pcsc-lite", Version: "2.5.3", Epoch: 1}, {File: "gdm", Name: "gdm", Version: "49.1", Epoch: 2}}
 	index := []apkPackage{
 		{Name: "zlib", Version: "1.3.2.1_rc20260921-r0", Origin: "zlib"}, {Name: "zlib", Version: "1.3.2.1_rc20260917-r0", Origin: "zlib"},
@@ -140,7 +127,7 @@ func TestOutdated(t *testing.T) {
 
 // What the root installs beyond the lock's pins is unlocked, at another version too.
 func TestUnlocked(t *testing.T) {
-	l := lockFile{Ours: []pin{{"pcsc-lite", "2.5.3-r1"}}, Wolfi: []pin{{"zlib", "1-r0"}}}
+	l := lock.File{Ours: pins("pcsc-lite=2.5.3-r1"), Wolfi: pins("zlib=1-r0")}
 	db := []apkPackage{{Name: "pcsc-lite", Version: "2.5.3-r1"}, {Name: "zlib", Version: "2-r0"}, {Name: "new", Version: "1-r0"}}
 	if got := strings.Join(unlocked(l, db), " "); got != "new=1-r0 zlib=2-r0" {
 		t.Errorf("unlocked: %s", got)
@@ -152,12 +139,12 @@ func TestUnlocked(t *testing.T) {
 // hour. CI's check, which builds no root.
 func TestLocksCoverConfigs(t *testing.T) {
 	t.Chdir("../..")
-	for _, root := range lockedRoots {
-		l, err := readLockFile(root.Lock)
+	for _, root := range lock.Roots {
+		l, err := lock.Read(root.Lock)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(l.pinned()) == 0 {
+		if len(l.Pinned()) == 0 {
 			t.Fatalf("%s pins nothing: task lock", root.Lock)
 		}
 		names, err := configPackages(root.Config)
@@ -168,7 +155,7 @@ func TestLocksCoverConfigs(t *testing.T) {
 		for _, p := range l.Provided {
 			provided[p] = true
 		}
-		for _, n := range l.uncovered(names) {
+		for _, n := range l.Uncovered(names) {
 			if !provided[n] {
 				t.Errorf("%s names %s, which %s does not pin: task lock", root.Config, n, root.Lock)
 			}
@@ -189,8 +176,8 @@ func TestLocksPinRecipesAtTheirBuild(t *testing.T) {
 	for _, r := range recipes {
 		built[r.Name] = fmt.Sprintf("%s-r%d", r.Version, r.Epoch)
 	}
-	for _, root := range lockedRoots {
-		l, err := readLockFile(root.Lock)
+	for _, root := range lock.Roots {
+		l, err := lock.Read(root.Lock)
 		if err != nil {
 			t.Fatal(err)
 		}

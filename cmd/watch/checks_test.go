@@ -94,7 +94,7 @@ func TestSecurityCheckTakesRecipesPackagesFromTheLocks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	fs, err := securityCheck(filepath.Join(dir, "grype.json"), "v20261220.1", filepath.Join(dir, "recipes")).find(t.Context())
+	fs, err := securityCheck(filepath.Join(dir, "grype.json"), "v20261220.1", dir).find(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

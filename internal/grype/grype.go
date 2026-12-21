@@ -1,12 +1,6 @@
-// Package grype is what is read of a Grype JSON report, and of recipes/ to say whose package a
-// vulnerable one is: task scan's report (cmd/image) and the weekly watch (cmd/watch) both read it.
+// Package grype is what is read of a Grype JSON report: task scan's report (cmd/image) and the
+// weekly watch (cmd/watch) both read it.
 package grype
-
-import (
-	"os"
-	"path/filepath"
-	"regexp"
-)
 
 // Match is what is needed of one of Grype's matches.
 type Match struct {
@@ -56,25 +50,4 @@ func (m Match) EPSS() float64 {
 		return 0
 	}
 	return m.Vulnerability.EPSS[0].EPSS
-}
-
-var recipeName = regexp.MustCompile(`(?m)^(?:  name|  - name): *"?([A-Za-z0-9._+-]+)"?\s*$`)
-
-// RecipePackages are the packages recipes/ builds: each recipe's package and subpackages.
-func RecipePackages(dir string) (map[string]bool, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
-	if err != nil {
-		return nil, err
-	}
-	names := map[string]bool{}
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return nil, err
-		}
-		for _, m := range recipeName.FindAllSubmatch(b, -1) {
-			names[string(m[1])] = true
-		}
-	}
-	return names, nil
 }

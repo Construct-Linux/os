@@ -192,7 +192,7 @@ func runCmd(ctx context.Context, args []string, out io.Writer) error {
 		src.forksCheck(recipes),
 	}
 	if *grypeJSON != "" {
-		checks = append([]check{securityCheck(*grypeJSON, *release, recipes)}, checks...)
+		checks = append([]check{securityCheck(*grypeJSON, *release, ".")}, checks...)
 	} else {
 		fmt.Fprintln(out, "security: no Grype report given: its issues are left as they are")
 	}

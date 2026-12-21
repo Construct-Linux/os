@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Construct-Linux/os/internal/grype"
+	"github.com/Construct-Linux/os/internal/lock"
 )
 
 // severities in the order a report lists them.
@@ -35,7 +36,7 @@ func scanReport(args []string) error {
 	if err := json.Unmarshal(b, &g); err != nil {
 		return fmt.Errorf("%s: %w", in, err)
 	}
-	ours, err := grype.RecipePackages("recipes")
+	ours, err := lock.RecipePackages(".")
 	if err != nil {
 		return err
 	}

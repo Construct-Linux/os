@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Construct-Linux/os/internal/apkver"
+	"github.com/Construct-Linux/os/internal/lock"
 )
 
 // A build installs the versions its lock says, not the newest Wolfi has that hour: two builds of
@@ -30,100 +31,6 @@ import (
 // for nettle~3) or bring a dependency no pin carries, and the builder finds that out two hours
 // later. image lock outdated, which the lock workflow runs every Monday, says what task lock -all
 // would move, and moves nothing.
-
-// lockFile is image/apko.lock.yaml or image/initrd/apko.lock.yaml: the configuration it
-// includes, its pins in two parts, the packages recipes/ builds and Wolfi's, and the names the
-// configuration asks for that no pin carries, because a package pinned under another name
-// provides them (glibc-locale-en is glibc-2.43-locale-en's): the test that holds a configuration
-// to its lock knows them by this.
-type lockFile struct {
-	Config      string
-	Ours, Wolfi []pin
-	Provided    []string
-}
-
-// pin is a package at one version, as apko takes it: name=version.
-type pin struct{ Name, Version string }
-
-// lockedRoot is a root that is built from a lock: the configuration a person writes, the lock
-// apko builds, and the task that builds it.
-type lockedRoot struct{ Name, Config, Lock, Task string }
-
-// lockedRoots are the roots that are locked, by the tar task rootfs or task initrd makes.
-var lockedRoots = map[string]lockedRoot{
-	"rootfs.tar": {"rootfs", "image/apko.yaml", "image/apko.lock.yaml", "rootfs"},
-	"initrd.tar": {"initrd", "image/initrd/apko.yaml", "image/initrd/apko.lock.yaml", "initrd"},
-}
-
-// The marks that open the lock's two parts.
-const (
-	oursMark     = "    # recipes/' packages, at their build in packages/."
-	wolfiMark    = "    # Wolfi's: as pinned, or at Wolfi's newest with task lock -- -all."
-	providedMark = "    # Named by the configuration, provided by a package above under another name:"
-)
-
-// readLockFile reads a lock; one that does not exist yet is empty.
-func readLockFile(path string) (lockFile, error) {
-	var l lockFile
-	b, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return l, nil
-	}
-	if err != nil {
-		return l, err
-	}
-	var part *[]pin
-	for _, line := range strings.Split(string(b), "\n") {
-		switch {
-		case strings.HasPrefix(line, "include: "):
-			l.Config = strings.TrimPrefix(line, "include: ")
-		case line == oursMark:
-			part = &l.Ours
-		case line == wolfiMark:
-			part = &l.Wolfi
-		case line == providedMark:
-			part = nil
-		case strings.HasPrefix(line, "    #   "):
-			l.Provided = strings.Fields(line)[1:]
-		case strings.HasPrefix(line, "    - "):
-			name, version, ok := strings.Cut(strings.TrimPrefix(line, "    - "), "=")
-			if !ok || part == nil {
-				return l, fmt.Errorf("%s: %q is not name=version under a part of the lock", path, line)
-			}
-			*part = append(*part, pin{name, version})
-		}
-	}
-	return l, nil
-}
-
-// write writes the lock for root, its parts sorted by name.
-func (l lockFile) write(root lockedRoot) error {
-	var b strings.Builder
-	fmt.Fprintf(&b, `# Every package this root installs, pinned to the version it installs. Written by task lock;
-# built by apko in task %s, in place of the configuration it includes, where a package comes
-# and goes - task lock pins what follows. Never edited by hand. A Wolfi bump reaches a build only
-# here, through task lock: it resolves the set again with apko, takes a bumped recipe's package
-# and keeps Wolfi's lines, or with -- -all takes Wolfi's newest too, and builds both roots.
-include: %s
-contents:
-  packages:
-`, root.Task, root.Config)
-	for _, part := range []struct {
-		mark string
-		pins []pin
-	}{{oursMark, l.Ours}, {wolfiMark, l.Wolfi}} {
-		sort.Slice(part.pins, func(i, j int) bool { return part.pins[i].Name < part.pins[j].Name })
-		b.WriteString(part.mark + "\n")
-		for _, p := range part.pins {
-			fmt.Fprintf(&b, "    - %s=%s\n", p.Name, p.Version)
-		}
-	}
-	if len(l.Provided) > 0 {
-		sort.Strings(l.Provided)
-		fmt.Fprintf(&b, "%s\n    #   %s\n", providedMark, strings.Join(l.Provided, " "))
-	}
-	return os.WriteFile(root.Lock, []byte(b.String()), 0o644)
-}
 
 // configPackages are the packages a configuration names, in its order.
 func configPackages(path string) ([]string, error) {
@@ -144,31 +51,6 @@ func configPackages(path string) ([]string, error) {
 		}
 	}
 	return names, nil
-}
-
-// uncovered are the names of a configuration that the lock pins under no name: what a pinned
-// package provides, or what came in without task lock.
-func (l lockFile) uncovered(names []string) []string {
-	pinned := l.pinned()
-	var out []string
-	for _, n := range names {
-		if pinned[n] == "" {
-			out = append(out, n)
-		}
-	}
-	return out
-}
-
-// pinned is every pin of the lock, by name.
-func (l lockFile) pinned() map[string]string {
-	m := make(map[string]string, len(l.Ours)+len(l.Wolfi))
-	for _, p := range l.Ours {
-		m[p.Name] = p.Version
-	}
-	for _, p := range l.Wolfi {
-		m[p.Name] = p.Version
-	}
-	return m
 }
 
 // resolvedPackage is one package of apko lock's JSON: where it was resolved from says whose it
@@ -208,7 +90,7 @@ func readResolution(path string) ([]resolvedPackage, error) {
 // Wolfi's lacks), or when apko took from packages/ what no recipe makes now: it resolves the
 // newest build there, which can be an older checkout's or an uncommitted recipe's, or a package of
 // a recipe that is gone. ours is packages/' index.
-func lockResolution(resolved []resolvedPackage, old lockFile, all bool, recipes []recipe, ours []apkPackage) (lockFile, error) {
+func lockResolution(resolved []resolvedPackage, old lock.File, all bool, recipes []recipe, ours []apkPackage) (lock.File, error) {
 	made := map[string]bool{}
 	origin := map[string]string{}
 	for _, p := range ours {
@@ -225,8 +107,8 @@ func lockResolution(resolved []resolvedPackage, old lockFile, all bool, recipes 
 			fails = append(fails, fmt.Sprintf("packages/ lacks what recipes/%s.yaml makes: task build -- %s", r.File, r.File))
 		}
 	}
-	l := lockFile{Config: old.Config}
-	kept := old.pinned()
+	l := lock.File{Config: old.Config}
+	kept := old.Pinned()
 	for _, p := range resolved {
 		switch {
 		case p.ours():
@@ -235,20 +117,20 @@ func lockResolution(resolved []resolvedPackage, old lockFile, all bool, recipes 
 			} else if want := fmt.Sprintf("%s-r%d", r.Version, r.Epoch); p.Version != want {
 				fails = append(fails, fmt.Sprintf("packages/ holds %s=%s, not recipes/%s.yaml's %s, and apko took it as the newest: task packages:prune, then task lock", p.Name, p.Version, r.File, want))
 			}
-			l.Ours = append(l.Ours, pin{p.Name, p.Version})
+			l.Ours = append(l.Ours, lock.Pin{Name: p.Name, Version: p.Version})
 		case origin[p.Name] != "" && byRecipe[origin[p.Name]].Name != "":
 			r := byRecipe[origin[p.Name]]
 			fails = append(fails, fmt.Sprintf("%s resolved to Wolfi's %s, above the recipe's %s-r%d: give recipes/%s.yaml a version or epoch above it",
 				p.Name, p.Version, r.Version, r.Epoch, r.File))
 		case !all && kept[p.Name] != "":
-			l.Wolfi = append(l.Wolfi, pin{p.Name, kept[p.Name]})
+			l.Wolfi = append(l.Wolfi, lock.Pin{Name: p.Name, Version: kept[p.Name]})
 		default:
-			l.Wolfi = append(l.Wolfi, pin{p.Name, p.Version})
+			l.Wolfi = append(l.Wolfi, lock.Pin{Name: p.Name, Version: p.Version})
 		}
 	}
 	if len(fails) > 0 {
 		sort.Strings(fails)
-		return lockFile{}, errors.New(strings.Join(fails, "\n"))
+		return lock.File{}, errors.New(strings.Join(fails, "\n"))
 	}
 	return l, nil
 }
@@ -261,7 +143,7 @@ func lockResolution(resolved []resolvedPackage, old lockFile, all bool, recipes 
 // install them. Resolved again with the pins, only what the pinned versions need comes in; a
 // package new to the configuration is still at Wolfi's newest, and one it dropped is not pinned.
 // With all, nothing is pinned and the second resolution is the first.
-func lockWorld(config string, resolved []resolvedPackage, old lockFile, all bool) string {
+func lockWorld(config string, resolved []resolvedPackage, old lock.File, all bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "include: %s\ncontents:\n  packages:\n", config)
 	if all {
@@ -286,8 +168,8 @@ func lockWorld(config string, resolved []resolvedPackage, old lockFile, all bool
 
 // changes says what differs from old to new, a line per package, sorted: bumps, then what came
 // and went.
-func changes(old, new lockFile) []string {
-	before, after := old.pinned(), new.pinned()
+func changes(old, new lock.File) []string {
+	before, after := old.Pinned(), new.Pinned()
 	var out []string
 	for name, v := range after {
 		switch was := before[name]; {
@@ -310,7 +192,7 @@ func changes(old, new lockFile) []string {
 // has a newer version of, "name pinned newest", and each recipe Wolfi's own package has climbed
 // above, which task lock refuses until the recipe's version or epoch is above it. Sorted. Only
 // apko's resolution says which of the newer versions a lock can take together.
-func outdated(l lockFile, recipes []recipe, index []apkPackage) (pins, over []string) {
+func outdated(l lock.File, recipes []recipe, index []apkPackage) (pins, over []string) {
 	newest := map[string]string{}
 	byOrigin := map[string]string{}
 	for _, p := range index {
@@ -339,8 +221,8 @@ func outdated(l lockFile, recipes []recipe, index []apkPackage) (pins, over []st
 
 // unlocked are the packages of db the lock does not pin at their version: what came in without
 // task lock, a package added to the configuration or a dependency Wolfi's bump brought.
-func unlocked(l lockFile, db []apkPackage) []string {
-	pinned := l.pinned()
+func unlocked(l lock.File, db []apkPackage) []string {
+	pinned := l.Pinned()
 	var out []string
 	for _, p := range db {
 		if pinned[p.Name] != p.Version {
@@ -369,7 +251,7 @@ func lockCmd(args []string) error {
 	if len(args) == 0 || (args[0] != "world" && args[0] != "write" && args[0] != "outdated" && args[0] != "passed") {
 		return errors.New("lock world [-all] | lock write [-all] | lock outdated | lock passed")
 	}
-	roots := []lockedRoot{lockedRoots["rootfs.tar"], lockedRoots["initrd.tar"]}
+	roots := []lock.Root{lock.Roots["rootfs.tar"], lock.Roots["initrd.tar"]}
 	switch args[0] {
 	case "outdated":
 		return lockOutdated(roots)
@@ -383,7 +265,7 @@ func lockCmd(args []string) error {
 			if err != nil {
 				return err
 			}
-			old, err := readLockFile(root.Lock)
+			old, err := lock.Read(root.Lock)
 			if err != nil {
 				return err
 			}
@@ -407,7 +289,7 @@ func lockCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		old, err := readLockFile(root.Lock)
+		old, err := lock.Read(root.Lock)
 		if err != nil {
 			return err
 		}
@@ -420,8 +302,8 @@ func lockCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		l.Provided = l.uncovered(names)
-		if err := l.write(root); err != nil {
+		l.Provided = l.Uncovered(names)
+		if err := l.Write(root); err != nil {
 			return err
 		}
 		ch := changes(old, l)
@@ -434,7 +316,7 @@ func lockCmd(args []string) error {
 }
 
 // lockOutdated prints what outdated finds in each lock against Wolfi's index of now.
-func lockOutdated(roots []lockedRoot) error {
+func lockOutdated(roots []lock.Root) error {
 	index, err := readIndex(wolfiIndex)
 	if err != nil {
 		return fmt.Errorf("%s: %w", wolfiIndex, err)
@@ -455,7 +337,7 @@ func lockOutdated(roots []lockedRoot) error {
 	}
 	var over []string
 	for _, root := range roots {
-		l, err := readLockFile(root.Lock)
+		l, err := lock.Read(root.Lock)
 		if err != nil {
 			return err
 		}
@@ -470,7 +352,7 @@ func lockOutdated(roots []lockedRoot) error {
 // lockPassed (image lock passed) fails when Wolfi's index has a recipe's package at a version
 // above the recipe's: apko then resolves Wolfi's in its place, and lock -all ends in a conflict
 // between the two (mesa-libgallium 26.3.1 beside our mesa 26.3.0) instead of naming the recipe.
-func lockPassed(roots []lockedRoot) error {
+func lockPassed(roots []lock.Root) error {
 	index, err := readIndex(wolfiIndex)
 	if err != nil {
 		return fmt.Errorf("%s: %w", wolfiIndex, err)
@@ -481,7 +363,7 @@ func lockPassed(roots []lockedRoot) error {
 	}
 	var over []string
 	for _, root := range roots {
-		l, err := readLockFile(root.Lock)
+		l, err := lock.Read(root.Lock)
 		if err != nil {
 			return err
 		}
@@ -500,7 +382,7 @@ func lockPassed(roots []lockedRoot) error {
 // takes the override's place without a word otherwise, and shows up as whatever the override
 // carried - a sysusers file, a unit, a build option.
 func checkLock(tar string) error {
-	root, ok := lockedRoots[tar]
+	root, ok := lock.Roots[tar]
 	if !ok {
 		return errors.New("check-lock rootfs.tar|initrd.tar")
 	}
@@ -508,7 +390,7 @@ func checkLock(tar string) error {
 	if err != nil {
 		return err
 	}
-	l, err := readLockFile(root.Lock)
+	l, err := lock.Read(root.Lock)
 	if err != nil {
 		return err
 	}
