@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -161,6 +162,114 @@ func TestProposalBatches(t *testing.T) {
 	b := proposalBatches(many)
 	if len(b) != 2 || b[0].group != needle.GroupShell || len(b[0].views) != 5 || b[1].group != needle.GroupApp || len(b[1].views) != 20 {
 		t.Errorf("many: %d batches %+v", len(b), b)
+	}
+}
+
+func tGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	c := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	b, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, b)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// tNeedles is what needles-propose works on: the needles repository (a bare origin), a person's
+// checkout of it on main, and a gh on PATH that records the head of every pull request it is
+// asked to open, which is what GitHub would receive.
+type tNeedles struct{ origin, checkout, heads string }
+
+func newNeedles(t *testing.T) tNeedles {
+	t.Helper()
+	root := t.TempDir()
+	// No signing, hooks or identity from the person's own configuration.
+	cfg := filepath.Join(root, "gitconfig")
+	if err := os.WriteFile(cfg, []byte("[user]\n\tname = test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	n := tNeedles{origin: filepath.Join(root, "origin.git"), checkout: filepath.Join(root, "needles"), heads: filepath.Join(root, "heads")}
+	bin := filepath.Join(root, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// gh pr view prints nothing, so no pull request is open and each proposal creates one.
+	gh := `#!/bin/sh
+[ "$1 $2" = "pr create" ] || exit 0
+while [ $# -gt 0 ]; do
+	[ "$1" = --head ] && echo "$2" >> ` + n.heads + `
+	shift
+done
+`
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	tGit(t, root, "init", "-q", "--bare", n.origin)
+	tGit(t, root, "clone", "-q", n.origin, n.checkout)
+	tGit(t, n.checkout, "commit", "-q", "--allow-empty", "-m", "needles")
+	tGit(t, n.checkout, "push", "-q", "origin", "main")
+	return n
+}
+
+// approve commits what the checkout holds and pushes it to main: needles someone approved.
+func (n tNeedles) approve(t *testing.T) {
+	t.Helper()
+	tGit(t, n.checkout, "add", "-A")
+	tGit(t, n.checkout, "commit", "-q", "-m", "approve")
+	tGit(t, n.checkout, "push", "-q", "origin", "main")
+}
+
+// tRunView writes a run's view in from: its screenshot and its spec.
+func tRunView(t *testing.T, from, name, group string) {
+	t.Helper()
+	s := tSpec(false, nil, nil)
+	s.Group = group
+	writeSpec(t, filepath.Join(from, name+".json"), s)
+	if err := pixels.WritePNG(filepath.Join(from, name+".png"), solid(100, 100, tInk)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeLook(t *testing.T, from string, l look) {
+	t.Helper()
+	b, err := json.Marshal(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(from, "look.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A proposal that stops part way leaves the needles checkout as it was: it is where the next run
+// compares from, and a needle written there and never committed is one nobody approved.
+func TestNeedlesProposeStopsClean(t *testing.T) {
+	n := newNeedles(t)
+	if err := pixels.WritePNG(filepath.Join(n.checkout, "shell-a.png"), solid(100, 100, tG)); err != nil {
+		t.Fatal(err)
+	}
+	writeSpec(t, filepath.Join(n.checkout, "shell-a.json"), tSpec(true, nil, nil))
+	n.approve(t)
+	from := t.TempDir()
+	tRunView(t, from, "shell-a", needle.GroupShell)
+	tRunView(t, from, "shell-b", needle.GroupShell)
+	// shell-a's new look is written first; shell-b, which lost its spec, stops the proposal.
+	if err := os.Remove(filepath.Join(from, "shell-b.json")); err != nil {
+		t.Fatal(err)
+	}
+	writeLook(t, from, look{Version: "20261221.1", OS: "abc", Views: []lookView{
+		{Name: "shell-a", Group: needle.GroupShell}, {Name: "shell-b", Group: needle.GroupShell, New: true}}})
+	if err := needlesPropose([]string{"-from", from, "-needles", n.checkout}); err == nil {
+		t.Fatal("a view without its spec was proposed")
+	}
+	if s := tGit(t, n.checkout, "status", "--porcelain", "--untracked-files=all"); s != "" {
+		t.Errorf("the checkout holds what nobody approved:\n%s", s)
+	}
+	if b := tGit(t, n.checkout, "branch", "--show-current"); b != "main" {
+		t.Errorf("the checkout is on %q, not main", b)
 	}
 }
 
