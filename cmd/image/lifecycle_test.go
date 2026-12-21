@@ -332,3 +332,73 @@ func TestLifecycleClearsTheLastRun(t *testing.T) {
 		}
 	}
 }
+
+// GDM logs the person in when it gets to it: a session that is not there at the first look, on a
+// machine slower than the last one, is still the person's login at boot.
+func TestPersonIsLoggedInWhenGDMGetsToIt(t *testing.T) {
+	looks := 0
+	fg := &fakeGuest{}
+	fg.fm = newFakeVM(t, func(script string) (string, int) {
+		if !strings.Contains(script, "loginctl list-sessions") {
+			return fg.answer(script)
+		}
+		if looks++; looks == 1 {
+			return "", 0
+		}
+		return "session 2 " + lifecycleUser + " user yes \nsession c1 gdm greeter no \n", 0
+	})
+	r := &report{dir: t.TempDir()}
+	synctest.Test(t, func(t *testing.T) { r.person(&guest{cid: 3}) })
+	if x, ok := checkOf(r, "logged in at boot"); !ok || !x.ok {
+		t.Errorf("%+v", x)
+	}
+}
+
+// systemd-bless-boot renames v2's kernel image once boot-complete.target is reached, when it gets
+// to it: a rename that takes longer than a fixed wait is still v2 blessed.
+func TestV2IsBlessedWhenBlessBootRan(t *testing.T) {
+	t.Chdir(t.TempDir())
+	dir := t.TempDir()
+	v1, v2 := lifeVersions["v1"], lifeVersions["v2"]
+	rebooted, complete, since := false, false, 0
+	fg := &fakeGuest{}
+	fg.fm = newFakeVM(t, func(script string) (string, int) {
+		if strings.Contains(script, "systemctl reboot") {
+			rebooted = true
+		}
+		if fg.down > 0 || strings.Contains(script, "systemctl reboot") || strings.Contains(script, "systemctl poweroff") {
+			return fg.answer(script)
+		}
+		if complete {
+			since++
+		}
+		blessed := since > 3
+		switch {
+		case strings.Contains(script, "os-release") && rebooted:
+			return v2 + "\n", 0
+		case strings.Contains(script, "os-release"):
+			return v1 + "\n", 0
+		case strings.Contains(script, "is-active boot-complete.target") && rebooted:
+			complete = true
+			return "active\n", 0
+		case strings.Contains(script, "is-active systemd-bless-boot.service") && blessed:
+			return "active\n", 0
+		case strings.Contains(script, "is-active systemd-bless-boot.service"):
+			return "inactive\n", 0
+		case strings.Contains(script, "ls /boot/EFI/Linux/") && !rebooted:
+			return "construct_" + v1 + ".efi\nconstruct_" + v2 + "+3.efi\n", 0
+		case strings.Contains(script, "ls /boot/EFI/Linux/") && blessed:
+			return "construct_" + v1 + ".efi\nconstruct_" + v2 + ".efi\n", 0
+		case strings.Contains(script, "ls /boot/EFI/Linux/"):
+			return "construct_" + v1 + ".efi\nconstruct_" + v2 + "+2-1.efi\n", 0
+		}
+		return fg.answer(script)
+	})
+	r := &report{dir: dir}
+	synctest.Test(t, func(t *testing.T) {
+		r.urlUpdate(fakeLifeRun(t, dir, lifeVersions), &updateCDN{url: "http://10.0.2.2:1"})
+	})
+	if x, ok := checkOf(r, "v2 is blessed"); !ok || !x.ok {
+		t.Errorf("%+v", x)
+	}
+}
