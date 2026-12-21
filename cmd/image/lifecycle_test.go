@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -11,12 +13,14 @@ import (
 )
 
 // fakeGuest is a machine's shell as the lifecycle's steps see it: a command is answered by the
-// first reply whose pattern it contains, and nothing otherwise. A restart asked of it - a reboot, a
+// first reply whose pattern it contains, and nothing otherwise; one that contains a pattern of
+// lost gets no answer, ssh's connection lost while it ran. A restart asked of it - a reboot, a
 // factory reset, a power off - takes it away for a few commands, unless stuck, as a machine that
 // never restarted; a power off ends its QEMU.
 type fakeGuest struct {
 	fm      *fakeVM
 	replies [][2]string
+	lost    []string
 	stuck   bool
 	down    int
 }
@@ -29,6 +33,11 @@ func (fg *fakeGuest) answer(script string) (string, int) {
 	if fg.down > 0 {
 		fg.down--
 		return connectionRefused, 255
+	}
+	for _, l := range fg.lost {
+		if strings.Contains(script, l) {
+			return "Timeout, server UNKNOWN not responding.", 255
+		}
 	}
 	if !fg.stuck && (strings.Contains(script, "systemctl reboot") || strings.Contains(script, "factory-reset.target")) {
 		fg.down = 3
@@ -120,5 +129,126 @@ func TestRollbackNeedsTheReboot(t *testing.T) {
 				t.Errorf("%+v", x)
 			}
 		})
+	}
+}
+
+// pullRefusals are systemd-pull's words when it refuses each of image forge's sticks, as the
+// systemd the image ships says them (v263: src/import/pull-raw.c, pull-common.c, pull-job.c).
+var pullRefusals = map[string]string{
+	"unsigned": "Transfer failed: Couldn't read a file:// file\nFailed to retrieve signature file, cannot verify. (Try --verify=no?)",
+	"badsig":   "gpg: verify signatures failed: Unexpected error\nDOWNLOAD INVALID: Signature verification failed.",
+	"sums":     "gpg: BAD signature from \"Construct test release\" [unknown]\nDOWNLOAD INVALID: Signature verification failed.",
+	"uki":      "Checksum of downloaded resource does not match expected checksum, yikes.",
+}
+
+// stickGuest is a fakeGuest whose construct-update@ journal is what each stick plugged in made its
+// unit say at this boot, as journalctl -o cat prints it: a release's stick updated, and a forged
+// one refused with refusals' words for it - its forgery is its file's name, v2-<forgery>.
+type stickGuest struct {
+	*fakeGuest
+	refusals map[string]string
+	journal  []string
+	nodes    map[string]string
+}
+
+func newStickGuest(t *testing.T, refusals map[string]string, replies ...[2]string) *stickGuest {
+	sg := &stickGuest{fakeGuest: &fakeGuest{replies: replies}, refusals: refusals, nodes: map[string]string{}}
+	sg.fm = newFakeVM(t, sg.answer)
+	sg.fm.started = func(args []string) {
+		sg.journal = nil
+		for i, a := range args {
+			if f, ok := strings.CutPrefix(a, "if=none,id=stick"); ok && args[i-1] == "-drive" {
+				sg.plugged(f[strings.Index(f, "file=")+len("file="):])
+			}
+		}
+	}
+	sg.fm.sent = func(cmd map[string]any) {
+		a, _ := cmd["arguments"].(map[string]any)
+		switch cmd["execute"] {
+		case "blockdev-add":
+			file, _ := a["file"].(map[string]any)
+			sg.nodes[a["node-name"].(string)], _ = file["filename"].(string)
+		case "device_add":
+			sg.plugged(sg.nodes[a["drive"].(string)])
+		}
+	}
+	return sg
+}
+
+// plugged is what the unit a stick starts says, on the device name the kernel gives every stick
+// plugged in after the last was pulled out.
+func (sg *stickGuest) plugged(file string) {
+	const unit = "Update from the release on sda2"
+	sg.journal = append(sg.journal, "Starting "+unit+"...",
+		"\u2935\ufe0f Acquiring manifest file file:///run/construct/update/SHA256SUMS\u2026")
+	_, forgery, forged := strings.Cut(strings.TrimSuffix(filepath.Base(file), filepath.Ext(file)), "-")
+	if !forged {
+		sg.journal = append(sg.journal, "Finished "+unit+".")
+		return
+	}
+	sg.journal = append(sg.journal, strings.Split(sg.refusals[forgery], "\n")...)
+	sg.journal = append(sg.journal, "(sd-pull) failed with exit status 1.",
+		"construct-update@sda2.service: Main process exited, code=exited, status=1/FAILURE",
+		"construct-update@sda2.service: Failed with result 'exit-code'.",
+		"Failed to start "+unit+".")
+}
+
+func (sg *stickGuest) answer(script string) (string, int) {
+	if strings.Contains(script, "construct-update@") && !slices.ContainsFunc(sg.lost, func(l string) bool { return strings.Contains(script, l) }) {
+		return strings.Join(sg.journal, "\n") + "\n", 0
+	}
+	return sg.fakeGuest.answer(script)
+}
+
+// forgedSticks writes in dir the release sticks a lifecycle's refuseForged plugs in.
+func forgedSticks(t *testing.T, dir string) {
+	for _, f := range []string{"unsigned", "badsig", "sums", "uki"} {
+		if err := os.WriteFile(filepath.Join(dir, "v2-"+f+".raw"), []byte(f), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A check that something is absent passes only on an answer: a guest that did not say what is in
+// its ESP, or in /var/home, did not say that v2 or the person is not there.
+func TestNoAnswerIsNoAbsence(t *testing.T) {
+	v1 := lifeVersions["v1"]
+	steps := []struct {
+		name, check, lost string
+		run               func(r *report, l *lifeRun)
+	}{
+		{"factory reset", "factory reset forgets the person", "ls /var/home/", func(r *report, l *lifeRun) {
+			r.factoryReset(l, &guest{cid: 3})
+		}},
+		{"forged stick", "refuse a stick: badsig", "ls /boot/EFI/Linux/", func(r *report, l *lifeRun) {
+			if _, err := r.refuseForged(l); err != nil {
+				t.Error(err)
+			}
+		}},
+		{"stable", "stable has nothing newer", "ls /boot/EFI/Linux/", func(r *report, l *lifeRun) {
+			r.urlUpdate(l, &updateCDN{url: "http://10.0.2.2:1"})
+		}},
+	}
+	for _, s := range steps {
+		for _, answered := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s answered %v", s.name, answered), func(t *testing.T) {
+				t.Chdir(t.TempDir())
+				dir := t.TempDir()
+				forgedSticks(t, dir)
+				sg := newStickGuest(t, pullRefusals,
+					[2]string{"os-release", v1 + "\n"},
+					[2]string{"ls /var/home/", "cat: /etc/construct-marker: No such file or directory\n"},
+					[2]string{"ls /boot/EFI/Linux/", "construct_" + v1 + ".efi\n"},
+					[2]string{"is-active", "active\n"})
+				if !answered {
+					sg.lost = []string{s.lost}
+				}
+				r := &report{dir: dir}
+				synctest.Test(t, func(t *testing.T) { s.run(r, fakeLifeRun(t, dir, lifeVersions)) })
+				if x, ok := checkOf(r, s.check); !ok || x.ok != answered {
+					t.Errorf("%+v", x)
+				}
+			})
+		}
 	}
 }

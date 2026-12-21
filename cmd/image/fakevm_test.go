@@ -23,6 +23,10 @@ type fakeVM struct {
 	// guest answers a shell command run in the machine as root: what it prints, and its exit status.
 	// 255 is ssh's own failure, which says why on stderr.
 	guest func(script string) (stdout string, code int)
+	// started and sent, when set, hear of each QEMU started and of each QMP command it was sent, as
+	// the guest would: what it boots with, what is plugged in.
+	started func(args []string)
+	sent    func(cmd map[string]any)
 	// qmp are the QMP commands each QEMU was sent, but for the negotiation, in order.
 	qmp []map[string]any
 	// starts are the arguments of each QEMU started.
@@ -125,12 +129,18 @@ func (fm *fakeVM) serve(c net.Conn) {
 		fm.mu.Lock()
 		fm.starts = append(fm.starts, call.QEMU)
 		fm.running = c
+		if fm.started != nil {
+			fm.started(call.QEMU)
+		}
 		fm.mu.Unlock()
 		// QEMU runs until its connection closes, here or by its quit.
 		_, _ = io.Copy(io.Discard, c)
 	case call.QMP != nil:
 		fm.mu.Lock()
 		fm.qmp = append(fm.qmp, call.QMP)
+		if fm.sent != nil {
+			fm.sent(call.QMP)
+		}
 		fm.mu.Unlock()
 		_ = json.NewEncoder(c).Encode(fakeReply{})
 	}
