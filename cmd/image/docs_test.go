@@ -24,3 +24,25 @@ func TestMissingDocs(t *testing.T) {
 		t.Errorf("missingDocs = %v, want %v", got, want)
 	}
 }
+
+// A split counts at the version the root installs its package at, which check-lock holds to the
+// lock's pin: Wolfi splits a package's translations or manuals out with a new version, and a root
+// built at its pins is not short of what Wolfi published since.
+func TestASplitIsMissingAtTheInstalledVersionAlone(t *testing.T) {
+	db := []apkPackage{
+		{Name: "glib", Version: "2.90.0-r0"},
+		{Name: "procps", Version: "4.0.5-r1", Files: []string{"usr/bin/top"}},
+		{Name: "cracklib", Version: "2.10.4-r0", Files: []string{"usr/sbin/cracklib-check"}},
+	}
+	index := []apkPackage{
+		{Name: "glib-lang", Version: "2.90.0-r0"},
+		{Name: "procps-doc", Version: "4.0.5-r1"},
+		// Split out after the pins: the versions the root installs have none.
+		{Name: "cracklib-lang", Version: "2.10.4-r1"},
+		{Name: "cracklib-doc", Version: "2.10.5-r0"},
+		{Name: "procps-lang", Version: "4.0.5-r2"},
+	}
+	if got, want := missingSplits(db, index), []string{"glib-lang", "procps-doc"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("missingSplits = %v, want %v", got, want)
+	}
+}

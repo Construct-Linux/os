@@ -60,6 +60,21 @@ func missingLangs(installed, available map[string]bool) []string {
 	return out
 }
 
+// missingSplits are the -lang and -doc packages index has for what db installs, which db does not
+// install, sorted: missingLangs's and missingDocs's together.
+func missingSplits(db, index []apkPackage) []string {
+	installed, available := map[string]bool{}, map[string]bool{}
+	for _, p := range db {
+		installed[p.Name] = true
+	}
+	for _, p := range index {
+		available[p.Name] = true
+	}
+	out := append(missingLangs(installed, available), missingDocs(db, available)...)
+	sort.Strings(out)
+	return out
+}
+
 // installedPackages are the names in the root's apk database.
 func installedPackages(rootTar string) (map[string]bool, error) {
 	db, err := installedDB(rootTar)
