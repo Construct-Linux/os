@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -109,5 +110,36 @@ func TestNotesCountAsTheScanReport(t *testing.T) {
 	}
 	if n, r := counts(notes.String()), counts(report.String()); !slices.Equal(n, r) {
 		t.Errorf("the notes count\n%s\nthe scan report\n%s", strings.Join(n, "\n"), strings.Join(r, "\n"))
+	}
+}
+
+// The notes say what the harness checked as it wrote it down: a check whose name holds ": " (the
+// lifecycle's "refuse a stick: <case>") by its whole name, a detail of many lines as one check's
+// whatever its lines start with, and a check that could not run as neither a pass nor silence.
+func TestReleaseNotesReadTheHarness(t *testing.T) {
+	t.Chdir(t.TempDir())
+	tGit(t, ".", "init", "-q")
+	tGit(t, ".", "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "--allow-empty", "-m", "image: a change")
+	r := &report{dir: filepath.Join(out, "lifecycle")}
+	if err := os.MkdirAll(r.dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.add("boot", true, "first line\nPASS not a check")
+	r.add("refuse a stick: unsigned SHA256SUMS", false, "updated: v2")
+	r.skip("the TPM's PIN", "no TPM")
+	_ = r.write(nil)
+	if err := os.WriteFile("packages.txt", []byte("linux 7.2.8-r0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := releaseNotes([]string{"-version", "20261004.1", "-packages", "packages.txt", "-o", "notes.md"}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile("notes.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "- **lifecycle**: 1 of 2 checks passed; failed: refuse a stick: unsigned SHA256SUMS; skipped: the TPM's PIN\n"
+	if _, checked, _ := strings.Cut(string(b), "## Checked\n"); !strings.Contains(checked, want) {
+		t.Errorf("the notes say\n%s\nwant %q", checked, want)
 	}
 }
