@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -25,6 +26,7 @@ func refs(root string) []string {
 	r := refChecker{root: root, users: names(root, "etc/passwd"), groups: names(root, "etc/group"),
 		aliases: declaredAliases(root)}
 	r.units()
+	r.presets()
 	r.dbus()
 	r.pam()
 	r.owners()
@@ -116,6 +118,50 @@ func (r *refChecker) units() {
 				r.unit(scope, r.resolve(rel))
 				return nil
 			})
+		}
+	}
+}
+
+// presetDirs are where systemctl preset reads each scope's preset files: a file in etc replaces
+// one of the same name in usr/lib.
+var presetDirs = map[string][]string{
+	"system": {"etc/systemd/system-preset", "usr/lib/systemd/system-preset"},
+	"user":   {"etc/systemd/user-preset", "usr/lib/systemd/user-preset"},
+}
+
+// presets checks that every unit a preset enables is in the root: systemctl preset-all passes
+// over a line whose unit no package ships any more, and the service stays off without a word.
+// The first line that matches a unit decides it, so nothing after a catch-all ("disable *", the
+// end of 10-construct.preset) takes effect, and it is not checked.
+func (r *refChecker) presets() {
+	for scope, dirs := range presetDirs {
+		files := map[string]string{}
+		for _, d := range dirs {
+			entries, _ := os.ReadDir(filepath.Join(r.root, d))
+			for _, e := range entries {
+				if _, ok := files[e.Name()]; !ok && strings.HasSuffix(e.Name(), ".preset") {
+					files[e.Name()] = d + "/" + e.Name()
+				}
+			}
+		}
+		names := slices.Sorted(maps.Keys(files))
+	file:
+		for _, n := range names {
+			rel := files[n]
+			var lines []string
+			eachLine(r.resolve(rel), func(line string) { lines = append(lines, line) })
+			for _, line := range lines {
+				w := strings.Fields(line)
+				if len(w) < 2 {
+					continue
+				}
+				if w[1] == "*" {
+					break file
+				}
+				if w[0] == "enable" && !strings.ContainsAny(w[1], "*?[") && r.unitFile(scope, w[1]) == "" && !r.aliases[w[1]] {
+					r.fail("%s: enables %s, which is not in the root", rel, w[1])
+				}
+			}
 		}
 	}
 }
