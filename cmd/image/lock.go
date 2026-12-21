@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -267,8 +268,22 @@ func readIndex(src string) ([]apkPackage, error) {
 // _output/lock and says what changed, or image lock outdated, which says as Markdown what Wolfi
 // has newer than the locks and writes nothing.
 func lockCmd(args []string) error {
+	const usage = "lock world [-all] | lock write [-all] | lock outdated | lock passed"
 	if len(args) == 0 || (args[0] != "world" && args[0] != "write" && args[0] != "outdated" && args[0] != "passed") {
-		return errors.New("lock world [-all] | lock write [-all] | lock outdated | lock passed")
+		return errors.New(usage)
+	}
+	// An argument it does not take is refused: a misspelt -all taken for nothing would make a
+	// lock that keeps Wolfi's pins, without a word.
+	fl := flag.NewFlagSet("lock "+args[0], flag.ContinueOnError)
+	var all bool
+	if args[0] == "world" || args[0] == "write" {
+		fl.BoolVar(&all, "all", false, "move every Wolfi pin to Wolfi's newest")
+	}
+	if err := fl.Parse(args[1:]); err != nil {
+		return err
+	}
+	if fl.NArg() > 0 {
+		return fmt.Errorf("lock %s takes no %q: %s", args[0], fl.Arg(0), usage)
 	}
 	roots := []lock.Root{lock.Roots["rootfs.tar"], lock.Roots["initrd.tar"]}
 	switch args[0] {
@@ -277,7 +292,6 @@ func lockCmd(args []string) error {
 	case "passed":
 		return lockPassed(roots)
 	}
-	all := len(args) > 1 && args[1] == "-all"
 	if args[0] == "world" {
 		for _, root := range roots {
 			resolved, err := readResolution(filepath.Join(out, "lock", root.Name+".newest.json"))
