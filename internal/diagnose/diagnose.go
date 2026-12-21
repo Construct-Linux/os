@@ -21,6 +21,9 @@ import (
 type Probe struct {
 	File string
 	Run  func(ctx context.Context) ([]byte, error)
+	// Alone is a probe that measures the machine, run after the others and by itself: they would
+	// be part of what it measures.
+	Alone bool
 }
 
 // Command is a probe whose file is a program's output, standard error too: what it could not read

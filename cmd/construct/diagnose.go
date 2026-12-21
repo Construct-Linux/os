@@ -119,7 +119,7 @@ func diagnoseProbes(person string, measure time.Duration) []diagnose.Probe {
 		ps = append(ps, cmd("auth/fingerprints.txt", "fprintd-list", person))
 	}
 	if measure > 0 {
-		ps = append(ps, diagnose.Probe{File: "power/draw.txt", Run: func(ctx context.Context) ([]byte, error) {
+		ps = append(ps, diagnose.Probe{File: "power/draw.txt", Alone: true, Run: func(ctx context.Context) ([]byte, error) {
 			a, b, err := power.Sysfs{Root: "/"}.Measure(ctx, measure)
 			if err != nil {
 				return nil, err

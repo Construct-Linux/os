@@ -5,12 +5,15 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // A device whose block has no "Kernel driver in use" is listed; one with a driver, or with only
@@ -150,5 +153,47 @@ func TestWriteArchive(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("the existing archive is gone: %v", err)
+	}
+}
+
+// The probes run side by side, a few at a time rather than all at once, and one that measures
+// the machine runs after them, by itself, wherever it is in the list.
+func TestGatherRunsProbesSideBySideAndAMeasureAlone(t *testing.T) {
+	const n, each = 37, 20 * time.Millisecond // as many as diagnose has, a slow program's time
+	var mu sync.Mutex
+	running, most, done := 0, 0, 0
+	probe := func(ctx context.Context) ([]byte, error) {
+		mu.Lock()
+		running++
+		most = max(most, running)
+		mu.Unlock()
+		time.Sleep(each)
+		mu.Lock()
+		running--
+		done++
+		mu.Unlock()
+		return nil, nil
+	}
+	var alongside, before int
+	probes := []Probe{{File: "power/draw.txt", Alone: true, Run: func(context.Context) ([]byte, error) {
+		mu.Lock()
+		alongside, before = running, done
+		mu.Unlock()
+		return []byte("drew"), nil
+	}}}
+	for i := range n {
+		probes = append(probes, Probe{File: fmt.Sprintf("%d.txt", i), Run: probe})
+	}
+	start := time.Now()
+	files := Gather(t.Context(), probes)
+	t.Logf("%d probes of %s each: %s", n, each, time.Since(start).Round(time.Millisecond))
+	if len(files) != n+1 || string(files["power/draw.txt"]) != "drew" {
+		t.Errorf("%d files, power/draw.txt %q", len(files), files["power/draw.txt"])
+	}
+	if most < 2 || most >= n {
+		t.Errorf("at most %d of %d probes ran at once: want more than one, and a bound", most, n)
+	}
+	if alongside != 0 || before != n {
+		t.Errorf("the measure ran beside %d probes, after %d of %d: want alone, after all", alongside, before, n)
 	}
 }
