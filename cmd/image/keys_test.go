@@ -679,6 +679,39 @@ func TestKeygenPCRKeepsThePCRKey(t *testing.T) {
 	}
 }
 
+// task keygen is done only when both halves of the packages' key are there: melange.rsa, which
+// every build signs with, and melange.rsa.pub, which apk knows its signatures by. With either
+// alone, it runs.
+func TestKeygenIsDoneOnlyWithBothHalvesOfTheKey(t *testing.T) {
+	if _, err := exec.LookPath("task"); err != nil {
+		t.Skip("task is not installed")
+	}
+	taskfile, err := os.ReadFile(filepath.Join("..", "..", "Taskfile.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		files []string
+		done  bool
+	}{
+		"the public half alone": {[]string{"melange.rsa.pub"}, false},
+		"the key alone":         {[]string{"melange.rsa"}, false},
+		"both":                  {[]string{"melange.rsa", "melange.rsa.pub"}, true},
+	} {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "Taskfile.yml"), taskfile)
+		for _, f := range c.files {
+			writeFile(t, filepath.Join(dir, f), []byte("a key"))
+		}
+		status := exec.Command("task", "--status", "keygen")
+		status.Dir = dir
+		out, err := status.CombinedOutput()
+		if done := err == nil; done != c.done {
+			t.Errorf("%s: done = %v, want %v\n%s", name, done, c.done, out)
+		}
+	}
+}
+
 // check-key fails the build for a release keyring with a key that is not Ed25519.
 func TestCheckKeyRefusesAKeyringThatIsNotEd25519(t *testing.T) {
 	for algo, want := range map[packet.PublicKeyAlgorithm]bool{packet.PubKeyAlgoEdDSA: true, packet.PubKeyAlgoRSA: false} {
