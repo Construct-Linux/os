@@ -27,39 +27,51 @@ import (
 )
 
 const (
-	// url is the stable channel's newest tarball; its detached signature is url+".sig".
-	url = "https://downloads.1password.com/linux/tar/stable/x86_64/1password-latest.tar.gz"
-	// keyFile is where the verified root carries 1Password's code-signing key.
-	keyFile = "/usr/share/construct/1password.asc"
-	// fingerprint is that key's: a key file that is not it is refused.
+	// fingerprint is 1Password's code-signing key's: a key file that is not it is refused.
 	fingerprint = "3fef9748469adbe15da7ca80ac2d62742012ea22"
-	// dir is where it is installed: /opt, which is /var/opt.
-	dir = "/opt/1Password"
 	// etagFile records the ETag of the tarball installed: an update asks for the headers alone
 	// and downloads 200 MB only when they changed.
 	etagFile = ".construct-etag"
 )
 
+// An app is where 1Password comes from, the key file its signature is checked against, and the
+// directory it is installed in.
+type app struct {
+	url, keyFile, dir string
+}
+
+// stable is the machine's: the stable channel's newest tarball, its detached signature at
+// url+".sig"; the key the verified root carries; and /opt, which is /var/opt.
+var stable = app{
+	url:     "https://downloads.1password.com/linux/tar/stable/x86_64/1password-latest.tar.gz",
+	keyFile: "/usr/share/construct/1password.asc",
+	dir:     "/opt/1Password",
+}
+
 // Installed says whether 1Password is installed.
 func Installed() bool {
-	_, err := os.Stat(filepath.Join(dir, "1password"))
+	_, err := os.Stat(filepath.Join(stable.dir, "1password"))
 	return err == nil
 }
 
-// Install downloads the tarball and its signature, checks them, extracts it beside dir refusing
-// anything that would leave the tree, and swaps it in whole: a 1Password running from the old
-// tree keeps its open files. It answers the version installed, or "" when dir already holds the
-// tarball the server has (its ETag).
+// Install downloads the tarball and its signature, checks them, extracts it beside the
+// installed tree refusing anything that would leave it, and swaps it in whole: a 1Password
+// running from the old tree keeps its open files. It answers the version installed, or "" when
+// the tree installed is the tarball the server has (its ETag).
 func Install(ctx context.Context) (string, error) {
-	keys, err := keyring(keyFile)
+	return stable.install(ctx)
+}
+
+func (a app) install(ctx context.Context) (string, error) {
+	keys, err := keyring(a.keyFile)
 	if err != nil {
 		return "", err
 	}
-	etag, err := headETag(ctx, url)
+	etag, err := headETag(ctx, a.url)
 	if err != nil {
 		return "", err
 	}
-	if was, _ := os.ReadFile(filepath.Join(dir, etagFile)); etag != "" && string(was) == etag {
+	if was, _ := os.ReadFile(filepath.Join(a.dir, etagFile)); etag != "" && string(was) == etag {
 		return "", nil
 	}
 	tmp, err := os.MkdirTemp("/var/tmp", "construct-1password-")
@@ -68,16 +80,16 @@ func Install(ctx context.Context) (string, error) {
 	}
 	defer os.RemoveAll(tmp)
 	tarball, sig := filepath.Join(tmp, "1password.tar.gz"), filepath.Join(tmp, "1password.tar.gz.sig")
-	if err := download(ctx, url, tarball); err != nil {
+	if err := download(ctx, a.url, tarball); err != nil {
 		return "", err
 	}
-	if err := download(ctx, url+".sig", sig); err != nil {
+	if err := download(ctx, a.url+".sig", sig); err != nil {
 		return "", err
 	}
 	if err := checkDetached(keys, tarball, sig); err != nil {
 		return "", err
 	}
-	staged := dir + ".new"
+	staged := a.dir + ".new"
 	if err := os.RemoveAll(staged); err != nil {
 		return "", err
 	}
@@ -91,14 +103,14 @@ func Install(ctx context.Context) (string, error) {
 	if err := os.WriteFile(filepath.Join(staged, etagFile), []byte(etag), 0o644); err != nil {
 		return "", err
 	}
-	old := dir + ".old"
+	old := a.dir + ".old"
 	_ = os.RemoveAll(old)
-	if err := os.Rename(dir, old); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Rename(a.dir, old); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	if err := os.Rename(staged, dir); err != nil {
+	if err := os.Rename(staged, a.dir); err != nil {
 		// The installed app back where it was: a failed update is no update, not no 1Password.
-		_ = os.Rename(old, dir)
+		_ = os.Rename(old, a.dir)
 		return "", err
 	}
 	_ = os.RemoveAll(old)

@@ -4,10 +4,15 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
@@ -139,5 +144,43 @@ func TestOnePasswordSignature(t *testing.T) {
 func TestOnePasswordKeyInTheImage(t *testing.T) {
 	if _, err := keyring("../../image/rootfs/usr/share/construct/1password.asc"); err != nil {
 		t.Error(err)
+	}
+}
+
+// Two installs at once - two clicks on the launcher during the minute the first install takes,
+// each its own pkexec - would extract into the same staging tree and rename over each other: the
+// second waits until the first has ended, and only then asks the server anything. The tarball
+// here is not 1Password's, so each ends at its signature, and nothing is installed.
+func TestTwoInstallsAtOnceTakeTurns(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		w.Header().Set("ETag", `"1"`)
+		if r.Method == http.MethodGet && r.URL.Path == "/1password.tar.gz" {
+			// Long enough for an install that does not wait to ask meanwhile.
+			time.Sleep(200 * time.Millisecond)
+		}
+		_, _ = w.Write([]byte("not 1Password's"))
+	}))
+	defer srv.Close()
+	a := app{url: srv.URL + "/1password.tar.gz", keyFile: "../../image/rootfs/usr/share/construct/1password.asc", dir: filepath.Join(t.TempDir(), "1Password")}
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			if _, err := a.install(t.Context()); err == nil || !strings.Contains(err.Error(), "not signed by 1Password") {
+				t.Errorf("an install of a tarball 1Password did not sign: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	one := []string{"HEAD /1password.tar.gz", "GET /1password.tar.gz", "GET /1password.tar.gz.sig"}
+	if want := append(slices.Clone(one), one...); !slices.Equal(asked, want) {
+		t.Errorf("the server was asked\n%q\nwant one install after the other\n%q", asked, want)
+	}
+	if _, err := os.Stat(a.dir); err == nil {
+		t.Error("a tarball 1Password did not sign was installed")
 	}
 }
