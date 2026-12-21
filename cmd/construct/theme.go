@@ -9,14 +9,19 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
+	"sync"
+
+	"github.com/Construct-Linux/os/internal/fsx"
 )
 
 // themeStamp records, in each directory theme writes, each file it wrote and its digest: how it
-// tells its own copy, which it may refresh, from a theme the user put there.
+// tells its own copy, which it may refresh, from a theme the user put there. While it replaces
+// files the stamp holds a line for a file's old digest and one for its new one.
 const themeStamp = ".construct-theme"
 
 // ghosttySeed is the Ghostty configuration a user starts with. The Construct themes are the
@@ -126,9 +131,11 @@ func seedGhostty(config string) error {
 }
 
 // syncTheme makes dst a copy of src, unless dst's gtk.css is not one theme wrote (absent counts as
-// its own: there is nothing to keep). It reports whether it copied.
+// its own: there is nothing to keep). It reports whether it copied. It writes only the files that
+// differ, and none at a login after which nothing changed.
 func syncTheme(src, dst string) (bool, error) {
-	stamp, err := readThemeStamp(filepath.Join(dst, themeStamp))
+	stampPath := filepath.Join(dst, themeStamp)
+	stamp, err := readThemeStamp(stampPath)
 	if err != nil {
 		return false, err
 	}
@@ -137,41 +144,85 @@ func syncTheme(src, dst string) (bool, error) {
 		return false, err
 	}
 
-	written := map[string]string{}
+	type file struct {
+		rel  string
+		body []byte
+	}
+	var changed []file
+	written := map[string][]string{}
 	err = filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		body, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
 		rel, _ := filepath.Rel(src, path)
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
+		rel = filepath.ToSlash(rel)
+		sum := digest(body)
+		written[rel] = []string{sum}
+		if got, err := fileSum(filepath.Join(dst, filepath.FromSlash(rel))); err != nil || got != sum {
+			changed = append(changed, file{rel, body})
 		}
-		sum, err := copyFile(path, target)
-		if err != nil {
-			return err
-		}
-		written[filepath.ToSlash(rel)] = sum
 		return nil
 	})
 	if err != nil {
 		return false, err
 	}
+	if len(changed) > 0 {
+		// A login cut off while the files are replaced leaves each with a digest this stamp knows,
+		// so the next login takes them for its own and finishes.
+		both := maps.Clone(written)
+		for rel, sums := range stamp {
+			both[rel] = append(slices.Clone(both[rel]), sums...)
+		}
+		if err := writeThemeStamp(stampPath, both); err != nil {
+			return false, err
+		}
+	}
+	// fsx syncs each file and its directory: one after another, a home's first copy of the theme's
+	// 214 files took 0.64 s of the login on an NVMe disk, side by side 0.12 s, the file system's
+	// journal committing their syncs together.
+	errs := make([]error, len(changed))
+	var wg sync.WaitGroup
+	limit := make(chan struct{}, 16)
+	for i, f := range changed {
+		limit <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-limit }()
+			target := filepath.Join(dst, filepath.FromSlash(f.rel))
+			// A link or directory the user left there is theirs to keep, which rename would
+			// replace or refuse.
+			if info, err := os.Lstat(target); err == nil && !info.Mode().IsRegular() {
+				errs[i] = fmt.Errorf("%s is not a regular file", target)
+				return
+			}
+			errs[i] = fsx.WriteFile(target, f.body, 0o644)
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return false, err
+	}
 	// What an earlier image's theme had and this one has not.
-	for rel, sum := range stamp {
+	for rel, sums := range stamp {
 		if _, ok := written[rel]; ok {
 			continue
 		}
 		path := filepath.Join(dst, filepath.FromSlash(rel))
-		if own, _ := ownedByStamp(path, sum); own {
+		if own, _ := ownedByStamp(path, sums); own {
 			_ = os.Remove(path)
 		}
 	}
-	return true, writeThemeStamp(filepath.Join(dst, themeStamp), written)
+	if maps.EqualFunc(stamp, written, slices.Equal) {
+		return true, nil
+	}
+	return true, writeThemeStamp(stampPath, written)
 }
 
-// ownedByStamp is true when path is absent, or a regular file whose digest is want.
-func ownedByStamp(path, want string) (bool, error) {
+// ownedByStamp is true when path is absent, or a regular file whose digest is one of sums.
+func ownedByStamp(path string, sums []string) (bool, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return true, nil
@@ -179,43 +230,16 @@ func ownedByStamp(path, want string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if !info.Mode().IsRegular() || want == "" {
+	if !info.Mode().IsRegular() || len(sums) == 0 {
 		return false, nil
 	}
 	got, err := fileSum(path)
-	return got == want, err
+	return slices.Contains(sums, got), err
 }
 
-// copyFile writes src to dst through a temporary file renamed into place, so an app starting
-// meanwhile reads the old file or the new one, never half of one. It returns the digest.
-func copyFile(src, dst string) (string, error) {
-	in, err := os.Open(src)
-	if err != nil {
-		return "", err
-	}
-	defer in.Close()
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".construct-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.Remove(tmp.Name())
-	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(tmp, h), in); err != nil {
-		tmp.Close()
-		return "", err
-	}
-	if err := tmp.Chmod(0o644); err != nil {
-		tmp.Close()
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
-	// A link or directory the user left at dst is theirs to keep; rename does not replace those.
-	if info, err := os.Lstat(dst); err == nil && !info.Mode().IsRegular() {
-		return "", fmt.Errorf("%s is not a regular file", dst)
-	}
-	return hex.EncodeToString(h.Sum(nil)), os.Rename(tmp.Name(), dst)
+func digest(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 func fileSum(path string) (string, error) {
@@ -231,36 +255,34 @@ func fileSum(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// readThemeStamp reads "<digest> <path>" lines; a missing stamp is an empty one.
-func readThemeStamp(path string) (map[string]string, error) {
+// readThemeStamp reads "<digest> <path>" lines into each path's digests; a missing stamp is an
+// empty one.
+func readThemeStamp(path string) (map[string][]string, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]string{}, nil
+		return map[string][]string{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	stamp := map[string]string{}
+	stamp := map[string][]string{}
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		sum, rel, ok := strings.Cut(sc.Text(), " ")
 		if ok {
-			stamp[rel] = sum
+			stamp[rel] = append(stamp[rel], sum)
 		}
 	}
 	return stamp, sc.Err()
 }
 
-func writeThemeStamp(path string, stamp map[string]string) error {
-	rels := make([]string, 0, len(stamp))
-	for rel := range stamp {
-		rels = append(rels, rel)
-	}
-	sort.Strings(rels)
+func writeThemeStamp(path string, stamp map[string][]string) error {
 	var b strings.Builder
-	for _, rel := range rels {
-		fmt.Fprintf(&b, "%s %s\n", stamp[rel], rel)
+	for _, rel := range slices.Sorted(maps.Keys(stamp)) {
+		for _, sum := range stamp[rel] {
+			fmt.Fprintf(&b, "%s %s\n", sum, rel)
+		}
 	}
-	return os.WriteFile(path, []byte(b.String()), 0o644)
+	return fsx.WriteFile(path, []byte(b.String()), 0o644)
 }
