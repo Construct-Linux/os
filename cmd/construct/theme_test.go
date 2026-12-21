@@ -71,6 +71,41 @@ func TestSyncThemeLeavesTheUsersTheme(t *testing.T) {
 	}
 }
 
+// A login cut off while construct theme replaces the theme's files (the session logged out, the
+// unit killed, the power gone) leaves files the next login still takes for the theme's own: the
+// image's theme keeps following.
+func TestSyncThemeCutOffHalfWayFollowsTheImageNextTime(t *testing.T) {
+	src, dst := t.TempDir(), filepath.Join(t.TempDir(), "gtk-4.0")
+	writeTree(t, src, map[string]string{"gtk.css": "v1", "zz.css": "v1"})
+	if ok, err := syncTheme(src, dst); err != nil || !ok {
+		t.Fatalf("first sync: %v %v", ok, err)
+	}
+	// The image's next theme, and a copy that stops after gtk.css, as a cut would: a directory
+	// stands where zz.css goes, which it cannot replace.
+	writeTree(t, src, map[string]string{"gtk.css": "v2", "zz.css": "v2"})
+	stop := filepath.Join(dst, "zz.css")
+	if err := os.Remove(stop); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(stop, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := syncTheme(src, dst); err == nil {
+		t.Fatalf("the copy did not stop: %v", ok)
+	}
+	if got := readFile(t, filepath.Join(dst, "gtk.css")); got != "v2" {
+		t.Fatalf("the copy stopped before gtk.css, not after: %q", got)
+	}
+	if err := os.Remove(stop); err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, src, map[string]string{"gtk.css": "v3"})
+	ok, err := syncTheme(src, dst)
+	if got := readFile(t, filepath.Join(dst, "gtk.css")); err != nil || !ok || got != "v3" {
+		t.Errorf("the theme stopped following the image: synced %v, %v, gtk.css %q", ok, err, got)
+	}
+}
+
 func TestSyncThemeLeavesALinkedTheme(t *testing.T) {
 	src, dst := t.TempDir(), t.TempDir()
 	writeTree(t, src, map[string]string{"gtk.css": "v1"})
