@@ -1,6 +1,7 @@
 package update
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"os"
@@ -48,12 +49,54 @@ func TestTheBootEntryStartsTheInstalledSystemdBootFirst(t *testing.T) {
 	if got := bootOrder(t, vars); len(got) != 3 || got[0] != 2 || got[1] != 1 || got[2] != 0 {
 		t.Errorf("BootOrder is %v", got)
 	}
-	again, err := bootEntry(vars, esp)
+	// Installed again, the disk has a new table, and its ESP a new GUID: layout's, made anew.
+	reinstalled := esp
+	reinstalled.UUID = RandomUUID()
+	again, err := bootEntry(vars, reinstalled)
 	if err != nil || again != 2 {
 		t.Errorf("installing again made Boot%04X, %v", again, err)
 	}
 	if entries, _ := os.ReadDir(string(vars)); len(entries) != 4 {
 		t.Errorf("installing again left %d variables", len(entries))
+	}
+	raw, err = vars.Read("Boot0002", Global)
+	must(t, err)
+	if want, err := loadOption(1, reinstalled); err != nil || !bytes.Equal(raw, want) {
+		t.Errorf("installing again left Boot0002 starting the ESP that is gone: %v", err)
+	}
+	if got := bootOrder(t, vars); len(got) != 3 || got[0] != 2 {
+		t.Errorf("installed again, BootOrder is %v", got)
+	}
+}
+
+// An entry is the install's by its title and the loader it starts, whichever ESP it names: the
+// firmware's others, one titled alike for another loader or one of another title for systemd-boot,
+// are kept, and the install adds its own beside them.
+func TestTheBootEntryReplacesOnlyAnInstallsEntry(t *testing.T) {
+	_, esp := installed()
+	ours, err := loadOption(1, esp)
+	must(t, err)
+	for name, body := range map[string][]byte{
+		// A path of the same length, which leaves the path list's length right.
+		"another loader": bytes.Replace(ours, efiString(loaderPath), efiString(`\EFI\Microsoft\Boot\bootmgfw.efi`), 1),
+		// What bootctl install names its entry, on another disk.
+		"another title": bytes.Replace(ours, efiString(entryTitle), efiString("Linux Boot Manager"), 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if bytes.Equal(body, ours) {
+				t.Fatal("the entry is the install's own")
+			}
+			vars := Vars(t.TempDir())
+			must(t, vars.Write("Boot0000", Global, body))
+			reinstalled := esp
+			reinstalled.UUID = RandomUUID()
+			if n, err := bootEntry(vars, reinstalled); err != nil || n != 1 {
+				t.Errorf("the entry is Boot%04X, %v", n, err)
+			}
+			if kept, err := vars.Read("Boot0000", Global); err != nil || !bytes.Equal(kept, body) {
+				t.Errorf("the firmware's entry was replaced: %v", err)
+			}
+		})
 	}
 }
 
