@@ -40,7 +40,7 @@ const uuid = "5f1d2c3a-7b8e-4c6d-9a0b-1c2d3e4f5a6b"
 // without, Disk with Kernel given directly.
 type Machine struct {
 	Memory string
-	// Dir is where its QMP socket and serial log go.
+	// Dir is where its QMP socket and serial log go, one this process holds (LockDir).
 	Dir *Dir
 	// Kernel and Disk are what a machine without Vars boots: the kernel given directly, the ext4
 	// disk its root.
@@ -272,8 +272,8 @@ func endsWithHarness() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
 }
 
-// containerName is the harness's container for the machines of dir: one per directory, as a
-// directory runs one machine at a time (LockDir).
+// containerName is the harness's container for the machines of dir: one name per directory, which
+// one process at a time holds (LockDir).
 func containerName(dir string) string {
 	abs, _ := filepath.Abs(dir)
 	sum := sha256.Sum256([]byte(abs))
