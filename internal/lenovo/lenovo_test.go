@@ -101,3 +101,18 @@ func TestParseListing(t *testing.T) {
 		t.Errorf("no %s", want)
 	}
 }
+
+// The installer's name comes from the descriptor, and construct firmware writes the installer
+// under that name, as root, into its download directory: a name that is not one file's - a path,
+// or one that climbs out with .. - is refused, as innoextract and the 1Password extractor refuse
+// one.
+func TestADescriptorsInstallerIsOneFile(t *testing.T) {
+	const crc = "0000000000000000000000000000000000000000000000000000000000000000"
+	for _, name := range []string{"../escaped.exe", "../../etc/cron.d/x.exe", "sub/n4qhi16w.exe", `..\escaped.exe`, "/tmp/abs.exe"} {
+		d := []byte(`<Package id="x" version="1"><Title><Desc>t</Desc></Title><Files><Installer><File><Name>` + name +
+			`</Name><Size>12</Size><CRC>` + crc + `</CRC></File></Installer></Files></Package>`)
+		if p, err := ParsePackage(d, "https://download.lenovo.com/pccbbs/mobiles/x.xml"); err == nil {
+			t.Errorf("an installer named %q taken: %+v", name, p.Installer)
+		}
+	}
+}
