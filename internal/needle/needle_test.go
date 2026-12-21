@@ -127,8 +127,8 @@ func TestCompareNeedle(t *testing.T) {
 	other := tSpec(true, nil, nil)
 	other.Screen.Scale, other.Screen.StageW, other.Screen.StageH = 2, 50, 50
 	writeSpec(t, filepath.Join(dir, "other.json"), other)
-	if share, err := Compare(ref, shot("noisy", noisy), filepath.Join(dir, "other.json"), diff); err == nil || share != 1 {
-		t.Errorf("another screen: %v, %v", share, err)
+	if _, err := Compare(ref, shot("noisy", noisy), filepath.Join(dir, "other.json"), diff); err == nil {
+		t.Error("another screen: no error")
 	}
 	unapproved := tSpec(false, nil, nil)
 	writeSpec(t, filepath.Join(dir, "unapproved.json"), unapproved)
@@ -174,7 +174,7 @@ func TestSpecValidate(t *testing.T) {
 	}
 	bad := tSpec(true, nil, nil)
 	bad.Group, bad.About, bad.Rules, bad.Scheme, bad.Screen = "misc", "", []string{"E2", "lf"}, "auto", Screen{}
-	bad.Approved.Share = nil
+	bad.Approved.New = true
 	err := bad.Validate(true)
 	for _, want := range []string{`group "misc"`, "no about", `rule "lf"`, `scheme "auto"`, "screen", "approved: a share"} {
 		if err == nil || !strings.Contains(err.Error(), want) {

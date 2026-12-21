@@ -140,7 +140,8 @@ type Screen struct {
 }
 
 // Approval is how a needle came to be: the build that drew it, the os commit that build was
-// made from, and the share of the needle it replaced that differed - none when it was new.
+// made from, and the share of the needle it replaced that differed - none when it was new, or
+// when it could not be compared with the needle it replaced.
 type Approval struct {
 	Build string   `json:"build"`
 	OS    string   `json:"os"`
@@ -203,7 +204,7 @@ func (s Spec) Validate(needle bool) error {
 			bad = append(bad, "not approved")
 		case a.Build == "" || a.OS == "":
 			bad = append(bad, fmt.Sprintf("approved by build %q at os %q", a.Build, a.OS))
-		case (a.Share == nil) != a.New:
+		case a.New && a.Share != nil:
 			bad = append(bad, "approved: a share is what a view that was not new differed by")
 		}
 	}
@@ -336,7 +337,8 @@ func ReadSpec(p string, needle bool) (Spec, error) {
 
 // Compare is the share of ref's pixels, outside the ignored regions, that differ in shot;
 // it draws them red over ref dimmed into diff. What is ignored is the needle's spec (specPath) and
-// the actors measured with the shot (its own .json beside it).
+// the actors measured with the shot (its own .json beside it). With an error there is no share:
+// the views were not compared, or not wholly.
 func Compare(ref, shot, specPath, diff string) (float64, error) {
 	a, err := pixels.ReadPNG(ref)
 	if err != nil {
@@ -347,20 +349,20 @@ func Compare(ref, shot, specPath, diff string) (float64, error) {
 		return 0, err
 	}
 	if a.Bounds() != b.Bounds() {
-		return 1, fmt.Errorf("%v, the needle %v: the screen size changed", b.Bounds().Size(), a.Bounds().Size())
+		return 0, fmt.Errorf("%v, the needle %v: the screen size changed", b.Bounds().Size(), a.Bounds().Size())
 	}
 	// A needle that cannot say what it is, or was drawn on another screen, is no needle for this
-	// view: all of it differs.
+	// view.
 	spec, err := ReadSpec(specPath, true)
 	if err != nil {
-		return 1, SpecError{err}
+		return 0, SpecError{err}
 	}
 	run, err := ReadSpec(strings.TrimSuffix(shot, ".png")+".json", false)
 	if err != nil {
-		return 1, err
+		return 0, err
 	}
 	if spec.Screen != run.Screen {
-		return 1, fmt.Errorf("drawn on %+v, the needle on %+v: the screen changed", run.Screen, spec.Screen)
+		return 0, fmt.Errorf("drawn on %+v, the needle on %+v: the screen changed", run.Screen, spec.Screen)
 	}
 	ignore := slices.Concat(spec.Ignore, spec.Actors, run.Actors)
 	rb := a.Bounds()

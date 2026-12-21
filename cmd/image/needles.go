@@ -171,12 +171,13 @@ type look struct {
 	Views   []lookView `json:"views"`
 }
 
-// lookView is one view of a run against its needle: how much differs, and what lf said of it - its
+// lookView is one view of a run against its needle: the share of it that differs, none when it is
+// new or could not be compared with its needle (Error says why), and what lf said of it - its
 // counts, and the sweep's solid accent areas and accent share, which the counts alone do not show.
 type lookView struct {
 	Name  string       `json:"name"`
 	Group string       `json:"group"`
-	Share float64      `json:"share"`
+	Share *float64     `json:"share,omitempty"`
 	New   bool         `json:"new,omitempty"`
 	OK    bool         `json:"ok"`
 	Error string       `json:"error,omitempty"`
@@ -265,7 +266,10 @@ func (r *report) compareNeedles(needles string) {
 	l := look{Version: builtVersion(), OS: gitHead("."), Needles: gitHead(needles)}
 	for _, x := range results {
 		v := r.lookViewOf(x.name)
-		v.Share, v.OK = x.share, x.err == nil && x.share <= needle.MaxShare
+		v.OK = x.err == nil && x.share <= needle.MaxShare
+		if x.err == nil {
+			v.Share = &x.share
+		}
 		if spec, err := needle.ReadSpec(filepath.Join(needles, x.name+".json"), true); err == nil {
 			v.NeedleNoise = &spec.Noise
 		}
@@ -310,7 +314,12 @@ func gitHead(dir string) string {
 // lookPage is the side by side: each view's needle, this run's screenshot and their difference,
 // the failing first.
 func lookPage(needles string, results []lookResult) string {
-	sort.SliceStable(results, func(i, j int) bool { return results[i].share > results[j].share })
+	sort.SliceStable(results, func(i, j int) bool {
+		if (results[i].err != nil) != (results[j].err != nil) {
+			return results[i].err != nil
+		}
+		return results[i].share > results[j].share
+	})
 	var b strings.Builder
 	b.WriteString(`<!doctype html><meta charset="utf-8"><title>Look</title><style>
 body{background:#0B1116;color:#E6EDF2;font:14px system-ui;margin:16px}
@@ -532,11 +541,7 @@ func proposeNeedle(from, needles string, l look, v lookView) error {
 		return err
 	}
 	spec.Ignore = old.Ignore
-	spec.Approved = &needle.Approval{Build: l.Version, OS: l.OS, New: v.New}
-	if !v.New {
-		share := v.Share
-		spec.Approved.Share = &share
-	}
+	spec.Approved = &needle.Approval{Build: l.Version, OS: l.OS, New: v.New, Share: v.Share}
 	if err := spec.Validate(true); err != nil {
 		return fmt.Errorf("%s: %w", v.Name, err)
 	}
@@ -553,12 +558,12 @@ func proposalTable(l look, views []lookView) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Build `%s`, against needles `%s`.\n\n| View | Differs | lf | Noise |\n|---|---|---|---|\n", l.Version, l.Needles)
 	for _, v := range views {
-		state := fmt.Sprintf("%.3f%%", v.Share*100)
+		state := v.Error
 		switch {
 		case v.New:
 			state = "new view"
-		case v.Error != "":
-			state = v.Error
+		case v.Share != nil:
+			state = fmt.Sprintf("%.3f%%", *v.Share*100)
 		}
 		fmt.Fprintf(&b, "| `%s` | %s | %s | %s |\n", v.Name, state, lfCell(v.LF), noiseCell(v.Noise, v.NeedleNoise))
 	}

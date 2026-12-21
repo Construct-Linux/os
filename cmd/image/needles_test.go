@@ -84,7 +84,7 @@ func TestProposeNeedle(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := look{Version: "20261004.1", OS: "abc"}
-	if err := proposeNeedle(from, needles, l, lookView{Name: "shell-x", Share: 0.02}); err != nil {
+	if err := proposeNeedle(from, needles, l, lookView{Name: "shell-x", Share: new(0.02)}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := needle.ReadSpec(filepath.Join(needles, "shell-x.json"), true)
@@ -118,10 +118,10 @@ func TestProposeNeedle(t *testing.T) {
 func TestProposalBody(t *testing.T) {
 	l := look{Version: "20261004.1", Needles: "abc"}
 	table := proposalTable(l, []lookView{
-		{Name: "shell-calendar", Share: 0.013, LF: needle.LF{Pass: 14}},
+		{Name: "shell-calendar", Share: new(0.013), LF: needle.LF{Pass: 14}},
 		{Name: "gtk-focus", New: true, LF: needle.LF{Pass: 2, Fail: 1, Checks: []string{"focus gtk"}}},
-		{Name: "org.gnome.Maps", Share: 0.004, LF: needle.LF{Pass: 2}},
-		{Name: "type-specimen", Share: 0.004},
+		{Name: "org.gnome.Maps", Share: new(0.004), LF: needle.LF{Pass: 2}},
+		{Name: "type-specimen", Share: new(0.004)},
 	})
 	for _, want := range []string{"| `shell-calendar` | 1.300% | 14 passed |", "| `gtk-focus` | new view | **1 failed**: focus gtk |",
 		"| `org.gnome.Maps` | 0.400% | C3 only |", "| `type-specimen` | 0.400% | not measured |"} {
