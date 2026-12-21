@@ -410,13 +410,25 @@ func TestTheCommittedKeySetIsTheOneMachinesHold(t *testing.T) {
 	if err := verifyKeySet(dir, dirContents(t, dir)); err != nil {
 		t.Errorf("%s: %v (task keys:kms --force signs the variables again under the certificates)", dir, err)
 	}
+	changed, err := changedKeys(root)
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, p := range changed {
+		t.Errorf("%s changed since origin/main: it is what machines hold, and what they hold signs for them alone", p)
+	}
+}
+
+// changedKeys are the files of root's key set that machines hold and that changed since
+// origin/main.
+func changedKeys(root string) ([]string, error) {
 	git := func(args ...string) (string, error) {
 		out, err := exec.Command("git", append([]string{"-C", root}, args...)...).Output()
 		return string(out), err
 	}
 	base, err := git("merge-base", "HEAD", "origin/main")
 	if err != nil {
-		t.Skipf("no merge-base with origin/main to compare the keys with: %v", err)
+		return nil, fmt.Errorf("no merge-base with origin/main to compare the keys with: %w", err)
 	}
 	held := []string{"keys/release.pgp"}
 	for _, c := range secureBootCerts {
@@ -424,11 +436,69 @@ func TestTheCommittedKeySetIsTheOneMachinesHold(t *testing.T) {
 	}
 	changed, err := git(append([]string{"diff", "--name-only", strings.TrimSpace(base), "--"}, held...)...)
 	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(changed), nil
+}
+
+// A certificate machines hold, made again in a commit pushed to main, fails the key set's check:
+// on a push, check.yml's checkout has origin/main at the commit pushed, and the release builder
+// builds main's commits.
+func TestACertificateMadeAgainFailsOnAPushToMain(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range strings.Fields(changed) {
-		t.Errorf("%s changed since origin/main: it is what machines hold, and what they hold signs for them alone", p)
+	keys := map[string][]byte{}
+	for _, p := range filesUnder(t, filepath.Join(root, "keys")) {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys[rel] = b
 	}
+	again, err := sign.SecureBootCertificate("Construct PK", newRSA(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone, _ := pushedRepo(t, keys, map[string][]byte{
+		"keys/secureboot/PK.crt": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: again.Raw}),
+	})
+	if got, err := changedKeys(clone); err != nil || !slices.Equal(got, []string{"keys/secureboot/PK.crt"}) {
+		t.Errorf("changed = %q, %v; want keys/secureboot/PK.crt", got, err)
+	}
+}
+
+// pushedRepo is a clone as check.yml checks out a push to main: origin/main at HEAD, a commit that
+// writes after over before. It answers the clone, and the commit before the push.
+func pushedRepo(t *testing.T, before, after map[string][]byte) (clone, base string) {
+	t.Helper()
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=test", "-c", "user.email=test@construct", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	pushed := t.TempDir()
+	git(pushed, "init", "-q", "-b", "main")
+	for _, files := range []map[string][]byte{before, after} {
+		for p, b := range files {
+			writeFile(t, filepath.Join(pushed, p), b)
+		}
+		git(pushed, "add", "-A")
+		git(pushed, "commit", "-q", "-m", "a commit")
+	}
+	clone = filepath.Join(t.TempDir(), "clone")
+	git(pushed, "clone", "-q", pushed, clone)
+	return clone, git(clone, "rev-parse", "HEAD~1")
 }
 
 // release-key makes release.pgp once, of an Ed25519 key: an RSA key is refused, and a release.pgp
