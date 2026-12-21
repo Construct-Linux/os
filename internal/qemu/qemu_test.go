@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -52,7 +53,7 @@ func gone(t *testing.T, pidFile string) {
 		t.Fatal(err)
 	}
 	if err := unix.Kill(pid, 0); !errors.Is(err, unix.ESRCH) {
-		t.Errorf("swtpm (%d) still runs: %v", pid, err)
+		t.Errorf("process %d still runs: %v", pid, err)
 	}
 }
 
@@ -72,4 +73,69 @@ func TestAnSwtpmNoQEMUUsesIsStopped(t *testing.T) {
 		t.Fatal("an swtpm without a socket was taken")
 	}
 	gone(t, pidFile)
+}
+
+// fakeQEMU puts first on PATH a qemu-system-x86_64 that makes no QMP socket and runs until it is
+// killed, and a docker without the harness's image, so that Start runs the host's; it answers the
+// file its process id is written to.
+func fakeQEMU(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	for name, script := range map[string]string{
+		"qemu-system-x86_64": "#!/bin/sh\necho $$ > " + pidFile + ".new && mv " + pidFile + ".new " + pidFile + "\nexec sleep 1000\n",
+		"docker":             "#!/bin/sh\nexit 1\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return pidFile
+}
+
+// pidIn waits for the process id in pidFile, which a fake writes once it runs.
+func pidIn(t *testing.T, pidFile string) int {
+	t.Helper()
+	for range 100 {
+		if b, err := os.ReadFile(pidFile); err == nil {
+			pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return pid
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("no process id in %s", pidFile)
+	return 0
+}
+
+// A machine whose QMP socket is gone - another machine's Start took it, or QEMU stopped answering -
+// is ended all the same, by Stop and by Shutdown alike: the harness's defer v.Stop() waited on it
+// for good, with QEMU still running.
+func TestAMachineWithoutQMPIsEnded(t *testing.T) {
+	for name, end := range map[string]func(*VM){
+		"Stop":     func(v *VM) { _ = v.Stop() },
+		"Shutdown": func(v *VM) { v.Shutdown(100 * time.Millisecond) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			pidFile := fakeQEMU(t)
+			v, err := Machine{Dir: t.TempDir(), Memory: "1G", Kernel: "k", Disk: "d"}.Start()
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid := pidIn(t, pidFile)
+			done := make(chan struct{})
+			go func() { end(v); close(done) }()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				_ = unix.Kill(pid, unix.SIGKILL)
+				<-done
+				t.Fatalf("%s had not ended a machine whose QMP socket is gone after 5 s", name)
+			}
+			gone(t, pidFile)
+		})
+	}
 }
