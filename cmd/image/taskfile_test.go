@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -29,7 +30,7 @@ func newTaskWorld(t *testing.T) *taskWorld {
 	}
 	root := t.TempDir()
 	w := &taskWorld{t: t, task: task, dir: filepath.Join(root, "checkout"), bin: filepath.Join(root, "bin"), log: filepath.Join(root, "calls")}
-	w.env = []string{"PATH=" + w.bin, "HOME=" + filepath.Join(root, "home"), "TASK_LOG=" + w.log, "TEST_UID=1000", "TEST_GID=1000"}
+	w.env = []string{"PATH=" + w.bin, "HOME=" + filepath.Join(root, "home"), "TASK_LOG=" + w.log, "TEST_UID=1000", "TEST_GID=2000"}
 	if err := os.MkdirAll(w.bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -68,13 +69,15 @@ done
 exit $st`)
 	w.stub("id", `case "$1" in -u) echo "$TEST_UID" ;; -g) echo "$TEST_GID" ;; *) exit 1 ;; esac`)
 	// A container of construct-tools, whose entrypoint is bash, or of wolfi-base runs its
-	// command here, in the checkout as /work is; any other image's is only recorded.
+	// command here, in the checkout as /work is; any other image's is only recorded, but for
+	// melange's build of a recipe, which leaves an apk of it in its out-dir.
 	w.stub("docker", `[ "$1" = run ] || exit 0
 args=("$@")
 for i in "${!args[@]}"; do
   case "${args[$i]}" in
   construct-tools) exec bash "${args[@]:i+1}" ;;
   *wolfi-base*) exec "${args[@]:i+1}" ;;
+  --out-dir) d=${args[$((i + 1))]} && mkdir -p "$d/x86_64" && touch "$d/x86_64/${d##*/}-1-r0.apk" ;;
   esac
 done`)
 	return w
@@ -201,10 +204,21 @@ if [ "$1" = "$IMAGE_FAIL" ]; then exit 3; fi
 `)
 }
 
-// What cmd/image writes in construct-tools, as root, is the person's again once it ends, however
-// it ends, and its exit is the step's: a step that fails stops the task. The stick's baked root
-// alone stays root's until usb-seal has sealed it, since the image's files must be root's.
-func TestWhatConstructToolsWroteIsGivenBack(t *testing.T) {
+// What a container writes as root is the person's again, their uid's and their gid's, once it
+// ends however it ends: what apko and melange write, and what cmd/image writes in
+// construct-tools, whose exit is the step's, so a step that fails stops the task. The stick's
+// baked root alone stays root's until usb-seal has sealed it, since the image's files must be
+// root's. What only gives files back runs build/versions.env's wolfi-base, pinned as every image a
+// build runs is.
+func TestWhatAContainerWroteIsGivenBack(t *testing.T) {
+	env, err := os.ReadFile("../../build/versions.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wolfi := regexp.MustCompile(`(?m)^WOLFI_BASE_IMAGE=(\S+)$`).FindSubmatch(env)
+	if wolfi == nil {
+		t.Fatal("build/versions.env pins no WOLFI_BASE_IMAGE")
+	}
 	usb := []string{"usb", "SIGNING_HOME=keys", "--", "-test"}
 	for _, c := range []struct {
 		name  string
@@ -213,15 +227,21 @@ func TestWhatConstructToolsWroteIsGivenBack(t *testing.T) {
 		next  string   // the go command after it, which its failure must stop
 		mine  []string // the person's after the task
 		roots []string // still root's
+		gone  []string // no longer there
 	}{
-		{"disk", []string{"disk", "--", "-test"}, "", "", []string{"_output/disk/root.img", "_output/disk.raw", "_output/root.tar"}, nil},
-		{"disk fails", []string{"disk", "--", "-test"}, "disk", "", []string{"_output/disk/root.img", "_output/disk.raw", "_output/root.tar"}, nil},
-		{"usb fails", usb, "usb", "run ./cmd/image sign-efi", []string{"_output/usb", "_output/usb/built.json", "_output/usb/efi/EFI/BOOTX64.EFI", "_output/root.tar"}, []string{"_output/usb/root", "_output/usb/root/etc/os-release"}},
-		{"usb-seal fails", usb, "usb-seal", "run ./cmd/image sign-pcr", []string{"_output/usb/root.raw", "_output/usb/root/etc/os-release"}, nil},
-		{"usb-join fails", usb, "usb-join", "run ./cmd/image usb-sign", []string{"_output/usb/construct.efi"}, nil},
-		{"usb-disk fails", usb, "usb-disk", "", []string{"_output/usb/disk.raw"}, nil},
-		{"usb", usb, "", "", []string{"_output/usb/built.json", "_output/usb/efi/EFI/BOOTX64.EFI", "_output/usb/root/etc/os-release", "_output/usb/root.raw", "_output/usb/construct.efi", "_output/usb/disk.raw"}, nil},
-		{"forge fails", []string{"test:lifecycle"}, "forge", "run ./cmd/image lifecycle", []string{"_output/lifecycle/forged.stick", "_output/lifecycle/v2.raw", "_output/lifecycle/v3.release/SHA256SUMS"}, nil},
+		{"build", []string{"build", "--", "foo"}, "", "", []string{"packages/x86_64/foo-1-r0.apk", "packages/x86_64/APKINDEX.tar.gz", ".cache/out/foo/x86_64/foo-1-r0.apk", ".cache/logs/foo.log"}, nil, []string{"packages/x86_64/APKINDEX.new.tar.gz"}},
+		{"rootfs", []string{"rootfs"}, "", "", []string{"_output/rootfs.tar"}, nil, nil},
+		{"initrd", []string{"initrd"}, "", "", []string{"_output/initrd.tar"}, nil, nil},
+		{"lock", []string{"lock"}, "", "", []string{"_output/lock/rootfs.newest.json", "_output/rootfs.tar", "_output/initrd.tar"}, nil, nil},
+		{"packages:prune", []string{"packages:prune"}, "", "", []string{"packages/x86_64/APKINDEX.tar.gz"}, nil, nil},
+		{"disk", []string{"disk", "--", "-test"}, "", "", []string{"_output/disk/root.img", "_output/disk.raw", "_output/root.tar"}, nil, nil},
+		{"disk fails", []string{"disk", "--", "-test"}, "disk", "", []string{"_output/disk/root.img", "_output/disk.raw", "_output/root.tar"}, nil, nil},
+		{"usb fails", usb, "usb", "run ./cmd/image sign-efi", []string{"_output/usb", "_output/usb/built.json", "_output/usb/efi/EFI/BOOTX64.EFI", "_output/root.tar"}, []string{"_output/usb/root", "_output/usb/root/etc/os-release"}, nil},
+		{"usb-seal fails", usb, "usb-seal", "run ./cmd/image sign-pcr", []string{"_output/usb/root.raw", "_output/usb/root/etc/os-release"}, nil, nil},
+		{"usb-join fails", usb, "usb-join", "run ./cmd/image usb-sign", []string{"_output/usb/construct.efi"}, nil, nil},
+		{"usb-disk fails", usb, "usb-disk", "", []string{"_output/usb/disk.raw"}, nil, nil},
+		{"usb", usb, "", "", []string{"_output/usb/built.json", "_output/usb/efi/EFI/BOOTX64.EFI", "_output/usb/root/etc/os-release", "_output/usb/root.raw", "_output/usb/construct.efi", "_output/usb/disk.raw"}, nil, nil},
+		{"forge fails", []string{"test:lifecycle"}, "forge", "run ./cmd/image lifecycle", []string{"_output/lifecycle/forged.stick", "_output/lifecycle/v2.raw", "_output/lifecycle/v3.release/SHA256SUMS"}, nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -231,6 +251,10 @@ func TestWhatConstructToolsWroteIsGivenBack(t *testing.T) {
 			// What test:lifecycle copies of each release task usb built.
 			w.file("_output/usb/disk.raw", "")
 			w.file("_output/release/20261221.1/SHA256SUMS", "")
+			// What apko and melange's index, recorded and not run, would have written.
+			for _, f := range []string{"packages/x86_64/APKINDEX.new.tar.gz", "packages/x86_64/APKINDEX.tar.gz", "_output/rootfs.tar", "_output/initrd.tar", "_output/lock/rootfs.newest.json"} {
+				w.file(f, "")
+			}
 			w.env = append(w.env, "IMAGE_FAIL="+c.fail)
 			out, err := w.run(c.task...)
 			if c.fail == "" && err != nil {
@@ -244,15 +268,27 @@ func TestWhatConstructToolsWroteIsGivenBack(t *testing.T) {
 					t.Errorf("go %s ran after cmd/image %s failed", c.next, c.fail)
 				}
 			}
+			for _, d := range w.calls("docker") {
+				for _, a := range d {
+					if d[0] == "run" && strings.Contains(a, "wolfi-base") && a != string(wolfi[1]) {
+						t.Errorf("docker runs %s, want build/versions.env's %s", a, wolfi[1])
+					}
+				}
+			}
 			owners := w.owners()
 			for _, p := range c.mine {
-				if owners[p] != "1000:1000" {
-					t.Errorf("%s is %q's, want the person's, 1000:1000", p, owners[p])
+				if owners[p] != "1000:2000" {
+					t.Errorf("%s is %q's, want the person's, 1000:2000", p, owners[p])
 				}
 			}
 			for _, p := range c.roots {
 				if o, ok := owners[p]; ok {
 					t.Errorf("%s was given to %s, want it root's", p, o)
+				}
+			}
+			for _, p := range c.gone {
+				if _, err := os.Stat(filepath.Join(w.dir, p)); !os.IsNotExist(err) {
+					t.Errorf("%s is still there", p)
 				}
 			}
 		})
