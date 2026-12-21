@@ -291,10 +291,11 @@ func readBuilt(stage string) (built, error) {
 }
 
 // buildToSign is the build image usb staged last, for ref to sign: every step that signs for a
-// build takes it here. A release's key (KMS) is refused for a build with the test layer, or one
-// without a release's version (image usb without -version), and, when release is not "", for any
-// directory but the release usb-sign wrote for the build, wherever it is: signed with it, any of
-// these would be a release to every machine.
+// build takes it here. A release's key (KMS) is refused for a build with the test layer, one
+// without a release's version (image usb without -version), or one with -append's options on its
+// signed command line, and, when release is not "", for any directory but the release usb-sign
+// wrote for the build, wherever it is: signed with it, any of these would be a release to every
+// machine.
 func buildToSign(ref, release string) (built, error) {
 	b, err := readBuilt(filepath.Join(out, "usb"))
 	if err != nil || !sign.IsKMS(ref) {
@@ -305,6 +306,12 @@ func buildToSign(ref, release string) (built, error) {
 	}
 	if !b.Release {
 		return b, fmt.Errorf("%s is a build's time, not a release's version (-version): it is never signed with a release's key (%s)", b.Version, ref)
+	}
+	// A KMS-signed command line is the release's alone: -append is one build's diagnosis, and
+	// rd.systemd.debug_shell, for one, is a root shell in the initrd with no password, under a
+	// PCR policy that opens a TPM-sealed /var.
+	if b.Append != "" {
+		return b, fmt.Errorf("%s carries -append's %q on its signed command line: it is never signed with a release's key (%s)", b.Version, b.Append, ref)
 	}
 	if release != "" {
 		if err := releaseOf(b, release); err != nil {

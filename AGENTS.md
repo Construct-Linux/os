@@ -69,8 +69,9 @@ falling back from a release that does not come up.
   `go test ./cmd/image` fails a certificate changed since origin/main. The KEK holds Microsoft's
   KEK CAs so that its dbx revocations apply; db holds its option ROM CAs and never the CAs for
   Windows or others' boot loaders (internal/sign/secureboot.go says why each).
-- **A test build is never signed with a release's keys**: `image usb` records the test layer in
-  `built.json`, and the signing steps refuse a KMS key for it. `image/test/` (unsafe-mode shell,
+- **A test build is never signed with a release's keys**: `image usb` records the test layer and
+  `-append` in `built.json`, and the signing steps refuse a KMS key for either, and for any
+  release but the one `usb-sign` wrote for that build. `image/test/` (unsafe-mode shell,
   the broken GDM) goes in only with `-test`/`-broken`; the harness's SSH key arrives as a per-boot
   credential and is written nowhere.
 - **An installed machine's `/var` is LUKS2.** The person's password opens it: as the TPM's PIN,
