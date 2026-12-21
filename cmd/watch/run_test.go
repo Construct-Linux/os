@@ -6,6 +6,8 @@ import (
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/Construct-Linux/os/internal/harness"
 )
 
 // found is a check of scope that finds fs.
@@ -37,10 +39,10 @@ func TestReconcileOpensOnceAndDedupesByMarker(t *testing.T) {
 	}
 }
 
-// A key with the characters of a Go module's or an npm package's name is found again by its
-// marker: one issue, however many runs.
+// A key with the characters of a Go module's or an npm package's name, or an SBOM's name with
+// spaces, is found again by its marker: one issue, however many runs.
 func TestReconcileMarkerKeys(t *testing.T) {
-	for _, key := range []string{"security:golang.org/x/net", "security:@scope/pkg"} {
+	for _, key := range []string{"security:golang.org/x/net", "security:@scope/pkg", "security:Visual Studio Code", "security:a-->b"} {
 		gh := &fakeGitHub{}
 		f := finding{key: key, title: "security: " + key, labels: []string{"security"}, body: "one High"}
 		for range 2 {
@@ -51,6 +53,26 @@ func TestReconcileMarkerKeys(t *testing.T) {
 		if len(gh.issues) != 1 || gh.writes != 1 {
 			t.Errorf("%s: %d issues after %d writes, want 1 after 1", key, len(gh.issues), gh.writes)
 		}
+	}
+}
+
+// The markers issues already carry, as earlier runs wrote them, still name their keys: a security
+// key as it was, a harness check's name escaped.
+func TestMarkersFiledBefore(t *testing.T) {
+	gh := &fakeGitHub{issues: []Issue{
+		{Number: 1, Open: true, Body: "one High\n\n<!-- watch:security:golang.org/x/net -->\n"},
+		{Number: 2, Open: true, Body: "failed\n\n<!-- watch:harness:test:lifecycle:the%20key%27s%20touch%20is%20sudo%27s%20password -->\n"},
+	}}
+	f := finding{key: "security:golang.org/x/net", title: "security: golang.org/x/net", body: "one High"}
+	if err := reconcile(t.Context(), gh, []check{found("security", f)}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	run := lifecycleRun("end\n", harness.Check{Name: sudoKey, Status: harness.Fail, Detail: "rc=1"})
+	if err := fileHarness(t.Context(), gh, []harnessRun{run}, onBuilder("4444ddd"), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if len(gh.issues) != 2 || !gh.issues[0].Open || len(gh.comments[2]) != 1 {
+		t.Errorf("issues %+v, comments on #2 %q", gh.issues, gh.comments[2])
 	}
 }
 
