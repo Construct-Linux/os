@@ -2,10 +2,11 @@
 // it that needs no judgement:
 //
 //	fork sync  <recipe> [-ours]   fetch upstream and merge its default branch into the fork's branch: committed when
-//	                              clean, left in progress with a report when not (cmd/fork/sync.go)
+//	                              clean, left in progress with a report and a failure when not (cmd/fork/sync.go)
 //	fork check <recipe>           the fork's tree holds: no conflict left, every .js parses, the schemas compile, JSON and
 //	                              XML parse, metadata declares GNOME Shell 51 alone, the recipe's patches apply (cmd/fork/check.go)
 //	fork pin   <recipe>           the recipe pins the fork's head, at upstream's version or a new epoch (cmd/fork/pin.go)
+//	fork update <recipe> [-ours]  sync, check and pin, stopping at the first that fails
 //	fork list                     every fork the recipes build from: recipe, repository, branch, commit, a line each
 //	fork brand <recipe>           the fork's copies of brand's files (the palette), at the brand commit the image pins
 //	                              (cmd/fork/brand.go); check fails a copy or a brand.ref other than that commit's
@@ -37,6 +38,7 @@ const usage = `usage:
   fork sync  <recipe> [-ours] [-recipes dir] [-forks dir] [-out dir]
   fork check <recipe> [-recipes dir] [-forks dir]
   fork pin   <recipe> [-recipes dir] [-forks dir] [-out dir]
+  fork update <recipe> [-ours] [-recipes dir] [-forks dir] [-out dir]
   fork list  [-recipes dir]
   fork brand <recipe> [-recipes dir] [-forks dir]`
 
@@ -66,6 +68,8 @@ func main() {
 		err = checkCmd(ctx, os.Args[2:], os.Stdout)
 	case "pin":
 		err = pinCmd(ctx, os.Args[2:], os.Stdout)
+	case "update":
+		err = updateCmd(ctx, os.Args[2:], os.Stdout)
 	case "list":
 		err = listCmd(os.Args[2:], os.Stdout)
 	case "brand":

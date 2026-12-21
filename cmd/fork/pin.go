@@ -26,6 +26,30 @@ func pinCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	return pinFork(ctx, w, name, out)
+}
+
+// updateCmd is sync, check and pin in a row, stopping at the first that fails: a conflict stops
+// it at the sync's report. -ours is the sync's.
+func updateCmd(ctx context.Context, args []string, out io.Writer) error {
+	fl := flag.NewFlagSet("update", flag.ContinueOnError)
+	var w where
+	w.flags(fl)
+	ours := fl.Bool("ours", false, oursUsage)
+	name, err := parse(fl, args)
+	if err != nil {
+		return err
+	}
+	if err := syncFork(ctx, w, name, *ours, out); err != nil {
+		return err
+	}
+	if err := checkFork(ctx, w, name, out); err != nil {
+		return err
+	}
+	return pinFork(ctx, w, name, out)
+}
+
+func pinFork(ctx context.Context, w where, name string, out io.Writer) error {
 	pin, err := forks.Find(w.recipes, name)
 	if err != nil {
 		return err

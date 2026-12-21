@@ -30,6 +30,10 @@ func checkCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	return checkFork(ctx, w, name, out)
+}
+
+func checkFork(ctx context.Context, w where, name string, out io.Writer) error {
 	pin, err := forks.Find(w.recipes, name)
 	if err != nil {
 		return err

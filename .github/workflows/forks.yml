@@ -72,7 +72,8 @@ jobs:
           : > _output/fork/summary.md
           go run ./cmd/fork list | while read -r recipe name branch commit; do
             git -C "../$name" remote get-url upstream > /dev/null 2>&1 || continue
-            if ! go run ./cmd/fork sync "$recipe" > "_output/fork/$name.sync.txt" 2>&1; then
+            # A sync that left conflicts fails too, after writing the report that says so.
+            if ! go run ./cmd/fork sync "$recipe" > "_output/fork/$name.sync.txt" 2>&1 && [ ! -f "_output/fork/$name/report.json" ]; then
               echo "## $name: sync failed" >> _output/fork/summary.md
               cat "_output/fork/$name.sync.txt" >> _output/fork/summary.md
               continue

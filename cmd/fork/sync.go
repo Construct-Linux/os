@@ -21,11 +21,17 @@ func syncCmd(ctx context.Context, args []string, out io.Writer) error {
 	fl := flag.NewFlagSet("sync", flag.ContinueOnError)
 	var w where
 	w.flags(fl)
-	ours := fl.Bool("ours", false, "merge upstream's head keeping the fork's tree, when the report shows upstream released what the fork already has")
+	ours := fl.Bool("ours", false, oursUsage)
 	name, err := parse(fl, args)
 	if err != nil {
 		return err
 	}
+	return syncFork(ctx, w, name, *ours, out)
+}
+
+const oursUsage = "merge upstream's head keeping the fork's tree, when the report shows upstream released what the fork already has"
+
+func syncFork(ctx context.Context, w where, name string, ours bool, out io.Writer) error {
 	pin, err := forks.Find(w.recipes, name)
 	if err != nil {
 		return err
@@ -53,7 +59,7 @@ func syncCmd(ctx context.Context, args []string, out io.Writer) error {
 	switch {
 	case rep.Head == rep.UpstreamHead || rep.Base == rep.UpstreamHead:
 		rep.Result = "at-head"
-	case *ours:
+	case ours:
 		msg := fmt.Sprintf("Merge upstream %s into %s, keeping the fork's tree\n\nUpstream released what the fork already carries commit by commit; nothing to take.\n", rep.UpstreamBranch, pin.Branch)
 		if _, err := r.git(ctx, "merge", "-s", "ours", "--no-ff", "-m", msg, up); err != nil {
 			return err
@@ -95,6 +101,9 @@ func syncCmd(ctx context.Context, args []string, out io.Writer) error {
 		fmt.Fprintf(out, " as %s", short(rep.MergeCommit))
 	}
 	fmt.Fprintf(out, "; %s\n", filepath.Join(dir, "report.md"))
+	if rep.Result == "conflicts" {
+		return fmt.Errorf("the merge is left in progress for a person (the fork-merge skill, task fork:resolve -- %s)", name)
+	}
 	return nil
 }
 

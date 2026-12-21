@@ -425,7 +425,7 @@ tasks:
   # keep of the fork's own fixes - is the fork-merge skill's (.claude/skills/fork-merge).
 
   fork:sync:
-    desc: "Fetch a fork's upstream and merge its default branch into the fork's branch: task fork:sync -- gnome-shell-extension-vitals. Committed when clean; left in progress with _output/fork/<fork>/report.md when not. -- <recipe> -ours records upstream's head keeping the fork's tree."
+    desc: "Fetch a fork's upstream and merge its default branch into the fork's branch: task fork:sync -- gnome-shell-extension-vitals. Committed when clean; left in progress with _output/fork/<fork>/report.md, and failing, when not. -- <recipe> -ours records upstream's head keeping the fork's tree."
     cmds:
       - go run ./cmd/fork sync {{.CLI_ARGS}}
 
@@ -445,11 +445,9 @@ tasks:
       - go run ./cmd/fork pin {{.CLI_ARGS}}
 
   fork:update:
-    desc: "sync, check and pin one fork in a row: task fork:update -- gnome-shell-extension-vitals. Stops at a conflict, leaving the report for task fork:resolve."
+    desc: "sync, check and pin one fork in a row: task fork:update -- gnome-shell-extension-vitals, with -ours for the sync. Stops at a conflict, leaving the report for task fork:resolve."
     cmds:
-      - go run ./cmd/fork sync {{.CLI_ARGS}}
-      - go run ./cmd/fork check {{.CLI_ARGS}}
-      - go run ./cmd/fork pin {{.CLI_ARGS}}
+      - go run ./cmd/fork update {{.CLI_ARGS}}
 
   fork:resolve:
     desc: "Hand a fork's merge report to Claude Code with the fork-merge skill, to resolve the conflicts and write the recipe's comment: task fork:resolve -- gnome-shell-extension-vitals. Needs claude on PATH; it commits in the fork's checkout and pushes nothing."
