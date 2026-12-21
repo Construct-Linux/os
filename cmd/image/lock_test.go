@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -163,28 +165,58 @@ func TestLocksCoverConfigs(t *testing.T) {
 	}
 }
 
-// The locks pin each recipe's package at the recipe's version and epoch: a recipe bumped without
+// The locks pin each recipe's packages at the recipe's version and epoch: a recipe bumped without
 // task lock builds a package the lock refuses, and apko on the release builder found out
-// (construct-brand at r5, the lock at r4). CI's check, which builds no root.
+// (construct-brand at r5, the lock at r4). A recipe the lock pins only through its subpackages
+// (openssh's client and server, ffmpeg's libraries) is held to it too, and so is a package of a
+// recipe that is gone. CI's check, which builds no root.
 func TestLocksPinRecipesAtTheirBuild(t *testing.T) {
-	t.Chdir("../..")
-	recipes, err := readRecipes("recipes")
-	if err != nil {
-		t.Fatal(err)
-	}
-	built := map[string]string{}
-	for _, r := range recipes {
-		built[r.Name] = fmt.Sprintf("%s-r%d", r.Version, r.Epoch)
-	}
-	for _, root := range lock.Roots {
-		l, err := lock.Read(root.Lock)
+	stale := func(dir string) []string {
+		recipes, err := readRecipes(filepath.Join(dir, "recipes"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, p := range l.Ours {
-			if want, ok := built[p.Name]; ok && p.Version != want {
-				t.Errorf("%s pins %s=%s, its recipe builds %s: task build -- <recipe>, then task lock", root.Lock, p.Name, p.Version, want)
+		built := map[string]string{}
+		for _, r := range recipes {
+			built[r.Name] = fmt.Sprintf("%s-r%d", r.Version, r.Epoch)
+		}
+		var lines []string
+		for _, root := range lock.Roots {
+			l, err := lock.Read(filepath.Join(dir, root.Lock))
+			if err != nil {
+				t.Fatal(err)
 			}
+			for _, p := range l.Ours {
+				if want, ok := built[p.Name]; ok && p.Version != want {
+					lines = append(lines, fmt.Sprintf("%s pins %s=%s, its recipe builds %s: task build -- <recipe>, then task lock", root.Lock, p.Name, p.Version, want))
+				}
+			}
+		}
+		return lines
+	}
+	for _, line := range stale("../..") {
+		t.Error(line)
+	}
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"recipes/openssh.yaml": "package:\n  name: openssh\n  version: 10.2_p1\n  epoch: 2\n\nsubpackages:\n  - name: ${{package.name}}-client\n",
+		"image/apko.lock.yaml": "include: image/apko.yaml\ncontents:\n  packages:\n    # recipes/' packages, at their build in packages/.\n" +
+			"    - gone-doc=1-r0 # gone\n    - openssh-client=10.2_p1-r1 # openssh\n    # Wolfi's: as pinned, or at Wolfi's newest with task lock -- -all.\n    - zlib=1.3.1-r0\n",
+		"image/initrd/apko.lock.yaml": "include: image/initrd/apko.yaml\ncontents:\n  packages:\n    # recipes/' packages, at their build in packages/.\n" +
+			"    # Wolfi's: as pinned, or at Wolfi's newest with task lock -- -all.\n    - zlib=1.3.1-r0\n",
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := strings.Join(stale(dir), "\n")
+	for _, want := range []string{"pins openssh-client=10.2_p1-r1", "pins gone-doc=1-r0"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("a lock that %s is not held to its recipe:\n%s", want, got)
 		}
 	}
 }
