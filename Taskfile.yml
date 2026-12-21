@@ -40,6 +40,11 @@ tasks:
     vars:
       NAME: "{{.CLI_ARGS}}"
     cmds:
+      # The out-dir holds this build's apks and no other's: melange never empties it, and every
+      # apk in it goes into packages/, so a build left there from before (a branch's, a recipe
+      # moved back) would return after packages:prune took it out. By root, as melange writes:
+      # a build that failed left its files unowned by the person.
+      - docker run --rm -v {{.ROOT_DIR}}:/work -w /work cgr.dev/chainguard/wolfi-base rm -rf .cache/out/{{.NAME}}/x86_64
       - mkdir -p packages/x86_64 .cache/apk .cache/logs .cache/out/{{.NAME}}
       # Each build writes its own out-dir, so builds run side by side; only the merge into
       # packages/ takes the lock.

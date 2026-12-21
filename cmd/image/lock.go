@@ -203,9 +203,11 @@ func readResolution(path string) ([]resolvedPackage, error) {
 
 // lockResolution is the lock apko's resolution makes: the recipes' packages as resolved, Wolfi's
 // at old's versions where old pins them, or as resolved with all. It fails when a recipe's
-// package is missing from packages/ (apko resolved Wolfi's, or nothing, in its place) or when
-// Wolfi's version of one has climbed above the recipe's: an override's whole point is what
-// Wolfi's lacks. ours is packages/' index.
+// package is missing from packages/ (apko resolved Wolfi's, or nothing, in its place), when
+// Wolfi's version of one has climbed above the recipe's (an override's whole point is what
+// Wolfi's lacks), or when apko took from packages/ what no recipe makes now: it resolves the
+// newest build there, which can be an older checkout's or an uncommitted recipe's, or a package of
+// a recipe that is gone. ours is packages/' index.
 func lockResolution(resolved []resolvedPackage, old lockFile, all bool, recipes []recipe, ours []apkPackage) (lockFile, error) {
 	made := map[string]bool{}
 	origin := map[string]string{}
@@ -228,6 +230,11 @@ func lockResolution(resolved []resolvedPackage, old lockFile, all bool, recipes 
 	for _, p := range resolved {
 		switch {
 		case p.ours():
+			if r, ok := byRecipe[origin[p.Name]]; !ok {
+				fails = append(fails, fmt.Sprintf("packages/ holds %s=%s, which no recipe makes now: task packages:prune, then task lock", p.Name, p.Version))
+			} else if want := fmt.Sprintf("%s-r%d", r.Version, r.Epoch); p.Version != want {
+				fails = append(fails, fmt.Sprintf("packages/ holds %s=%s, not recipes/%s.yaml's %s, and apko took it as the newest: task packages:prune, then task lock", p.Name, p.Version, r.File, want))
+			}
 			l.Ours = append(l.Ours, pin{p.Name, p.Version})
 		case origin[p.Name] != "" && byRecipe[origin[p.Name]].Name != "":
 			r := byRecipe[origin[p.Name]]
