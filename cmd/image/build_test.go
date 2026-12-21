@@ -3,16 +3,84 @@ package main
 import (
 	"archive/tar"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/Construct-Linux/os/internal/update"
 )
+
+// unitFile is a file in systemd's unit syntax (systemd.syntax(7)) as systemd reads it: each
+// section's assignments of each key, in order. A single-valued setting is its last assignment, so
+// a later line overrides an earlier one whatever the earlier says. What this reader does not take
+// (a continued line, a line that is no section, comment or assignment) is an error rather than a
+// guess: a check of the file must not read it otherwise than systemd does.
+type unitFile map[string]map[string][]string
+
+func readUnitFile(t *testing.T, path string) unitFile {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, section := unitFile{}, ""
+	for i, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		switch k, v, ok := strings.Cut(line, "="); {
+		case line == "" || line[0] == '#' || line[0] == ';':
+		case strings.HasSuffix(line, "\\"):
+			t.Fatalf("%s:%d continues on the next line, which this reader does not take", path, i+1)
+		case line[0] == '[' && line[len(line)-1] == ']':
+			section = line[1 : len(line)-1]
+			if f[section] == nil {
+				f[section] = map[string][]string{}
+			}
+		case ok && section != "":
+			k = strings.TrimSpace(k)
+			f[section][k] = append(f[section][k], strings.TrimSpace(v))
+		default:
+			t.Fatalf("%s:%d: %q is no section, comment or assignment", path, i+1, line)
+		}
+	}
+	return f
+}
+
+// setting is the value of a single-valued setting: its last assignment, "" without one.
+func (f unitFile) setting(section, key string) string {
+	if vs := f[section][key]; len(vs) > 0 {
+		return vs[len(vs)-1]
+	}
+	return ""
+}
+
+// writtenTransfers are the files writeTransfers lays into the root from updates, each read as
+// systemd-sysupdate reads it, by its path under the root.
+func writtenTransfers(t *testing.T, updates string) map[string]unitFile {
+	t.Helper()
+	defer func(d string) { transfersDir = d }(transfersDir)
+	transfersDir = t.TempDir()
+	if err := writeTransfers(updates); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]unitFile{}
+	err := filepath.WalkDir(transfersDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(transfersDir, p)
+		files[rel] = readUnitFile(t, p)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
 
 // The transfers systemd-sysupdate runs match the files a release is written with: what the build
 // names (update.Names) is what an update looks for, the root and tree by version and partition
@@ -21,44 +89,53 @@ func TestTransfersMatchTheReleaseNames(t *testing.T) {
 	const version = "20261002.090000"
 	const rootUUID, verityUUID = "0123abcd-0000-4000-8000-000000000001", "0123abcd-0000-4000-8000-000000000002"
 	rootFile, verityFile, uki := update.Names(version, rootUUID, verityUUID)
-	pattern := regexp.MustCompile(`(?m)^\[Source\][^\[]*MatchPattern=(\S+)`)
 	want := map[string]string{
 		"20-root.transfer":        rootFile,
 		"10-root-verity.transfer": verityFile,
 		"90-uki.transfer":         uki,
 	}
-	got := transfers("https://example.org/r")
-	if len(got) != len(want) {
-		t.Fatalf("%d transfers, want %d", len(got), len(want))
-	}
-	for name, file := range want {
-		m := pattern.FindStringSubmatch(got[name])
-		if m == nil {
-			t.Fatalf("%s has no source MatchPattern", name)
+	got := writtenTransfers(t, "https://example.org/r")
+	for path, f := range got {
+		file, ok := want[filepath.Base(path)]
+		if !ok {
+			t.Errorf("%s: a transfer of no release file", path)
+			continue
+		}
+		patterns := f["Source"]["MatchPattern"]
+		if len(patterns) != 1 {
+			t.Errorf("%s: source patterns %q, want one", path, patterns)
+			continue
 		}
 		uuid := rootUUID
-		if strings.Contains(name, "verity") {
+		if strings.Contains(path, "verity") {
 			uuid = verityUUID
 		}
-		if p := strings.NewReplacer("@v", version, "@u", uuid).Replace(m[1]); p != file {
-			t.Errorf("%s looks for %s; the release has %s", name, p, file)
+		if p := strings.NewReplacer("@v", version, "@u", uuid).Replace(patterns[0]); p != file {
+			t.Errorf("%s looks for %s; the release has %s", path, p, file)
 		}
 	}
 }
 
-// Every source is url-file: only those have systemd-sysupdate check SHA256SUMS.gpg and each
-// file's digest; a regular-file source is written unchecked. And the kernel image stays
-// writable, or systemd-boot cannot count its tries.
+// Every source an update reads is checked: each transfer writeTransfers lays into the root, every
+// component's and the stick's, is a url-file source with Verify on, as systemd-sysupdate reads it.
+// Only url-file has systemd-pull check SHA256SUMS.gpg against the root's key and each file against
+// SHA256SUMS; a regular-file source is written unchecked, and Verify=no checks no signature.
+// Verify defaults to yes (sysupdate.d(5)). And the kernel image stays writable with three tries,
+// or systemd-boot cannot count them.
 func TestTransfersAreChecked(t *testing.T) {
-	for _, url := range []string{"https://example.org/r", "file:///run/construct/update"} {
-		for name, body := range transfers(url) {
-			src := body[strings.Index(body, "[Source]"):strings.Index(body, "[Target]")]
-			if !strings.Contains(src, "Type=url-file\n") || !strings.Contains(src, "Path="+url+"\n") {
-				t.Errorf("%s from %s: source is not url-file from it:\n%s", name, url, src)
-			}
+	got := writtenTransfers(t, "https://updates.example.org")
+	if len(got) == 0 {
+		t.Fatal("no transfers")
+	}
+	for path, f := range got {
+		if typ := f.setting("Source", "Type"); typ != "url-file" {
+			t.Errorf("%s: the source is %q, not url-file", path, typ)
 		}
-		if uki := transfers(url)["90-uki.transfer"]; !strings.Contains(uki, "Mode=0644\n") || !strings.Contains(uki, "TriesLeft=3\n") {
-			t.Errorf("the kernel image transfer is not 0644 with three tries:\n%s", uki)
+		if v := f.setting("Transfer", "Verify"); v != "" && !slices.Contains([]string{"1", "yes", "y", "true", "t", "on"}, v) {
+			t.Errorf("%s: Verify=%s", path, v)
+		}
+		if filepath.Base(path) == "90-uki.transfer" && (f.setting("Target", "Mode") != "0644" || f.setting("Target", "TriesLeft") != "3") {
+			t.Errorf("%s: the kernel image is not written 0644 with three tries: %v", path, f["Target"])
 		}
 	}
 }
@@ -67,38 +144,31 @@ func TestTransfersAreChecked(t *testing.T) {
 // another channel: the default component's transfers read testing's index. Every channel is also a
 // component of its own, testing included: a machine's /etc/construct/channel names one, and must
 // mean the same channel in every release the machine boots, those from before testing was the
-// default among them.
+// default among them. A stick's read the stick's construct-update partition.
 func TestTransfersFollowTesting(t *testing.T) {
-	defer func(d string) { transfersDir = d }(transfersDir)
-	transfersDir = t.TempDir()
 	const updates = "https://updates.example.org"
-	if err := writeTransfers(updates); err != nil {
-		t.Fatal(err)
-	}
 	want := map[string]string{
-		"sysupdate.d":         updates + "/testing",
-		"sysupdate.testing.d": updates + "/testing",
-		"sysupdate.stable.d":  updates + "/stable",
+		"usr/lib/sysupdate.d":               updates + "/testing",
+		"usr/lib/sysupdate.testing.d":       updates + "/testing",
+		"usr/lib/sysupdate.stable.d":        updates + "/stable",
+		"usr/lib/construct/sysupdate-stick": "file:///run/construct/update",
 	}
-	dirs, _ := filepath.Glob(filepath.Join(transfersDir, "usr/lib/sysupdate*.d"))
-	if len(dirs) != len(want) {
-		t.Errorf("components %v, want %d", dirs, len(want))
-	}
-	path := regexp.MustCompile(`(?m)^\[Source\][^\[]*Path=(\S+)`)
-	for dir, url := range want {
-		files, _ := filepath.Glob(filepath.Join(transfersDir, "usr/lib", dir, "*.transfer"))
-		if len(files) != 3 {
-			t.Errorf("%s: %d transfers, want 3", dir, len(files))
+	per := map[string]int{}
+	for path, f := range writtenTransfers(t, updates) {
+		dir := filepath.Dir(path)
+		url, ok := want[dir]
+		if !ok {
+			t.Errorf("%s: in no component and not the stick's", path)
+			continue
 		}
-		for _, f := range files {
-			b, _ := os.ReadFile(f)
-			got := ""
-			if m := path.FindSubmatch(b); m != nil {
-				got = string(m[1])
-			}
-			if got != url {
-				t.Errorf("%s/%s reads %q, want %s", dir, filepath.Base(f), got, url)
-			}
+		per[dir]++
+		if got := f.setting("Source", "Path"); got != url {
+			t.Errorf("%s reads %q, want %s", path, got, url)
+		}
+	}
+	for dir := range want {
+		if per[dir] != 3 {
+			t.Errorf("%s: %d transfers, want 3", dir, per[dir])
 		}
 	}
 }
