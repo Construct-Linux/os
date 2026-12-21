@@ -270,3 +270,35 @@ func TestSudoAsksForThePasswordByItsStatus(t *testing.T) {
 		}
 	}
 }
+
+// A forged stick is refused for what it forges: one refused in another forgery's words was refused
+// for something else, and says nothing of the check its forgery is there to try.
+func TestForgedSticksAreRefusedForTheirForgery(t *testing.T) {
+	others := map[string]string{
+		"unsigned": pullRefusals["uki"],
+		"badsig":   pullRefusals["unsigned"],
+		"sums":     pullRefusals["uki"],
+		"uki":      pullRefusals["sums"],
+	}
+	for name, refusals := range map[string]map[string]string{"own": pullRefusals, "another's": others} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			dir := t.TempDir()
+			forgedSticks(t, dir)
+			newStickGuest(t, refusals,
+				[2]string{"os-release", lifeVersions["v1"] + "\n"},
+				[2]string{"ls /boot/EFI/Linux/", "construct_" + lifeVersions["v1"] + ".efi\n"})
+			r := &report{dir: dir}
+			synctest.Test(t, func(t *testing.T) {
+				if _, err := r.refuseForged(fakeLifeRun(t, dir, lifeVersions)); err != nil {
+					t.Error(err)
+				}
+			})
+			for forgery := range pullRefusals {
+				if x, ok := checkOf(r, "refuse a stick: "+forgery); !ok || x.ok != (name == "own") {
+					t.Errorf("%+v", x)
+				}
+			}
+		})
+	}
+}
