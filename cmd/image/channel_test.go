@@ -63,6 +63,29 @@ func (r testRelease) sign(t *testing.T, path string) {
 	}
 }
 
+// index runs channel-index as release:index does - the indexes it reads signed by the release key,
+// and what it writes signed after it - for tests of what an index holds rather than of its
+// signature.
+func (r testRelease) index(t *testing.T, args []string) error {
+	t.Helper()
+	var out string
+	for i := 0; i+1 < len(args); i++ {
+		switch args[i] {
+		case "-current", "-add":
+			if _, err := os.Stat(args[i+1]); err == nil {
+				r.sign(t, args[i+1])
+			}
+		case "-o":
+			out = args[i+1]
+		}
+	}
+	if err := channelIndex(append([]string{"-pubring", r.pubring}, args...)); err != nil {
+		return err
+	}
+	r.sign(t, filepath.Join(out, "SHA256SUMS"))
+	return nil
+}
+
 // release:index signs the index channel-index writes with the release key, from the one the
 // bucket holds: whoever may write the bucket but not sign must not get a line of theirs signed.
 // So every index channel-index reads - the channel's now (-current), and the one a release is
@@ -135,7 +158,7 @@ func TestChannelIndexReadsOnlySigned(t *testing.T) {
 // A channel's index gains a release, keeps the newest versions, and loses a withdrawn one; a
 // release with a missing file is refused.
 func TestChannelIndex(t *testing.T) {
-	dir := t.TempDir()
+	dir, key := t.TempDir(), newTestRelease(t)
 	write := func(name, s string) string {
 		p := filepath.Join(dir, name)
 		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
@@ -150,7 +173,7 @@ func TestChannelIndex(t *testing.T) {
 		if i == 0 {
 			from = []string{"-new"}
 		}
-		if err := channelIndex(append(from, "-add", rel, "-version", v, "-o", ch)); err != nil {
+		if err := key.index(t, append(from, "-add", rel, "-version", v, "-o", ch)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -166,10 +189,10 @@ func TestChannelIndex(t *testing.T) {
 		t.Errorf("the newest is not first:\n%s", b)
 	}
 	old := write("rel-20261003.1", releaseSums("20261003.1"))
-	if err := channelIndex([]string{"-current", filepath.Join(ch, "SHA256SUMS"), "-add", old, "-version", "20261003.1", "-o", ch}); err == nil {
+	if err := key.index(t, []string{"-current", filepath.Join(ch, "SHA256SUMS"), "-add", old, "-version", "20261003.1", "-o", ch}); err == nil {
 		t.Error("a release older than every version kept: no error")
 	}
-	if err := channelIndex([]string{"-current", filepath.Join(ch, "SHA256SUMS"), "-withdraw", "-version", "20261005.1", "-o", ch}); err != nil {
+	if err := key.index(t, []string{"-current", filepath.Join(ch, "SHA256SUMS"), "-withdraw", "-version", "20261005.1", "-o", ch}); err != nil {
 		t.Fatal(err)
 	}
 	b, _ = os.ReadFile(filepath.Join(ch, "SHA256SUMS"))
@@ -177,13 +200,13 @@ func TestChannelIndex(t *testing.T) {
 		t.Errorf("after the withdrawal: %v", idx.versions())
 	}
 	short := write("short", strings.Join(strings.Split(releaseSums("20261006.1"), "\n")[:2], "\n"))
-	if err := channelIndex([]string{"-new", "-add", short, "-version", "20261006.1", "-o", ch}); err == nil {
+	if err := key.index(t, []string{"-new", "-add", short, "-version", "20261006.1", "-o", ch}); err == nil {
 		t.Error("a release without its kernel image: no error")
 	}
 	// An index that could not be fetched is not a new channel: only -new starts one.
 	rel := write("rel-20261007.1", releaseSums("20261007.1"))
 	for _, from := range [][]string{{"-current", filepath.Join(dir, "missing")}, {}, {"-new", "-current", filepath.Join(ch, "SHA256SUMS")}} {
-		if err := channelIndex(append(from, "-add", rel, "-version", "20261007.1", "-o", ch)); err == nil {
+		if err := key.index(t, append(from, "-add", rel, "-version", "20261007.1", "-o", ch)); err == nil {
 			t.Errorf("%v: no error", from)
 		}
 	}
@@ -195,7 +218,7 @@ func TestChannelIndex(t *testing.T) {
 // dl's index keeps the newest sticks by version, as a channel's keeps releases, and names the
 // sticks it dropped so they are deleted only once the index no longer lists them.
 func TestDLIndex(t *testing.T) {
-	dir := t.TempDir()
+	dir, key := t.TempDir(), newTestRelease(t)
 	out := filepath.Join(dir, "dl")
 	h := strings.Repeat("b", 64)
 	for i, v := range []string{"20261004.9", "20261004.10", "20261005.1", "20261005.2"} {
@@ -207,7 +230,7 @@ func TestDLIndex(t *testing.T) {
 		if i == 0 {
 			from = []string{"-new"}
 		}
-		if err := channelIndex(append(from, "-kind", "dl", "-add", add, "-version", v, "-o", out)); err != nil {
+		if err := key.index(t, append(from, "-kind", "dl", "-add", add, "-version", v, "-o", out)); err != nil {
 			t.Fatal(err)
 		}
 	}

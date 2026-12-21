@@ -639,12 +639,14 @@ tasks:
       # The stick, compressed, for a new machine at dl.<domain>: larger than a GitHub asset may
       # be. The three newest are kept, and dl's SHA256SUMS - signed with the release key, as a
       # release's, and kept by channel-index as a channel's index - lists them. NEW=true, on the
-      # first release, starts it as it starts the testing channel.
+      # first release, starts it as it starts the testing channel. channel-index adds only what
+      # the release key signed: the stick's digest is signed as a release's SHA256SUMS is.
       - xz -T0 -6 -c _output/usb/disk.raw > _output/construct_{{.VERSION}}.raw.xz
       - aws s3 cp --only-show-errors _output/construct_{{.VERSION}}.raw.xz {{.DIST}}/dl/
-      - (cd _output && sha256sum construct_{{.VERSION}}.raw.xz) > _output/stick.sums
+      - rm -rf _output/stick && mkdir -p _output/stick && (cd _output && sha256sum construct_{{.VERSION}}.raw.xz) > _output/stick/SHA256SUMS
+      - go run ./cmd/image sign-release -key kms:{{.CONSTRUCT_KMS_RELEASE | default "alias/construct-release"}} -pubring keys/release.pgp -dir _output/stick
       - task: release:index
-        vars: {VERSION: '{{.VERSION}}', CHANNEL: dl, ADD: _output/stick.sums, NEW: '{{.NEW}}'}
+        vars: {VERSION: '{{.VERSION}}', CHANNEL: dl, ADD: _output/stick/SHA256SUMS, NEW: '{{.NEW}}'}
       # Only once the signed index no longer names them: before, a download of one would fail.
       - for old in $(cat _output/channel/dl/dropped); do aws s3 rm --only-show-errors {{.DIST}}/dl/$old || exit 1; done
       # The public keys at keys.<domain>, whose addresses do not move: the same files every release.
@@ -655,7 +657,7 @@ tasks:
 
   release:index:
     internal: true
-    desc: "CHANNEL's signed index with VERSION added from the SHA256SUMS ADD, or taken out (WITHDRAW=true): the current index fetched, the new one made, signed with the release key and uploaded. CHANNEL is a channel under updates/, or dl, the sticks'. NEW=true starts an index that is not there yet; otherwise one that cannot be fetched stops it."
+    desc: "CHANNEL's signed index with VERSION added from the SHA256SUMS ADD, or taken out (WITHDRAW=true): the current index fetched with its signature, the new one made from it and ADD once the release key's signature over each checks (ADD's beside it, ADD.gpg), signed with the release key and uploaded. CHANNEL is a channel under updates/, or dl, the sticks'. NEW=true starts an index that is not there yet; otherwise one that cannot be fetched stops it."
     requires: {vars: [VERSION, CHANNEL]}
     vars:
       OUT: _output/channel/{{.CHANNEL}}
@@ -665,8 +667,10 @@ tasks:
       - rm -rf {{.OUT}} && mkdir -p {{.OUT}}
       - cmd: aws s3 cp --only-show-errors {{.DIST}}/{{.AT}}/SHA256SUMS {{.OUT}}/current
         if: '[ "{{.NEW}}" != true ]'
+      - cmd: aws s3 cp --only-show-errors {{.DIST}}/{{.AT}}/SHA256SUMS.gpg {{.OUT}}/current.gpg
+        if: '[ "{{.NEW}}" != true ]'
       - >-
-        go run ./cmd/image channel-index {{if eq .CHANNEL "dl"}}-kind dl {{end}}{{if eq .NEW "true"}}-new{{else}}-current {{.OUT}}/current{{end}}
+        go run ./cmd/image channel-index -pubring keys/release.pgp {{if eq .CHANNEL "dl"}}-kind dl {{end}}{{if eq .NEW "true"}}-new{{else}}-current {{.OUT}}/current{{end}}
         {{if eq .WITHDRAW "true"}}-withdraw{{else}}-add {{.ADD}}{{end}} -version {{.VERSION}} -o {{.OUT}}
       - go run ./cmd/image sign-release -key kms:{{.CONSTRUCT_KMS_RELEASE | default "alias/construct-release"}} -pubring keys/release.pgp -dir {{.OUT}}
       - aws s3 cp --only-show-errors {{.OUT}}/SHA256SUMS {{.DIST}}/{{.AT}}/SHA256SUMS
@@ -681,6 +685,7 @@ tasks:
     cmds:
       - mkdir -p _output/channel
       - aws s3 cp --only-show-errors s3://{{.CONSTRUCT_DIST_BUCKET}}/updates/{{.FROM}}/SHA256SUMS _output/channel/{{.FROM}}.from
+      - aws s3 cp --only-show-errors s3://{{.CONSTRUCT_DIST_BUCKET}}/updates/{{.FROM}}/SHA256SUMS.gpg _output/channel/{{.FROM}}.from.gpg
       - task: release:index
         vars: {VERSION: '{{.VERSION}}', CHANNEL: '{{.TO}}', ADD: '_output/channel/{{.FROM}}.from', NEW: '{{.NEW}}'}
 

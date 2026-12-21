@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/ProtonMail/go-crypto/openpgp"
+
 	"github.com/Construct-Linux/os/internal/update"
 )
 
@@ -69,6 +71,28 @@ func parseIndex(sums string, file *regexp.Regexp) (index, error) {
 	return idx, nil
 }
 
+// readSignedIndex is the index at path, once the signature beside it (path.gpg, as signSums
+// writes one) is keys': what channel-index writes is signed with the release key, so what it reads
+// must already be, or a line whoever may write the bucket put in it would come out signed.
+func readSignedIndex(path string, keys openpgp.KeyRing, file *regexp.Regexp) (index, error) {
+	sums, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	sig, err := os.ReadFile(path + ".gpg")
+	if err != nil {
+		return nil, err
+	}
+	if err := update.Verify(keys, sums, sig); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	idx, err := parseIndex(string(sums), file)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return idx, nil
+}
+
 // versions are the index's versions, newest first, compared as systemd-sysupdate does: segment
 // by segment, numerically.
 func (idx index) versions() []string {
@@ -114,10 +138,11 @@ func (idx index) keep(n int) (dropped []string) {
 
 // channelIndex writes a channel's index: the current one (-current, or -new for a channel's first)
 // with a release added (-add, a release's SHA256SUMS or another channel's index, with -version) or a
-// version withdrawn (-withdraw), and the newest indexVersions kept. task release:publish and
-// release:promote sign it (image sign-release) and upload it. -kind dl is the same for the sticks
-// at dl.<domain>: its "dropped" lists the sticks the index no longer names, which the task deletes
-// only after the new index is up.
+// version withdrawn (-withdraw), and the newest indexVersions kept; each index it reads is the
+// release key's (-pubring, readSignedIndex). task release:publish and release:promote sign it
+// (image sign-release) and upload it. -kind dl is the same for the sticks at dl.<domain>: its
+// "dropped" lists the sticks the index no longer names, which the task deletes only after the new
+// index is up.
 func channelIndex(args []string) error {
 	fl := flag.NewFlagSet("channel-index", flag.ExitOnError)
 	kindName := fl.String("kind", "channel", "the index: a channel's (channel), or the sticks' at dl.<domain> (dl)")
@@ -127,9 +152,10 @@ func channelIndex(args []string) error {
 	version := fl.String("version", "", "the version -add brings, or -withdraw takes out")
 	withdraw := fl.Bool("withdraw", false, "take -version out instead of adding it")
 	to := fl.String("o", "", "where the new index goes (a directory: its SHA256SUMS)")
+	pubring := fl.String("pubring", "", "the release key's public half (release.pgp): every index read is to be signed by it, its signature beside it (<index>.gpg)")
 	_ = fl.Parse(args)
-	if *version == "" || *to == "" || (*add == "") == !*withdraw {
-		return errors.New("channel-index: -version and -o, and -add or -withdraw")
+	if *version == "" || *to == "" || *pubring == "" || (*add == "") == !*withdraw {
+		return errors.New("channel-index: -version, -o and -pubring, and -add or -withdraw")
 	}
 	// A channel is new only when someone says so: an index that could not be fetched, taken as
 	// empty, would be replaced by one listing a single release, and the versions machines fall
@@ -141,14 +167,18 @@ func channelIndex(args []string) error {
 	if !ok {
 		return fmt.Errorf("channel-index: -kind %q is neither channel nor dl", *kindName)
 	}
+	raw, err := os.ReadFile(*pubring)
+	if err != nil {
+		return err
+	}
+	keys, err := update.ParseKeyring(raw)
+	if err != nil {
+		return fmt.Errorf("%s: %w", *pubring, err)
+	}
 	idx := index{}
 	if *current != "" {
-		b, err := os.ReadFile(*current)
-		if err != nil {
+		if idx, err = readSignedIndex(*current, keys, kind.file); err != nil {
 			return err
-		}
-		if idx, err = parseIndex(string(b), kind.file); err != nil {
-			return fmt.Errorf("%s: %w", *current, err)
 		}
 	}
 	var dropped []string
@@ -158,13 +188,9 @@ func channelIndex(args []string) error {
 		}
 		delete(idx, *version)
 	} else {
-		b, err := os.ReadFile(*add)
+		from, err := readSignedIndex(*add, keys, kind.file)
 		if err != nil {
 			return err
-		}
-		from, err := parseIndex(string(b), kind.file)
-		if err != nil {
-			return fmt.Errorf("%s: %w", *add, err)
 		}
 		lines, ok := from[*version]
 		if !ok || len(lines) != kind.files {
