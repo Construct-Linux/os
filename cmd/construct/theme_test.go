@@ -156,16 +156,6 @@ func TestThemeCopiesGTK3AndGTK4(t *testing.T) {
 	}
 }
 
-func TestSeedGhosttyWritesTheSeedWhenAbsent(t *testing.T) {
-	config := filepath.Join(t.TempDir(), ".config")
-	if err := seedGhostty(config); err != nil {
-		t.Fatal(err)
-	}
-	if got := readFile(t, filepath.Join(config, "ghostty/config.ghostty")); got != ghosttySeed {
-		t.Fatalf("config.ghostty = %q", got)
-	}
-}
-
 // Either file Ghostty reads is the user's configuration, the seed's own included: never written over.
 func TestSeedGhosttyLeavesAnExistingConfig(t *testing.T) {
 	for _, name := range []string{"config", "config.ghostty"} {

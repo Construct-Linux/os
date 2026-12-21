@@ -10,17 +10,22 @@ import (
 	"github.com/Construct-Linux/os/internal/power"
 )
 
-// A night asleep reads as hours, the share of it in the low-power state, and the battery's cost.
+// A suspend in a sentence: a night in hours, the share of it in the low-power state and the
+// battery's cost; a short sleep in seconds, not rounded to nothing; and without a battery, nothing
+// of one.
 func TestSleepSummary(t *testing.T) {
-	s := power.Sleep{Slept: 8 * time.Hour, HWSleep: 6 * time.Hour, UsedWh: 2.4, FullWh: 60}
-	got := sleepSummary(s)
-	want := "Slept 8h0m0s, the hardware in its low-power state 75% of it; used 2.40 Wh, 0.50% of the battery an hour."
-	if got != want {
-		t.Errorf("got %q\nwant %q", got, want)
-	}
-	// A machine without a battery says nothing about one.
-	if got := sleepSummary(power.Sleep{Slept: time.Minute}); strings.Contains(got, "battery") {
-		t.Errorf("no battery, yet: %q", got)
+	for _, c := range []struct {
+		sleep power.Sleep
+		want  string
+	}{
+		{power.Sleep{Slept: 8 * time.Hour, HWSleep: 6 * time.Hour, UsedWh: 2.4, FullWh: 60},
+			"Slept 8h0m0s, the hardware in its low-power state 75% of it; used 2.40 Wh, 0.50% of the battery an hour."},
+		{power.Sleep{Slept: 21 * time.Second}, "Slept 21s, the hardware in its low-power state 0% of it."},
+		{power.Sleep{Slept: time.Minute, HWSleep: 30 * time.Second}, "Slept 1m0s, the hardware in its low-power state 50% of it."},
+	} {
+		if got := sleepSummary(c.sleep); got != c.want {
+			t.Errorf("%+v:\ngot  %q\nwant %q", c.sleep, got, c.want)
+		}
 	}
 }
 
@@ -34,13 +39,6 @@ func TestDescribePowerWithoutBattery(t *testing.T) {
 	}
 	got = describePower(power.Snapshot{Time: now, Package: power.RAPLAbsent}, power.Snapshot{Time: now.Add(time.Second), Package: power.RAPLAbsent})
 	if !strings.Contains(got, "no RAPL counter") || strings.Contains(got, "sudo") {
-		t.Errorf("%q", got)
-	}
-}
-
-// A short sleep is told in seconds, not rounded to nothing.
-func TestShortSleep(t *testing.T) {
-	if got := sleepSummary(power.Sleep{Slept: 21 * time.Second}); !strings.HasPrefix(got, "Slept 21s,") {
 		t.Errorf("%q", got)
 	}
 }
