@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -27,11 +28,25 @@ type finding struct {
 	body   string // without the marker
 }
 
-func marker(key string) string { return "<!-- watch:" + key + " -->" }
+// marker is key as an issue carries it, escaped: a key is a check's and a name it was given (an
+// SBOM's package, a harness check's), which can hold a space or "-->", and a key the marker could
+// not read back opened an issue every run.
+func marker(key string) string { return "<!-- watch:" + url.PathEscape(key) + " -->" }
 
-// markerRE takes any key a marker was written with: the SBOM names Go modules and npm packages
-// too (golang.org/x/net, @scope/pkg), and a key it could not read back opened an issue every run.
 var markerRE = regexp.MustCompile(`<!-- watch:(\S+) -->`)
+
+// markerKey is the key of the marker in body. A marker written before keys were escaped holds the
+// key as it is, which unescaping leaves alone: no name it was written for holds a %.
+func markerKey(body string) (string, bool) {
+	m := markerRE.FindStringSubmatch(body)
+	if m == nil {
+		return "", false
+	}
+	if key, err := url.PathUnescape(m[1]); err == nil {
+		return key, true
+	}
+	return m[1], true
+}
 
 // check is one source of findings: every key it finds starts with scope, and an open issue in its
 // scope it no longer finds was resolved, which gone says.
@@ -89,11 +104,10 @@ func reconcile(ctx context.Context, gh GitHub, checks []check, out io.Writer) er
 func byKey(issues []Issue) (open, closed map[string]Issue) {
 	open, closed = map[string]Issue{}, map[string]Issue{}
 	for _, i := range issues {
-		m := markerRE.FindStringSubmatch(i.Body)
-		if m == nil {
+		key, ok := markerKey(i.Body)
+		if !ok {
 			continue
 		}
-		key := m[1]
 		if i.Open {
 			// Two open issues of one key are a person's doing; the older is the one kept current.
 			if cur, ok := open[key]; !ok || i.Number < cur.Number {

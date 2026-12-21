@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,7 +126,7 @@ func verdicts(run harnessRun, at checkRun, open map[string]Issue) []verdict {
 	var vs, fresh []verdict
 	var list strings.Builder
 	for _, c := range tests {
-		v := verdict{key: whole.key + ":" + url.PathEscape(c.Name), title: fmt.Sprintf("release:check: %s fails %q", run.task, c.Name)}
+		v := verdict{key: whole.key + ":" + c.Name, title: fmt.Sprintf("release:check: %s fails %q", run.task, c.Name)}
 		if c.Status == harness.Pass {
 			v.text = "Passes at " + at.commit + at.on() + "."
 		} else {
