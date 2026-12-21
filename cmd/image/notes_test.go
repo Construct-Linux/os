@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -75,5 +77,37 @@ func TestWriteNotes(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %q in:\n%s", want, s)
 		}
+	}
+}
+
+// The notes count what Grype found as the scan report counts it: a vulnerability a rule of
+// build/grype.yaml keeps has a fix, and is not one nobody has fixed yet.
+func TestNotesCountAsTheScanReport(t *testing.T) {
+	var g grype.Report
+	if err := json.Unmarshal([]byte(`{
+		"matches": [{"vulnerability": {"id": "CVE-1", "severity": "High", "fix": {"versions": ["2.0"]}}, "artifact": {"name": "mesa", "version": "1.0"}}],
+		"ignoredMatches": [
+			{"vulnerability": {"id": "CVE-2", "severity": "High"}, "artifact": {"name": "glibc", "version": "2.44"}},
+			{"vulnerability": {"id": "CVE-3", "severity": "High", "fix": {"versions": ["3.55.0-r3"]}}, "artifact": {"name": "task", "version": "3.55.0-r0"},
+			 "appliedIgnoreRules": [{"vulnerability": "CVE-3", "reason": "the binary carries the fix"}]}
+		]}`), &g); err != nil {
+		t.Fatal(err)
+	}
+	var notes, report strings.Builder
+	writeNotes(&notes, notesInput{Version: "20261004.1", Packages: map[string]string{}, Grype: &g})
+	writeScanReport(&report, g, nil)
+	// The table of counts: its header, and a row a severity.
+	counts := func(md string) []string {
+		var rows []string
+		for _, l := range strings.Split(md, "\n") {
+			first, _, _ := strings.Cut(strings.TrimPrefix(l, "| "), " |")
+			if first == "severity" || slices.Contains(severities, first) {
+				rows = append(rows, l)
+			}
+		}
+		return rows
+	}
+	if n, r := counts(notes.String()), counts(report.String()); !slices.Equal(n, r) {
+		t.Errorf("the notes count\n%s\nthe scan report\n%s", strings.Join(n, "\n"), strings.Join(r, "\n"))
 	}
 }
