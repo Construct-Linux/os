@@ -111,12 +111,13 @@ func TestRollbackNeedsTheReboot(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "v3.raw"), []byte("v3"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			newFakeGuest(t, stuck,
+			fg := newFakeGuest(t, stuck,
 				[2]string{"os-release", lifeVersions["v2"] + "\n"},
 				[2]string{"construct-update@", "Finished Update from the release on sda2.\n"},
 				[2]string{"/proc/uptime", "1000.00\n"},
 				[2]string{"ls /boot/EFI/Linux/", "construct_" + lifeVersions["v2"] + ".efi\nconstruct_" + lifeVersions["v3"] + "+0-3.efi\n"},
 				[2]string{"marker", "kept\nkept\n"})
+			fg.fm.boots = true
 			r := &report{dir: dir}
 			synctest.Test(t, func(t *testing.T) {
 				v, g, _, err := r.rollback(fakeLifeRun(t, dir, lifeVersions))
@@ -154,6 +155,7 @@ type stickGuest struct {
 func newStickGuest(t *testing.T, refusals map[string]string, replies ...[2]string) *stickGuest {
 	sg := &stickGuest{fakeGuest: &fakeGuest{replies: replies}, refusals: refusals, nodes: map[string]string{}}
 	sg.fm = newFakeVM(t, sg.answer)
+	sg.fm.boots = true
 	sg.fm.started = func(args []string) {
 		sg.journal = nil
 		for i, a := range args {
@@ -215,17 +217,18 @@ func TestNoAnswerIsNoAbsence(t *testing.T) {
 	v1 := lifeVersions["v1"]
 	steps := []struct {
 		name, check, lost string
+		boots             bool
 		run               func(r *report, l *lifeRun)
 	}{
-		{"factory reset", "factory reset forgets the person", "ls /var/home/", func(r *report, l *lifeRun) {
+		{"factory reset", "factory reset forgets the person", "ls /var/home/", false, func(r *report, l *lifeRun) {
 			r.factoryReset(l, &guest{cid: 3})
 		}},
-		{"forged stick", "refuse a stick: badsig", "ls /boot/EFI/Linux/", func(r *report, l *lifeRun) {
+		{"forged stick", "refuse a stick: badsig", "ls /boot/EFI/Linux/", true, func(r *report, l *lifeRun) {
 			if _, err := r.refuseForged(l); err != nil {
 				t.Error(err)
 			}
 		}},
-		{"stable", "stable has nothing newer", "ls /boot/EFI/Linux/", func(r *report, l *lifeRun) {
+		{"stable", "stable has nothing newer", "ls /boot/EFI/Linux/", true, func(r *report, l *lifeRun) {
 			r.urlUpdate(l, &updateCDN{url: "http://10.0.2.2:1"})
 		}},
 	}
@@ -240,6 +243,7 @@ func TestNoAnswerIsNoAbsence(t *testing.T) {
 					[2]string{"ls /var/home/", "cat: /etc/construct-marker: No such file or directory\n"},
 					[2]string{"ls /boot/EFI/Linux/", "construct_" + v1 + ".efi\n"},
 					[2]string{"is-active", "active\n"})
+				sg.fm.boots = s.boots
 				if !answered {
 					sg.lost = []string{s.lost}
 				}
@@ -394,11 +398,129 @@ func TestV2IsBlessedWhenBlessBootRan(t *testing.T) {
 		}
 		return fg.answer(script)
 	})
+	fg.fm.boots = true
 	r := &report{dir: dir}
 	synctest.Test(t, func(t *testing.T) {
 		r.urlUpdate(fakeLifeRun(t, dir, lifeVersions), &updateCDN{url: "http://10.0.2.2:1"})
 	})
 	if x, ok := checkOf(r, "v2 is blessed"); !ok || !x.ok {
 		t.Errorf("%+v", x)
+	}
+}
+
+// promptGuest is a fakeGuest whose disk asks for a secret at a boot not handed the password's
+// credential, as an installed machine's does: sshd stays silent until the secret is typed and
+// Enter pressed - the key's PIN with a security key plugged in, the password otherwise.
+type promptGuest struct {
+	*fakeGuest
+	// secret is what the running boot waits for, "" once it has it; typed are the secrets it took.
+	secret, typing string
+	asks           string
+	typed          []string
+	shots          []string
+}
+
+func newPromptGuest(t *testing.T, replies ...[2]string) *promptGuest {
+	pg := &promptGuest{fakeGuest: &fakeGuest{replies: replies}}
+	pg.fm = newFakeVM(t, pg.answer)
+	pg.fm.boots = true
+	pg.fm.started = func(args []string) {
+		pg.asks = ""
+		if !slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, "cryptsetup.luks2-pin=") }) {
+			pg.asks = lifecyclePassword
+			if slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "canokey,") }) {
+				pg.asks = lifecycleKeyPIN
+			}
+		}
+		pg.secret = pg.asks
+	}
+	pg.fm.sent = func(cmd map[string]any) {
+		a, _ := cmd["arguments"].(map[string]any)
+		switch cmd["execute"] {
+		case "screendump":
+			pg.shots = append(pg.shots, filepath.Base(a["filename"].(string)))
+		case "send-key":
+			key := a["keys"].([]any)[0].(map[string]any)["data"].(string)
+			switch key {
+			case "ret":
+				if pg.secret != "" && pg.typing == pg.secret {
+					pg.typed = append(pg.typed, pg.typing)
+					pg.secret = ""
+				}
+				pg.typing = ""
+			case "spc":
+				pg.typing += " "
+			default:
+				pg.typing += key
+			}
+		}
+	}
+	return pg
+}
+
+func (pg *promptGuest) answer(script string) (string, int) {
+	if strings.Contains(script, "systemctl poweroff") {
+		return pg.fakeGuest.answer(script)
+	}
+	if pg.secret != "" {
+		return connectionRefused, 255
+	}
+	if strings.Contains(script, "systemctl reboot") {
+		pg.secret = pg.asks
+	}
+	return pg.fakeGuest.answer(script)
+}
+
+// A boot without the password's credential stops at the disk until its secret is typed, and the
+// lifecycle sees it ask, shoots the screen, types the secret it asks for and sees the boot come up:
+// the password at the first boot and at the boot without the splash, the key's PIN with the key.
+func TestTheDiskAsksForItsSecretAndTakesIt(t *testing.T) {
+	replies := [][2]string{
+		{"os-release", lifeVersions["v1"] + "\n"},
+		{"loginctl list-sessions", "session 2 " + lifecycleUser + " user yes \n"},
+		{"is-active", "active\n"},
+		{"/proc/cmdline", "quiet plymouth.enable=0 rd.plymouth=0\n"},
+	}
+	for _, s := range []struct {
+		name   string
+		run    func(r *report, l *lifeRun)
+		checks []string
+		typed  []string
+		shots  []string
+	}{
+		{"first boot", func(r *report, l *lifeRun) {
+			if _, err := r.firstBoot(l); err != nil {
+				t.Error(err)
+			}
+		}, []string{"the disk asks for the password", "the password opens the disk", "the boot without the splash"},
+			[]string{lifecyclePassword, lifecyclePassword},
+			[]string{"password.png", "password-after-0.png", "password-after-7.png", "no-splash-password.png"}},
+		{"security key", func(r *report, l *lifeRun) { r.securityKey(l.m, l.first, l.dir) },
+			[]string{"the disk asks for the key's PIN", "the key's PIN and a touch open the disk"},
+			[]string{lifecycleKeyPIN},
+			[]string{"key-pin.png"}},
+	} {
+		t.Run(s.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			dir := t.TempDir()
+			pg := newPromptGuest(t, replies...)
+			l := fakeLifeRun(t, dir, lifeVersions)
+			l.m.Credentials = []string{"cryptsetup.luks2-pin=" + lifecyclePassword}
+			r := &report{dir: dir}
+			synctest.Test(t, func(t *testing.T) { s.run(r, l) })
+			for _, c := range s.checks {
+				if x, ok := checkOf(r, c); !ok || !x.ok {
+					t.Errorf("%s: %+v", c, x)
+				}
+			}
+			if !slices.Equal(pg.typed, s.typed) {
+				t.Errorf("typed %q, want %q", pg.typed, s.typed)
+			}
+			for _, shot := range s.shots {
+				if !slices.Contains(pg.shots, shot) {
+					t.Errorf("no %s in %v", shot, pg.shots)
+				}
+			}
+		})
 	}
 }

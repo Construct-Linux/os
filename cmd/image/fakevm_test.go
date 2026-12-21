@@ -23,6 +23,9 @@ type fakeVM struct {
 	// guest answers a shell command run in the machine as root: what it prints, and its exit status.
 	// 255 is ssh's own failure, which says why on stderr.
 	guest func(script string) (stdout string, code int)
+	// boots is a machine the step starts: its sshd answers only while its QEMU runs, so a step
+	// that asks before the QEMU it started is up hears nothing, as from a machine still booting.
+	boots bool
 	// started and sent, when set, hear of each QEMU started and of each QMP command it was sent, as
 	// the guest would: what it boots with, what is plugged in.
 	started func(args []string)
@@ -118,7 +121,10 @@ func (fm *fakeVM) serve(c net.Conn) {
 	switch {
 	case call.SSH != nil:
 		fm.mu.Lock()
-		out, code := fm.guest(call.SSH[len(call.SSH)-1])
+		out, code := connectionRefused, 255
+		if !fm.boots || fm.running != nil {
+			out, code = fm.guest(call.SSH[len(call.SSH)-1])
+		}
 		fm.mu.Unlock()
 		reply := fakeReply{Stdout: out, Code: code}
 		if code == 255 {
@@ -174,6 +180,11 @@ func TestFakeProcess(t *testing.T) {
 		return
 	}
 	args := os.Args[slices.Index(os.Args, "--")+1:]
+	if as == "qemu" && slices.Equal(args, []string{"-device", "help"}) {
+		// The harness's QEMU, which has CanoKey.
+		_, _ = os.Stdout.WriteString("name \"canokey\", bus usb-bus, desc \"CanoKey QEMU\"\n")
+		os.Exit(0)
+	}
 	c, err := net.Dial("tcp", addr)
 	if err != nil {
 		os.Exit(254)
