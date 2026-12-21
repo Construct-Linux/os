@@ -134,6 +134,15 @@ func TestChangedRecipesBumpVersionOrEpoch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, e := range unbumpedRecipes(t, root) {
+		t.Error(e)
+	}
+}
+
+// unbumpedRecipes says of each recipe under root changed since the branch left origin/main that
+// still makes the apk it made.
+func unbumpedRecipes(t *testing.T, root string) []string {
+	t.Helper()
 	git := func(args ...string) (string, error) {
 		out, err := exec.Command("git", append([]string{"-C", root}, args...)...).Output()
 		return string(out), err
@@ -153,6 +162,7 @@ func TestChangedRecipesBumpVersionOrEpoch(t *testing.T) {
 		name, _, _ := strings.Cut(strings.TrimPrefix(p, "recipes/"), "/")
 		names[strings.TrimSuffix(name, ".yaml")] = true
 	}
+	var unbumped []string
 	for name := range names {
 		file := filepath.Join(root, "recipes", name+".yaml")
 		if _, err := os.Stat(file); err != nil {
@@ -179,8 +189,22 @@ func TestChangedRecipesBumpVersionOrEpoch(t *testing.T) {
 			t.Fatal(err)
 		}
 		if was.apk() == now.apk() && withoutComments(old) != withoutComments(string(text)) {
-			t.Errorf("recipes/%s changed since %.12s but still makes %s: raise its epoch", name, base, now.apk())
+			unbumped = append(unbumped, fmt.Sprintf("recipes/%s changed since %.12s but still makes %s: raise its epoch", name, base, now.apk()))
 		}
+	}
+	return unbumped
+}
+
+// A recipe changed in a commit pushed to main, without a new version or epoch, fails: on a push,
+// check.yml's checkout has origin/main at the commit pushed, and gives the commit before the push
+// as CONSTRUCT_BASE_REF.
+func TestARecipeChangedOnAPushToMainNeedsABump(t *testing.T) {
+	const was = "package:\n  name: x\n  version: 1.0\n  epoch: 0\npipeline:\n  - runs: make\n"
+	clone, before := pushedRepo(t, map[string][]byte{"recipes/x.yaml": []byte(was)},
+		map[string][]byte{"recipes/x.yaml": []byte(was + "  - runs: make install\n")})
+	t.Setenv("CONSTRUCT_BASE_REF", before)
+	if got := unbumpedRecipes(t, clone); len(got) != 1 || !strings.HasPrefix(got[0], "recipes/x changed since") {
+		t.Errorf("unbumped = %q; want recipes/x", got)
 	}
 }
 
