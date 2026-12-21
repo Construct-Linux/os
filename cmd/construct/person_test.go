@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Construct-Linux/os/internal/account"
 )
 
 func TestAskPersonRetriesUntilItHasOne(t *testing.T) {
@@ -79,5 +81,50 @@ func TestSecretsFromAPipeKeepTheirSpaces(t *testing.T) {
 	pw, err := readSecret(bufio.NewReader(strings.NewReader(" pass word ")))
 	if err != nil || pw != " pass word " {
 		t.Fatalf("a last line without its end: %q %v", pw, err)
+	}
+}
+
+// A machine installed on a USB disk is no live stick: its /var is LUKS, opened as /dev/mapper/var,
+// as on any installed machine. After a factory reset left nobody in passwd, GNOME's Initial Setup
+// makes its person; construct live writes no live user there, who sudoes without a password and
+// is logged in at boot.
+func TestAMachineInstalledOnUSBGetsNoLiveUser(t *testing.T) {
+	sys := t.TempDir()
+	// sda, a USB SSD: the root is dm-0 over two of its partitions, /var dm-1 over a third.
+	disk := "devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host0/target0:0:0/0:0:0:0/block/sda"
+	writeFile(t, filepath.Join(sys, disk, "size"), []byte("1000215216\n"))
+	writeFile(t, filepath.Join(sys, disk, "removable"), []byte("0\n"))
+	link(t, "../"+disk, filepath.Join(sys, "block/sda"))
+	for _, p := range []string{"sda2", "sda3", "sda6"} {
+		writeFile(t, filepath.Join(sys, disk, p, "partition"), []byte(strings.TrimPrefix(p, "sda")+"\n"))
+		link(t, "../../"+disk+"/"+p, filepath.Join(sys, "class/block", p))
+	}
+	writeFile(t, filepath.Join(sys, "block/dm-0/dm/name"), []byte("root\n"))
+	writeFile(t, filepath.Join(sys, "block/dm-1/dm/name"), []byte("var\n"))
+	writeFile(t, filepath.Join(sys, "block/dm-1/dm/uuid"), []byte("CRYPT-LUKS2-0123456789abcdef-var\n"))
+	writeFile(t, filepath.Join(sys, "class/block/dm-0/slaves/sda2"), nil)
+	writeFile(t, filepath.Join(sys, "class/block/dm-0/slaves/sda3"), nil)
+	writeFile(t, filepath.Join(sys, "class/block/dm-1/slaves/sda6"), nil)
+
+	// The account files of an /etc a factory reset made anew: the image's users and groups alone.
+	etc, varDir := t.TempDir(), t.TempDir()
+	for db, body := range map[string]string{
+		"passwd":  "root:x:0:0:root:/root:/bin/bash\n",
+		"shadow":  "root:!*:20000::::::\n",
+		"group":   "root:x:0:\nwheel:x:10:\ndocker:x:125:\nlpadmin:x:994:\n",
+		"gshadow": "root:!*::\nwheel:!*::\ndocker:!*::\nlpadmin:!*::\n",
+	} {
+		writeFile(t, filepath.Join(etc, db), []byte(body))
+	}
+	if err := liveCmd(sys, etc, varDir); err != nil {
+		t.Fatalf("construct live: %v", err)
+	}
+	if person, err := account.HasPerson(etc); err != nil || person {
+		t.Errorf("an installed machine was given the live user: %v %v", person, err)
+	}
+	for _, p := range []string{filepath.Join(etc, "gdm/custom.conf"), filepath.Join(varDir, "home", account.Live.Name)} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("construct live wrote %s on an installed machine", p)
+		}
 	}
 }

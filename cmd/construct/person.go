@@ -237,9 +237,9 @@ const factoryEtc = "/usr/share/factory/etc"
 // disk) gets the live user too. An installed machine - a verified root that is no stick - has
 // its person, written by construct install, or after a factory reset left it nobody, GNOME's
 // Initial Setup makes one: it never gets the live user.
-func liveCmd(etc, varDir string) error {
-	stick := update.FromStick("/sys")
-	if !stick && update.VerifiedRoot("/sys") {
+func liveCmd(sys, etc, varDir string) error {
+	stick := update.FromStick(sys)
+	if !stick && update.VerifiedRoot(sys) {
 		return nil
 	}
 	installed, err := account.HasPerson(etc)

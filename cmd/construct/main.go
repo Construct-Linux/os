@@ -84,7 +84,7 @@ func main() {
 	case "theme":
 		err = themeCmd(os.Args[2:], os.Stdout)
 	case "live":
-		err = liveCmd("/etc", "/var")
+		err = liveCmd("/sys", "/etc", "/var")
 	case "firmware":
 		err = firmwareCmd(ctx, os.Args[2:], os.Stdout)
 	case "firewall":
