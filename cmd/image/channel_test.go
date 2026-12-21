@@ -219,7 +219,7 @@ func TestChannelIndex(t *testing.T) {
 		}
 	}
 	b, _ := os.ReadFile(filepath.Join(ch, "SHA256SUMS"))
-	idx, err := parseIndex(string(b), releaseFile)
+	idx, err := parseIndex(b, channelKind)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +237,7 @@ func TestChannelIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ = os.ReadFile(filepath.Join(ch, "SHA256SUMS"))
-	if idx, _ := parseIndex(string(b), releaseFile); idx["20261005.1"] != nil || len(idx) != 2 {
+	if idx, _ := parseIndex(b, channelKind); idx["20261005.1"] != nil || len(idx) != 2 {
 		t.Errorf("after the withdrawal: %v", idx.versions())
 	}
 	short := write("short", strings.Join(strings.Split(releaseSums("20261006.1"), "\n")[:2], "\n"))
@@ -251,7 +251,7 @@ func TestChannelIndex(t *testing.T) {
 			t.Errorf("%v: no error", from)
 		}
 	}
-	if _, err := parseIndex(strings.Repeat("a", 64)+"  evil.sh\n", releaseFile); err == nil {
+	if _, err := parseIndex([]byte(strings.Repeat("a", 64)+"  evil.sh\n"), channelKind); err == nil {
 		t.Error("an index naming another file: no error")
 	}
 }
@@ -276,7 +276,7 @@ func TestDLIndex(t *testing.T) {
 		}
 	}
 	b, _ := os.ReadFile(filepath.Join(out, "SHA256SUMS"))
-	idx, err := parseIndex(string(b), stickFile)
+	idx, err := parseIndex(b, dlKind)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +286,7 @@ func TestDLIndex(t *testing.T) {
 	if d, _ := os.ReadFile(filepath.Join(out, "dropped")); string(d) != "construct_20261004.9.raw.xz\n" {
 		t.Errorf("dropped %q", d)
 	}
-	if _, err := parseIndex(string(b), releaseFile); err == nil {
+	if _, err := parseIndex(b, channelKind); err == nil {
 		t.Error("a stick read as a channel's release: no error")
 	}
 }

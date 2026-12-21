@@ -542,7 +542,7 @@ func newUpdateCDN(dir string, versions map[string]string, keyRef, pubring string
 			if err != nil {
 				return nil, err
 			}
-			rel, err := parseIndex(string(b), releaseFile)
+			rel, err := parseIndex(b, channelKind)
 			if err != nil {
 				return nil, err
 			}

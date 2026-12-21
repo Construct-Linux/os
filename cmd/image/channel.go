@@ -37,36 +37,56 @@ var releaseFile = regexp.MustCompile(`^construct_([0-9]{8}\.[0-9]+)(?:_[0-9a-f-]
 // a channel's index lists releases.
 var stickFile = regexp.MustCompile(`^construct_([0-9]{8}\.[0-9]+)\.raw\.xz$`)
 
-// indexKinds are the indexes channel-index writes: the files each lists, and how many a version
-// has.
-var indexKinds = map[string]struct {
-	file  *regexp.Regexp
-	files int
-}{
-	"channel": {releaseFile, 3}, // root, verity, kernel image
-	"dl":      {stickFile, 1},
+// indexKind is an index channel-index writes: the files it lists, and what a version's files must
+// be.
+type indexKind struct {
+	file    *regexp.Regexp
+	version func(files map[string]string) error
 }
+
+var (
+	// A channel's versions are releases, each what a machine takes for one (update.Find): a root,
+	// its hash tree and a kernel image.
+	channelKind = indexKind{releaseFile, func(files map[string]string) error {
+		_, err := update.Find(files)
+		return err
+	}}
+	// dl's are sticks, one a version: a stick's name is its version's alone, and update.ParseSums
+	// refuses a name twice.
+	dlKind     = indexKind{stickFile, func(map[string]string) error { return nil }}
+	indexKinds = map[string]indexKind{"channel": channelKind, "dl": dlKind}
+)
 
 // index is a channel's SHA256SUMS: the lines of each version it lists.
 type index map[string][]string
 
-// parseIndex reads a SHA256SUMS: "<sha256>  <file>" lines, by the file's version. A line naming
-// anything but a file the index's kind lists is refused: an index lists releases and nothing else.
-func parseIndex(sums string, file *regexp.Regexp) (index, error) {
-	idx := index{}
-	for _, line := range strings.Split(sums, "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		f := strings.Fields(line)
-		if len(f) != 2 || len(f[0]) != 64 {
-			return nil, fmt.Errorf("index: %q is not a SHA256SUMS line", line)
-		}
-		m := file.FindStringSubmatch(strings.TrimPrefix(f[1], "*"))
+// parseIndex reads a SHA256SUMS as a machine reads a release's (update.ParseSums), by the file's
+// version. A line naming anything but a file the index's kind lists is refused, and so is a version
+// whose files are not one of the kind's: an index lists releases and nothing else.
+func parseIndex(raw []byte, kind indexKind) (index, error) {
+	sums, err := update.ParseSums(raw)
+	if err != nil {
+		return nil, err
+	}
+	versions := map[string]map[string]string{}
+	for name, sum := range sums {
+		m := kind.file.FindStringSubmatch(name)
 		if m == nil {
-			return nil, fmt.Errorf("index: %q is not a release's file", f[1])
+			return nil, fmt.Errorf("index: %q is not a release's file", name)
 		}
-		idx[m[1]] = append(idx[m[1]], f[0]+"  "+strings.TrimPrefix(f[1], "*"))
+		if versions[m[1]] == nil {
+			versions[m[1]] = map[string]string{}
+		}
+		versions[m[1]][name] = sum
+	}
+	idx := index{}
+	for v, files := range versions {
+		if err := kind.version(files); err != nil {
+			return nil, fmt.Errorf("index: %s: %w", v, err)
+		}
+		for name, sum := range files {
+			idx[v] = append(idx[v], sum+"  "+name)
+		}
 	}
 	return idx, nil
 }
@@ -74,7 +94,7 @@ func parseIndex(sums string, file *regexp.Regexp) (index, error) {
 // readSignedIndex is the index at path, once the signature beside it (path.gpg, as signSums
 // writes one) is keys': what channel-index writes is signed with the release key, so what it reads
 // must already be, or a line whoever may write the bucket put in it would come out signed.
-func readSignedIndex(path string, keys openpgp.KeyRing, file *regexp.Regexp) (index, error) {
+func readSignedIndex(path string, keys openpgp.KeyRing, kind indexKind) (index, error) {
 	sums, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -86,7 +106,7 @@ func readSignedIndex(path string, keys openpgp.KeyRing, file *regexp.Regexp) (in
 	if err := update.Verify(keys, sums, sig); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	idx, err := parseIndex(string(sums), file)
+	idx, err := parseIndex(sums, kind)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -177,7 +197,7 @@ func channelIndex(args []string) error {
 	}
 	idx := index{}
 	if *current != "" {
-		if idx, err = readSignedIndex(*current, keys, kind.file); err != nil {
+		if idx, err = readSignedIndex(*current, keys, kind); err != nil {
 			return err
 		}
 	}
@@ -188,13 +208,13 @@ func channelIndex(args []string) error {
 		}
 		delete(idx, *version)
 	} else {
-		from, err := readSignedIndex(*add, keys, kind.file)
+		from, err := readSignedIndex(*add, keys, kind)
 		if err != nil {
 			return err
 		}
 		lines, ok := from[*version]
-		if !ok || len(lines) != kind.files {
-			return fmt.Errorf("%s lists %d files of %s, want its %d", *add, len(lines), *version, kind.files)
+		if !ok {
+			return fmt.Errorf("%s does not list %s", *add, *version)
 		}
 		idx[*version] = lines
 		dropped = idx.keep(indexVersions)
