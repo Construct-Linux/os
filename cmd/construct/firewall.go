@@ -17,10 +17,13 @@ import (
 	"github.com/Construct-Linux/os/internal/program"
 )
 
+// firewallUsage is construct firewall's subcommands, in construct's usage and its own.
+const firewallUsage = "status | log [--json] | allow PORT/tcp|udp [from ADDRESS|NETWORK] | deny NAME | unblock ADDRESS | watch"
+
 // firewallCmd is construct firewall (internal/firewall): status, log, allow, deny, unblock, and
 // watch, which construct-firewall-notice.service runs in the session to tell the person of a scan.
 func firewallCmd(ctx context.Context, args []string, out io.Writer) error {
-	usage := errors.New("usage: construct firewall status | log [--json] | allow PORT/tcp|udp [from ADDRESS|NETWORK] | deny NAME | unblock ADDRESS | watch")
+	usage := errors.New("usage: construct firewall " + firewallUsage)
 	if len(args) == 0 {
 		return usage
 	}

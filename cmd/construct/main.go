@@ -43,7 +43,7 @@ const usage = `usage:
   construct theme      [--themes DIR] [--home DIR] [--config DIR]
   construct live
   construct firmware   [DIR|FILE]
-  construct firewall   status | log | allow PORT/tcp|udp [from ADDRESS|NETWORK] | deny NAME | unblock ADDRESS | watch
+  construct firewall   ` + firewallUsage + `
   construct power      [--seconds N] | suspend
   construct bench      [--rounds N] [--seconds N]
   construct kernel-profile [--minutes N] [-o FILE]
