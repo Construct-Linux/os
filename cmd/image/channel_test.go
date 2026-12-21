@@ -290,3 +290,33 @@ func TestDLIndex(t *testing.T) {
 		t.Error("a stick read as a channel's release: no error")
 	}
 }
+
+// A release withdrawn is withdrawn from new machines too: its stick leaves dl's index, and is named
+// among those to delete once the index that no longer lists it is up.
+func TestDLIndexWithdraws(t *testing.T) {
+	dir, key := t.TempDir(), newTestRelease(t)
+	out := filepath.Join(dir, "dl")
+	for i, v := range []string{"20261004.1", "20261005.1"} {
+		add := filepath.Join(dir, "stick-"+v)
+		if err := os.WriteFile(add, []byte(strings.Repeat("b", 64)+"  construct_"+v+".raw.xz\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		from := []string{"-current", filepath.Join(out, "SHA256SUMS")}
+		if i == 0 {
+			from = []string{"-new"}
+		}
+		if err := key.index(t, append(from, "-kind", "dl", "-add", add, "-version", v, "-o", out)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := key.index(t, []string{"-current", filepath.Join(out, "SHA256SUMS"), "-kind", "dl", "-withdraw", "-version", "20261005.1", "-o", out}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(out, "SHA256SUMS"))
+	if idx, err := parseIndex(b, dlKind); err != nil || strings.Join(idx.versions(), " ") != "20261004.1" {
+		t.Errorf("dl lists %v (%v) after the withdrawal", idx.versions(), err)
+	}
+	if d, _ := os.ReadFile(filepath.Join(out, "dropped")); string(d) != "construct_20261005.1.raw.xz\n" {
+		t.Errorf("dropped %q, want the withdrawn stick", d)
+	}
+}
