@@ -1,19 +1,13 @@
 package main
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
-	"crypto/x509"
-	"encoding/pem"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/Construct-Linux/os/internal/sign"
 	"github.com/Construct-Linux/os/internal/update"
 )
 
@@ -21,16 +15,9 @@ import (
 // as the update CDN does to GitHub: stable lists v1 alone.
 func TestUpdateCDN(t *testing.T) {
 	dir := t.TempDir()
-	_, priv, _ := ed25519.GenerateKey(rand.Reader)
-	der, _ := x509.MarshalPKCS8PrivateKey(priv)
-	keyFile := filepath.Join(dir, "release.pem")
-	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	k, _ := sign.NewKey(priv, time.Now())
-	pubring, _ := k.Export("test")
-	pubFile := filepath.Join(dir, "release.pgp")
-	if err := os.WriteFile(pubFile, pubring, 0o644); err != nil {
+	key := newTestRelease(t)
+	pubring, err := os.ReadFile(key.pubring)
+	if err != nil {
 		t.Fatal(err)
 	}
 	versions := map[string]string{"v1": "20261004.1", "v2": "20261004.2"}
@@ -46,7 +33,7 @@ func TestUpdateCDN(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c, err := newUpdateCDN(dir, versions, keyFile, pubFile)
+	c, err := newUpdateCDN(dir, versions, key.key, key.pubring)
 	if err != nil {
 		t.Fatal(err)
 	}

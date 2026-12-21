@@ -1,11 +1,18 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Construct-Linux/os/internal/sign"
 )
 
 // releaseSums is a release's SHA256SUMS: its root, verity and kernel image.
@@ -13,6 +20,116 @@ func releaseSums(v string) string {
 	h := strings.Repeat("a", 64)
 	return fmt.Sprintf("%s  construct_%s_11111111-2222-3333-4444-555555555555.root.raw.xz\n"+
 		"%s  construct_%s_66666666-7777-8888-9999-000000000000.verity.raw.xz\n%s  construct_%s.efi\n", h, v, h, v, h, v)
+}
+
+// testRelease is a release key as release:index signs with one: its private half, a file
+// signSums takes, and its public half, release.pgp.
+type testRelease struct{ key, pubring string }
+
+func newTestRelease(t *testing.T) testRelease {
+	t.Helper()
+	dir := t.TempDir()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := testRelease{filepath.Join(dir, "release.pem"), filepath.Join(dir, "release.pgp")}
+	if err := os.WriteFile(r.key, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	k, err := sign.NewKey(priv, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubring, err := k.Export("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.pubring, pubring, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// sign signs the SHA256SUMS at path beside it, as sign-release does.
+func (r testRelease) sign(t *testing.T, path string) {
+	t.Helper()
+	if err := signSums(r.key, r.pubring, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// release:index signs the index channel-index writes with the release key, from the one the
+// bucket holds: whoever may write the bucket but not sign must not get a line of theirs signed.
+// So every index channel-index reads - the channel's now (-current), and the one a release is
+// added from (-add, another channel's on a promotion) - is checked against the release key first,
+// as a machine checks it, and a change to it, no signature or another key's stops the release
+// before anything is written to sign.
+func TestChannelIndexReadsOnlySigned(t *testing.T) {
+	rel, other := newTestRelease(t), newTestRelease(t)
+	dir := t.TempDir()
+	write := func(name, s string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	first := write("rel-20261004.1", releaseSums("20261004.1"))
+	rel.sign(t, first)
+	ch := filepath.Join(dir, "testing")
+	if err := channelIndex([]string{"-pubring", rel.pubring, "-new", "-add", first, "-version", "20261004.1", "-o", ch}); err != nil {
+		t.Fatal(err)
+	}
+	current := filepath.Join(ch, "SHA256SUMS")
+	rel.sign(t, current)
+	next := write("rel-20261005.1", releaseSums("20261005.1"))
+	rel.sign(t, next)
+	n := 0
+	index := func(cur, add string) (string, error) {
+		n++
+		out := filepath.Join(dir, fmt.Sprint("out", n))
+		return filepath.Join(out, "SHA256SUMS"), channelIndex([]string{"-pubring", rel.pubring, "-current", cur, "-add", add, "-version", "20261005.1", "-o", out})
+	}
+	if _, err := index(current, next); err != nil {
+		t.Fatalf("a signed index and a signed release: %v", err)
+	}
+	// What the bucket could hold instead of what the release key signed: the same file with a
+	// version added after it was signed, the file with no signature, and one another key signed.
+	forgeries := func(of string) map[string]string {
+		b, err := os.ReadFile(of)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sig, err := os.ReadFile(of + ".gpg")
+		if err != nil {
+			t.Fatal(err)
+		}
+		base := filepath.Base(of)
+		added := write(base+".added", string(b)+releaseSums("20261003.1"))
+		write(base+".added.gpg", string(sig))
+		others := write(base+".other", string(b))
+		other.sign(t, others)
+		return map[string]string{"with a version added": added, "unsigned": write(base+".unsigned", string(b)), "signed by another key": others}
+	}
+	for what, cur := range forgeries(current) {
+		if sums, err := index(cur, next); err == nil {
+			t.Errorf("the channel's index %s: taken", what)
+		} else if _, serr := os.Stat(sums); serr == nil {
+			t.Errorf("the channel's index %s: refused (%v), and an index written to sign", what, err)
+		}
+	}
+	for what, add := range forgeries(next) {
+		if sums, err := index(current, add); err == nil {
+			t.Errorf("the index a release is added from %s: taken", what)
+		} else if _, serr := os.Stat(sums); serr == nil {
+			t.Errorf("the index a release is added from %s: refused (%v), and an index written to sign", what, err)
+		}
+	}
 }
 
 // A channel's index gains a release, keeps the newest versions, and loses a withdrawn one; a
