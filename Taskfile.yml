@@ -298,13 +298,13 @@ tasks:
       # this commit does not pin.
       - go run ./cmd/image check-lock rootfs.tar
       - go run ./cmd/image check-lock initrd.tar
-      - mkdir -p _output/release-key/usr/share/construct
-      - cp {{.PUBLIC}}/release.pgp _output/release-key/usr/share/construct/release.pgp
+      # The keyring the root carries (rootLayers lays it where it is read) and, beside it, what
+      # usb-seal puts in the kernel image and on the ESP, which the root never holds.
+      - rm -rf _output/release-key && mkdir -p _output/release-key
+      - cp {{.PUBLIC}}/release.pgp _output/release-key/release.pgp
       # Releases are Ed25519 alone: gpg checks them on the machine (systemd-sysupdate), so the
       # keyring it is given is refused here if it holds any other kind of key.
-      - go run ./cmd/image check-key _output/release-key/usr/share/construct/release.pgp
-      - mkdir -p _output/release-key/usr/lib/systemd
-      - cp _output/release-key/usr/share/construct/release.pgp _output/release-key/usr/lib/systemd/import-pubring.pgp
+      - go run ./cmd/image check-key _output/release-key/release.pgp
       - go run ./cmd/image public-key -key {{.PCR_KEY}} -o _output/release-key/pcr-public.pem
       # The Secure Boot variables the ESP carries for systemd-boot to enroll, signed, and the
       # certificates usb-seal checks them against: public, never the keys beside them.

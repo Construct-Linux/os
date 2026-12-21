@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bufio"
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/Construct-Linux/os/internal/update"
 )
 
 // layer is one source of files in the root, in the order they are laid down.
@@ -98,8 +101,36 @@ func (l dirLayer) walk(fn func(*tar.Header, io.Reader) error) error {
 	})
 }
 
-// keyDir holds the release key's public half at usr/share/construct/release.pgp (task usb).
+// keyDir holds the public keys task usb signs a build under: the release key's keyring,
+// release.pgp, which the root carries, and the PCR key's public half and the Secure Boot
+// variables, which usb-seal puts in the kernel image and on the ESP and the root never holds.
 var keyDir = filepath.Join(out, "release-key")
+
+// fileLayer is one file, laid at each of its paths in the root.
+type fileLayer struct {
+	file string
+	at   []string
+}
+
+func (l fileLayer) name() string { return l.file }
+
+func (l fileLayer) walk(fn func(*tar.Header, io.Reader) error) error {
+	info, err := os.Stat(l.file)
+	if err != nil {
+		return err
+	}
+	b, err := os.ReadFile(l.file)
+	if err != nil {
+		return err
+	}
+	for _, p := range l.at {
+		h := &tar.Header{Typeflag: tar.TypeReg, Name: p, Mode: 0o644, Size: int64(len(b)), ModTime: info.ModTime()}
+		if err := fn(h, bytes.NewReader(b)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // cliDir holds cmd/construct at usr/bin/construct, which task tools builds for the root (the tools
 // container that lays the root has no Go): a layer of its own.
@@ -122,9 +153,11 @@ func rootLayers(test bool) []layer {
 		dirLayer{dir: transfersDir},
 	}
 	// The key a release's signature is checked against, as task usb exported it from the signing
-	// keyring: absent from a disk built without one, which then can verify no update.
-	if _, err := os.Stat(keyDir); err == nil {
-		layers = append(layers, dirLayer{dir: keyDir})
+	// keyring, where construct install and systemd-sysupdate read it: absent from a disk built
+	// without one, which then can verify no update.
+	keyring := filepath.Join(keyDir, "release.pgp")
+	if _, err := os.Stat(keyring); err == nil {
+		layers = append(layers, fileLayer{file: keyring, at: []string{update.KeyringPath, "usr/lib/systemd/import-pubring.pgp"}})
 	}
 	if test {
 		layers = append(layers, dirLayer{dir: "image/test/rootfs"})
