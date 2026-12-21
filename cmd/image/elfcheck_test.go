@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -81,5 +82,42 @@ func elfObject(t *testing.T, root, name string, program bool, runpath string, ne
 	}
 	if err := os.WriteFile(p, b.Bytes(), 0o755); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// What the loader finds, checkELF finds: a library through a link, on the object's own RUNPATH
+// by $ORIGIN, beside a Mozilla application, and a dlopened plugin's library its host loaded.
+func TestCheckELFFindsWhatTheLoaderFinds(t *testing.T) {
+	root := tree(t, map[string]string{
+		"usr/lib/libc.so.6":                  "->libc.so-2.44",
+		"usr/lib/firefox/dependentlibs.list": "libmozsandbox.so\n",
+	})
+	elfObject(t, root, "usr/lib/libc.so-2.44", false, "")
+	elfObject(t, root, "usr/bin/tool", true, "$ORIGIN/../lib/tool", "libc.so.6", "libtool-private.so.1")
+	elfObject(t, root, "usr/lib/tool/libtool-private.so.1", false, "", "libc.so.6")
+	elfObject(t, root, "usr/lib/firefox/firefox", true, "", "libc.so.6", "libmozsandbox.so")
+	elfObject(t, root, "usr/lib/firefox/libmozsandbox.so", false, "", "libc.so.6")
+	elfObject(t, root, "usr/bin/gnome-software", true, "/usr/lib/gnome-software", "libgnomesoftware.so.23")
+	elfObject(t, root, "usr/lib/gnome-software/libgnomesoftware.so.23", false, "", "libc.so.6")
+	elfObject(t, root, "usr/lib/gnome-software/plugins-23/libgs_plugin_flatpak.so", false, "", "libgnomesoftware.so.23")
+	problems, err := checkELF(dirLayer{dir: root})
+	if err != nil || len(problems) > 0 {
+		t.Fatalf("checkELF = %q, %v; want nothing", problems, err)
+	}
+}
+
+// A program starts with what its own RUNPATH and the system's directories hold: a library only
+// another program's RUNPATH reaches is not loaded, and the program does not start.
+func TestCheckELFRefusesAProgramAnotherProgramsRunpathReaches(t *testing.T) {
+	root := t.TempDir()
+	elfObject(t, root, "usr/lib/plug/libq.so", false, "")
+	elfObject(t, root, "usr/lib/other/host", true, "/usr/lib/plug", "libq.so")
+	elfObject(t, root, "usr/bin/needsq", true, "", "libq.so")
+	problems, err := checkELF(dirLayer{dir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"usr/bin/needsq: libq.so not found"}; !slices.Equal(problems, want) {
+		t.Fatalf("checkELF = %q, want %q", problems, want)
 	}
 }
