@@ -29,6 +29,9 @@ type Check struct {
 	Name   string `json:"name"`
 	Status Status `json:"status"`
 	Detail string `json:"detail,omitempty"`
+	// Seconds is how long the run took to it from the check before, or from the run's start:
+	// every second of a run is in one check's, so the slow ones are found by their own.
+	Seconds float64 `json:"seconds,omitempty"`
 }
 
 // Write writes a run's checks as dir's report.

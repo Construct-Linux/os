@@ -3,10 +3,12 @@ package main
 import (
 	"encoding/base64"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Construct-Linux/os/internal/harness"
 	"github.com/Construct-Linux/os/internal/needle"
@@ -18,6 +20,8 @@ type result struct {
 	ok           bool
 	// skipped is a check this machine cannot run, said so rather than passed.
 	skipped bool
+	// took is the time from the check before it, or the run's start, to it.
+	took time.Duration
 }
 
 type report struct {
@@ -43,10 +47,24 @@ type report struct {
 	// sleepWindow is from just before the suspend to the guest answering after it: a login of the
 	// harness's that systemd refused while the sessions were frozen is not an error of the image's.
 	sleepWindow [2]float64
+	// last is when the check before the next one was recorded, the run's start before the first:
+	// a report not told when its run began times its first check from itself.
+	last time.Time
+}
+
+// took is the time since the check before, which the check now recorded ends.
+func (r *report) took() time.Duration {
+	now := time.Now()
+	if r.last.IsZero() {
+		r.last = now
+	}
+	d := now.Sub(r.last)
+	r.last = now
+	return d
 }
 
 func (r *report) add(name string, ok bool, detail string) {
-	r.results = append(r.results, result{name: name, detail: detail, ok: ok})
+	r.results = append(r.results, result{name: name, detail: detail, ok: ok, took: r.took()})
 	mark := "PASS"
 	if !ok {
 		mark = "FAIL"
@@ -56,7 +74,7 @@ func (r *report) add(name string, ok bool, detail string) {
 
 // skip records a check that could not run here, and why: never a pass, never silent.
 func (r *report) skip(name, why string) {
-	r.results = append(r.results, result{name: name, detail: why, ok: true, skipped: true})
+	r.results = append(r.results, result{name: name, detail: why, ok: true, skipped: true, took: r.took()})
 	fmt.Printf("SKIP %-36s %s\n", name, why)
 }
 
@@ -93,7 +111,7 @@ func (r *report) write(g *guest) error {
 	checks := make([]harness.Check, 0, len(r.results))
 	bad, skipped := 0, 0
 	for _, x := range r.results {
-		c := harness.Check{Name: x.name, Status: harness.Pass, Detail: x.detail}
+		c := harness.Check{Name: x.name, Status: harness.Pass, Detail: x.detail, Seconds: math.Round(x.took.Seconds()*1000) / 1000}
 		switch {
 		case x.skipped:
 			c.Status = harness.Skip

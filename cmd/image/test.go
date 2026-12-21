@@ -81,6 +81,8 @@ func test(args []string) error {
 		return err
 	}
 	defer d.Unlock()
+	// The boot check's seconds are the boot's.
+	start := time.Now()
 	dir := filepath.Join(out, "test")
 	_ = os.RemoveAll(dir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -114,7 +116,7 @@ func test(args []string) error {
 	}
 	defer v.Stop()
 
-	r := &report{dir: dir, user: "live", scale: sc.Scale}
+	r := &report{dir: dir, user: "live", scale: sc.Scale, last: start}
 	r.add("boot", true, "sshd over vsock answered")
 	g.startMemWatch()
 	shellErr := g.waitShell(3 * time.Minute)

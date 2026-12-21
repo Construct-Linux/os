@@ -22,6 +22,10 @@ func TestReportWritesItsChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Their times are TestReportTimesEachCheck's.
+	for i := range got {
+		got[i].Seconds = 0
+	}
 	want := []harness.Check{
 		{Name: "boot", Status: harness.Pass, Detail: "sshd over vsock answered"},
 		{Name: "boot film", Status: harness.Skip, Detail: "no Plymouth"},
