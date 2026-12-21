@@ -1,6 +1,7 @@
 package firewall
 
 import (
+	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -140,5 +141,64 @@ func TestSummaryCountsEveryDrop(t *testing.T) {
 	}
 	if got := Summary(c, nil, nil); got != "69321 packets dropped, 0 scans this boot" {
 		t.Error(got)
+	}
+}
+
+// fakeReload puts nft and systemctl first on PATH. nft, as it checks the ruleset, writes to the
+// file it answers the rule files the ruleset's include reads under root, and exits nftExit with
+// a refusal; systemctl reload exits reloadExit.
+func fakeReload(t *testing.T, root string, nftExit, reloadExit int) string {
+	t.Helper()
+	bin := t.TempDir()
+	seen := filepath.Join(bin, "seen")
+	scripts := map[string]string{
+		"nft": fmt.Sprintf(`for f in %s/*.nft; do [ -e "$f" ] && basename "$f"; done > %s
+[ %d = 0 ] || { echo "Error: the ruleset is refused" >&2; exit %d; }`, filepath.Join(root, RulesDir), seen, nftExit, nftExit),
+		"systemctl": fmt.Sprintf(`[ %d = 0 ] || { echo "Job for nftables.service failed" >&2; exit %d; }`, reloadExit, reloadExit),
+	}
+	for name, body := range scripts {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return seen
+}
+
+// A rule denied is loaded out of the ruleset before its file goes. When the ruleset is refused,
+// by nft's check or by the reload, the firewall keeps the rule loaded: the rule stays, and status
+// lists it as the port is.
+func TestDeny(t *testing.T) {
+	r, _ := NewRule(8080, "tcp", "")
+	for _, refused := range []struct{ nft, reload int }{{1, 0}, {0, 1}} {
+		root := t.TempDir()
+		fakeReload(t, root, 0, 0)
+		if err := Allow(t.Context(), root, r); err != nil {
+			t.Fatal(err)
+		}
+		fakeReload(t, root, refused.nft, refused.reload)
+		if err := Deny(t.Context(), root, r.Name); err == nil {
+			t.Errorf("nft exiting %d and the reload %d: denied", refused.nft, refused.reload)
+		}
+		if rules, err := Rules(root); err != nil || len(rules) != 1 || rules[0] != r {
+			t.Errorf("nft exiting %d and the reload %d: the rules listed are %+v %v, the firewall's %s", refused.nft, refused.reload, rules, err, r.Name)
+		}
+	}
+	root := t.TempDir()
+	seen := fakeReload(t, root, 0, 0)
+	if err := Allow(t.Context(), root, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := Deny(t.Context(), root, r.Name); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(seen); strings.Contains(string(b), r.Name) {
+		t.Errorf("the ruleset checked held %q", b)
+	}
+	if left, _ := os.ReadDir(filepath.Join(root, RulesDir)); len(left) != 0 {
+		t.Errorf("left in %s: %v", RulesDir, left)
+	}
+	if err := Deny(t.Context(), root, r.Name); err == nil || !strings.Contains(err.Error(), "no rule named") {
+		t.Errorf("a rule denied twice: %v", err)
 	}
 }

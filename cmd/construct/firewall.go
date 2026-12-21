@@ -65,7 +65,7 @@ func firewallCmd(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err := firewall.Allow(ctx, r); err != nil {
+		if err := firewall.Allow(ctx, "/", r); err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "allowed %s, as %s (%s/%s.nft): construct firewall deny %s takes it back.\n", r, r.Name, firewall.RulesDir, r.Name, r.Name)
@@ -74,7 +74,7 @@ func firewallCmd(ctx context.Context, args []string, out io.Writer) error {
 		if len(args) != 2 {
 			return usage
 		}
-		if err := firewall.Deny(ctx, args[1]); err != nil {
+		if err := firewall.Deny(ctx, "/", args[1]); err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "denied again: %s\n", args[1])

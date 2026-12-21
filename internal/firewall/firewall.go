@@ -299,10 +299,10 @@ func Rules(root string) ([]Rule, error) {
 	return rules, nil
 }
 
-// Allow writes the rule's file and loads the ruleset with it, checked first: a ruleset nft
-// refuses leaves the firewall as it was, and the file is taken back.
-func Allow(ctx context.Context, r Rule) error {
-	path := filepath.Join(RulesDir, r.Name+".nft")
+// Allow writes the rule's file under root and loads the ruleset with it, checked first: a ruleset
+// nft refuses leaves the firewall as it was, and the file is taken back.
+func Allow(ctx context.Context, root string, r Rule) error {
+	path := filepath.Join(root, RulesDir, r.Name+".nft")
 	if _, err := os.Stat(path); err == nil {
 		return fmt.Errorf("%s is allowed already (%s)", r, path)
 	}
@@ -317,9 +317,9 @@ func Allow(ctx context.Context, r Rule) error {
 	return nil
 }
 
-// Deny takes a rule back by name and loads the ruleset without it.
-func Deny(ctx context.Context, name string) error {
-	path := filepath.Join(RulesDir, filepath.Base(name)+".nft")
+// Deny takes a rule back by name, its file under root, and loads the ruleset without it.
+func Deny(ctx context.Context, root, name string) error {
+	path := filepath.Join(root, RulesDir, filepath.Base(name)+".nft")
 	if err := os.Remove(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("no rule named %s: construct firewall status lists them", name)
