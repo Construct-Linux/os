@@ -346,17 +346,22 @@ func nft(ctx context.Context, args ...string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+// Scans is how many sources events found scanning.
+func Scans(events []Event) int {
+	sources := map[netip.Addr]bool{}
+	for _, e := range events {
+		if e.Scan && e.Source.IsValid() {
+			sources[e.Source] = true
+		}
+	}
+	return len(sources)
+}
+
 // Summary is one line for a report: what was dropped and who scanned this boot, and who is
 // held now.
 func Summary(counters map[string]Counter, events []Event, blocked []Blocked) string {
 	dropped := counters["dropped"].Packets + counters["invalid"].Packets
-	scans := map[netip.Addr]bool{}
-	for _, e := range events {
-		if e.Scan && e.Source.IsValid() {
-			scans[e.Source] = true
-		}
-	}
-	s := fmt.Sprintf("%d packets dropped, %d scans this boot", dropped, len(scans))
+	s := fmt.Sprintf("%d packets dropped, %d scans this boot", dropped, Scans(events))
 	if len(blocked) > 0 {
 		var addrs []string
 		for _, b := range blocked {

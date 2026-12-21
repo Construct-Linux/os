@@ -82,11 +82,11 @@ func link(t *testing.T, target, path string) {
 }
 
 // commands answers systemctl and journalctl as a boot with one failed unit and twelve errors.
-func commands(_ context.Context, name string, _ ...string) ([]byte, error) {
-	switch name {
-	case "systemctl":
+func commands(_ context.Context, name string, args ...string) ([]byte, error) {
+	switch {
+	case name == "systemctl" && slices.Contains(args, "--failed"):
 		return []byte("fwupd-refresh.service loaded failed failed Refresh fwupd metadata\n"), nil
-	case "journalctl":
+	case name == "journalctl":
 		var b strings.Builder
 		for i := 1; i <= 12; i++ {
 			fmt.Fprintf(&b, "Oct 04 10:00:%02d construct kernel: error %d\n", i, i)

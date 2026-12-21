@@ -267,22 +267,30 @@ func gpus(root string) []string {
 	return out
 }
 
-// firewallFact is what the firewall dropped and who scanned this boot, from its counters and
-// the kernel's journal (internal/firewall): unknown where nft or the journal cannot be read.
+// firewallFact is the firewall's line (internal/firewall): off unless nftables.service loaded it,
+// and who scanned this boot, from the kernel's journal, which a person in wheel reads too. What it
+// dropped is in its counters, which nft lists for root alone (CAP_NET_ADMIN): a person's report
+// says so, and nft is not run for them, whose refusal would land on their terminal.
 func firewallFact(ctx context.Context, run runner, admin bool) string {
-	table, err := run(ctx, "nft", "-j", "list", "table", "inet", "construct")
+	state, err := run(ctx, "systemctl", "show", "--property=ActiveState", "--value", "nftables.service")
 	if err != nil {
 		return ""
 	}
-	counters, err := firewall.ParseCounters(table)
+	if s := strings.TrimSpace(string(state)); s != "active" {
+		return "off: nftables.service is " + s
+	}
+	events, err := firewall.Log(ctx)
 	if err != nil {
 		return ""
 	}
-	log, err := run(ctx, "journalctl", "-k", "-b", "-q", "--no-pager", "-o", "short-iso", "-g", firewall.Prefix)
+	if !admin {
+		return fmt.Sprintf("on, %d scans this boot (what it dropped is root's to read: sudo construct report)", firewall.Scans(events))
+	}
+	counters, err := firewall.Counters(ctx)
 	if err != nil {
 		return ""
 	}
-	return firewall.Summary(counters, firewall.ParseLog(bytes.NewReader(log)), nil)
+	return firewall.Summary(counters, events, nil)
 }
 
 // failedUnits are the units systemd lists as failed, or "none".
