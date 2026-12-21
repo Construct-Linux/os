@@ -163,6 +163,33 @@ func TestCompareNeedle(t *testing.T) {
 	}
 }
 
+// A run compares some 63 views at 2880x1800 one after another while the next view waits:
+// comparing one allocates for its files and specs, never for each of its pixels, which cost five
+// million allocations a view.
+func TestCompareAllocatesNoPixel(t *testing.T) {
+	const w, h = 320, 200
+	dir := t.TempDir()
+	img := solid(w, h, tG)
+	fill(img, pixels.Rect{X: 40, Y: 40, W: 100, H: 60}, tAccent)
+	ref, shot, diff := filepath.Join(dir, "ref.png"), filepath.Join(dir, "shot.png"), filepath.Join(dir, "diff.png")
+	if pixels.WritePNG(ref, img) != nil || pixels.WritePNG(shot, img) != nil {
+		t.Fatal("writing the views")
+	}
+	spec := tSpec(true, []Rect{{X: 0, Y: 0, W: 30, H: 20, Why: "a clock face"}}, nil)
+	spec.Screen = Screen{W: w, H: h, Scale: 1, StageW: w, StageH: h}
+	writeSpec(t, filepath.Join(dir, "ref.json"), spec)
+	spec.Approved = nil
+	writeSpec(t, filepath.Join(dir, "shot.json"), spec)
+	allocs := testing.AllocsPerRun(3, func() {
+		if _, err := Compare(ref, shot, filepath.Join(dir, "ref.json"), diff); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if allocs >= w*h/100 {
+		t.Errorf("comparing a %dx%d view allocated %.0f times", w, h, allocs)
+	}
+}
+
 // A spec says what its view is, every field of it; a needle also how it was approved, and a share
 // only when it replaced one.
 func TestSpecValidate(t *testing.T) {
