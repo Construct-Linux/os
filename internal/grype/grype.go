@@ -44,6 +44,25 @@ type Report struct {
 	IgnoredMatches []Match `json:"ignoredMatches"`
 }
 
+// Verdicts are a report's matches by what is to be done about each: Fixed, a version fixes it;
+// Unfixed, nobody has fixed it yet; Kept, a rule of build/grype.yaml keeps it although a fix
+// exists.
+type Verdicts struct{ Fixed, Unfixed, Kept []Match }
+
+// Verdicts is where a match's verdict is decided, for the scan report, the release notes and the
+// weekly watch alike: a match Grype ignored is one nobody has fixed yet, unless a rule keeps it.
+func (r Report) Verdicts() Verdicts {
+	v := Verdicts{Fixed: r.Matches}
+	for _, m := range r.IgnoredMatches {
+		if m.Kept() != "" {
+			v.Kept = append(v.Kept, m)
+		} else {
+			v.Unfixed = append(v.Unfixed, m)
+		}
+	}
+	return v
+}
+
 // EPSS is the likelihood m is exploited in the next 30 days, 0 when Grype does not know it.
 func (m Match) EPSS() float64 {
 	if len(m.Vulnerability.EPSS) == 0 {

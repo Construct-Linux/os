@@ -55,22 +55,9 @@ func scanReport(args []string) error {
 func writeScanReport(w io.Writer, g grype.Report, ours map[string]bool) {
 	fmt.Fprintln(w, "# Vulnerabilities in the image")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "| severity | a version fixes it | nobody has yet | kept by build/grype.yaml |")
-	fmt.Fprintln(w, "|---|---:|---:|---:|")
-	// What a rule of build/grype.yaml keeps is apart from what nobody has fixed: a fix exists,
-	// in a library a third party's binary embeds, and the rule says why it is kept.
-	var unfixed, kept []grype.Match
-	for _, m := range g.IgnoredMatches {
-		if m.Kept() != "" {
-			kept = append(kept, m)
-		} else {
-			unfixed = append(unfixed, m)
-		}
-	}
-	fixed, unfixedBy, keptBy := bySeverity(g.Matches), bySeverity(unfixed), bySeverity(kept)
-	for _, s := range severities {
-		fmt.Fprintf(w, "| %s | %d | %d | %d |\n", s, len(fixed[s]), len(unfixedBy[s]), len(keptBy[s]))
-	}
+	v := g.Verdicts()
+	writeCounts(w, v)
+	fixed, unfixedBy, keptBy := bySeverity(v.Fixed), bySeverity(v.Unfixed), bySeverity(v.Kept)
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "A Critical or High that a version fixes fails `task scan`: a Wolfi package's by rebuilding the root, a recipe's by updating it.")
 	for _, part := range []struct {
@@ -107,6 +94,18 @@ func writeScanReport(w io.Writer, g grype.Report, ours map[string]bool) {
 				fmt.Fprintf(w, "| %s | %s | %s | %s | %s | %s |\n", m.Vulnerability.ID, m.Artifact.Name, m.Artifact.Version, fixedIn, from, epss)
 			}
 		}
+	}
+}
+
+// writeCounts is the table of how many of each severity a version fixes, nobody has fixed yet,
+// and a rule of build/grype.yaml keeps - a fix exists, in a library a third party's binary embeds,
+// and the rule says why: the scan report's and the release notes' alike.
+func writeCounts(w io.Writer, v grype.Verdicts) {
+	fixed, unfixed, kept := bySeverity(v.Fixed), bySeverity(v.Unfixed), bySeverity(v.Kept)
+	fmt.Fprintln(w, "| severity | a version fixes it | nobody has yet | kept by build/grype.yaml |")
+	fmt.Fprintln(w, "|---|---:|---:|---:|")
+	for _, s := range severities {
+		fmt.Fprintf(w, "| %s | %d | %d | %d |\n", s, len(fixed[s]), len(unfixed[s]), len(kept[s]))
 	}
 }
 

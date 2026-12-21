@@ -46,13 +46,8 @@ func securityFindings(r grype.Report, release string, ours map[string]bool) []fi
 	byPackage := map[string][]grype.Match{}
 	// What a rule of build/grype.yaml keeps is an issue too: the rule is dropped when a release
 	// of the binary's vendor carries the fix, and the issue is where that is waited for.
-	matches := slices.Clone(r.Matches)
-	for _, m := range r.IgnoredMatches {
-		if m.Kept() != "" {
-			matches = append(matches, m)
-		}
-	}
-	for _, m := range matches {
+	v := r.Verdicts()
+	for _, m := range slices.Concat(v.Fixed, v.Kept) {
 		s := m.Vulnerability.Severity
 		if (s != "Critical" && s != "High") || len(m.Vulnerability.Fix.Versions) == 0 {
 			continue

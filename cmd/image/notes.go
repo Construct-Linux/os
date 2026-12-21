@@ -252,14 +252,11 @@ func writeNotes(w io.Writer, in notesInput) {
 	if in.Grype != nil {
 		fmt.Fprintln(w, "## Security")
 		fmt.Fprintln(w)
-		fixed, unfixed := bySeverity(in.Grype.Matches), bySeverity(in.Grype.IgnoredMatches)
+		v := in.Grype.Verdicts()
+		fixed := bySeverity(v.Fixed)
 		fmt.Fprintln(w, "Grype over the release's root, on the day it was built:")
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, "| severity | a version fixes it | nobody has yet |")
-		fmt.Fprintln(w, "|---|---:|---:|")
-		for _, s := range severities {
-			fmt.Fprintf(w, "| %s | %d | %d |\n", s, len(fixed[s]), len(unfixed[s]))
-		}
+		writeCounts(w, v)
 		fmt.Fprintln(w)
 		var urgent []grype.Match
 		for _, s := range []string{"Critical", "High"} {
