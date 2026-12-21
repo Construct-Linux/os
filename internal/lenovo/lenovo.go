@@ -147,7 +147,13 @@ func ParsePackage(b []byte, url string) (Package, error) {
 		if p.Installer.Name != "" {
 			return Package{}, fmt.Errorf("%s: two installers, %s and %s", path.Base(url), p.Installer.Name, f.Name)
 		}
-		p.Installer = File{strings.TrimSpace(f.Name), size, strings.ToLower(f.CRC)}
+		// The name is the installer's file in the download directory, written as root, and the
+		// last element of its URL: one file's, never a path.
+		name := strings.TrimSpace(f.Name)
+		if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
+			return Package{}, fmt.Errorf("%s: an installer named %q, which is not one file's name", path.Base(url), name)
+		}
+		p.Installer = File{name, size, strings.ToLower(f.CRC)}
 	}
 	if p.Installer.Name == "" {
 		return Package{}, fmt.Errorf("%s: no installer", path.Base(url))
