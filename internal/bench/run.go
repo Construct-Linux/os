@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/Construct-Linux/os/internal/fsx"
 	"github.com/Construct-Linux/os/internal/program"
 )
 
@@ -144,14 +145,14 @@ func zramEmpty() error {
 	const disksize, reset = "/sys/block/zram0/disksize", "/sys/block/zram0/reset"
 	for try := 0; try < 10; try++ {
 		for i := 0; i < 10; i++ {
-			if strings.TrimSpace(readSys(disksize)) == "0" {
+			if fsx.ReadValue(disksize) == "0" {
 				return nil
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
 		_ = os.WriteFile(reset, []byte("1"), 0o200)
 	}
-	return fmt.Errorf("zram0 kept its %s bytes after it was stopped and reset", strings.TrimSpace(readSys(disksize)))
+	return fmt.Errorf("zram0 kept its %s bytes after it was stopped and reset", fsx.ReadValue(disksize))
 }
 
 // ZramOn says whether swap is zram's now.
@@ -205,10 +206,4 @@ func vmstat(key string) (uint64, error) {
 		}
 	}
 	return 0, fmt.Errorf("/proc/vmstat has no %s", key)
-}
-
-// readSys is a sysfs file's contents, or "" when it cannot be read.
-func readSys(path string) string {
-	b, _ := os.ReadFile(path)
-	return string(b)
 }

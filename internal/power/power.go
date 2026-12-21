@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Construct-Linux/os/internal/fsx"
 )
 
 // Snapshot is the machine at one moment.
@@ -61,14 +63,14 @@ func (s Sysfs) Snapshot() (Snapshot, error) {
 	}
 	for _, e := range supplies {
 		dir := s.path(filepath.Join("sys/class/power_supply", e.Name()))
-		switch read(dir, "type") {
+		switch fsx.ReadValue(dir, "type") {
 		case "Mains", "USB":
-			if read(dir, "online") == "1" {
+			if fsx.ReadValue(dir, "online") == "1" {
 				snap.OnBattery = false
 			}
 		case "Battery":
 			// A wireless mouse's or a keyboard's battery is a power supply too: scope Device.
-			if read(dir, "scope") == "Device" {
+			if fsx.ReadValue(dir, "scope") == "Device" {
 				continue
 			}
 			snap.Batteries++
@@ -80,7 +82,7 @@ func (s Sysfs) Snapshot() (Snapshot, error) {
 			}
 			snap.EnergyWh += now
 			snap.FullWh += full
-			if read(dir, "status") == "Discharging" {
+			if fsx.ReadValue(dir, "status") == "Discharging" {
 				w := micro(dir, "power_now")
 				if w == 0 {
 					w = micro(dir, "current_now") * volts
@@ -103,9 +105,9 @@ func (s Sysfs) Snapshot() (Snapshot, error) {
 			snap.PackageMaxJ = micro(rapl, "max_energy_range_uj")
 		}
 	}
-	us, _ := strconv.ParseInt(read(s.path("sys/power/suspend_stats"), "total_hw_sleep"), 10, 64)
+	us, _ := strconv.ParseInt(fsx.ReadValue(s.path("sys/power/suspend_stats"), "total_hw_sleep"), 10, 64)
 	snap.HWSleep = time.Duration(us) * time.Microsecond
-	snap.Suspends, _ = strconv.Atoi(read(s.path("sys/power/suspend_stats"), "success"))
+	snap.Suspends, _ = strconv.Atoi(fsx.ReadValue(s.path("sys/power/suspend_stats"), "success"))
 	return snap, nil
 }
 
@@ -143,12 +145,12 @@ func (s Sysfs) Batteries() []Battery {
 	var out []Battery
 	for _, e := range supplies {
 		dir := s.path(filepath.Join("sys/class/power_supply", e.Name()))
-		if read(dir, "type") != "Battery" || read(dir, "scope") == "Device" {
+		if fsx.ReadValue(dir, "type") != "Battery" || fsx.ReadValue(dir, "scope") == "Device" {
 			continue
 		}
-		b := Battery{Name: e.Name(), Status: read(dir, "status")}
-		b.Capacity, _ = strconv.Atoi(read(dir, "capacity"))
-		b.Cycles, _ = strconv.Atoi(read(dir, "cycle_count"))
+		b := Battery{Name: e.Name(), Status: fsx.ReadValue(dir, "status")}
+		b.Capacity, _ = strconv.Atoi(fsx.ReadValue(dir, "capacity"))
+		b.Cycles, _ = strconv.Atoi(fsx.ReadValue(dir, "cycle_count"))
 		full, design := micro(dir, "energy_full"), micro(dir, "energy_full_design")
 		if full == 0 {
 			// Batteries that count charge instead of energy.
@@ -221,17 +223,9 @@ func (s Sleep) LowPowerPercent() float64 {
 	return 100 * s.HWSleep.Seconds() / s.Slept.Seconds()
 }
 
-func read(dir, name string) string {
-	b, err := os.ReadFile(filepath.Join(dir, name))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(b))
-}
-
 // micro reads a value the kernel gives in millionths (µWh, µW, µV, µJ) as units.
 func micro(dir, name string) float64 {
-	v, err := strconv.ParseFloat(read(dir, name), 64)
+	v, err := strconv.ParseFloat(fsx.ReadValue(dir, name), 64)
 	if err != nil {
 		return 0
 	}

@@ -1,12 +1,24 @@
 // Package fsx writes files that a power cut leaves whole: the machine's records - a person's
 // account, their security keys, a laptop's firmware - are read at the next boot, and a file cut
-// half way through it is worse than the one it replaced.
+// half way through it is worse than the one it replaced. It reads the one value a kernel's file
+// holds.
 package fsx
 
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
+
+// ReadValue is the value a /sys or /proc file holds, at elem joined: its contents without the
+// space and newline around them, or "" when it cannot be read, as a value the kernel does not give.
+func ReadValue(elem ...string) string {
+	b, err := os.ReadFile(filepath.Join(elem...))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
 
 // WriteFile replaces path with b, mode mode, so that whatever happens a reader finds the old file
 // or the new one: written beside it, synced, renamed over it, and its directory synced so the

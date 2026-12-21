@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/Construct-Linux/os/internal/fsx"
 )
 
 // DriverlessPCI are the devices lspci -nnk lists with no "Kernel driver in use" line: hardware
@@ -147,16 +148,11 @@ func Displays() []byte {
 	conns, _ := filepath.Glob("/sys/class/drm/card*-*")
 	var b bytes.Buffer
 	for _, c := range conns {
-		modes := strings.Fields(text(filepath.Join(c, "modes")))
-		fmt.Fprintf(&b, "%s: %s, %d modes %s\n", filepath.Base(c), strings.TrimSpace(text(filepath.Join(c, "status"))),
+		modes := strings.Fields(fsx.ReadValue(c, "modes"))
+		fmt.Fprintf(&b, "%s: %s, %d modes %s\n", filepath.Base(c), fsx.ReadValue(c, "status"),
 			len(modes), strings.Join(modes[:min(3, len(modes))], " "))
 	}
 	return b.Bytes()
-}
-
-func text(path string) string {
-	b, _ := os.ReadFile(path)
-	return string(b)
 }
 
 // cut is s on one line, cut to n characters: a journal message in a person's language has letters

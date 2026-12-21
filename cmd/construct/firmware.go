@@ -224,9 +224,9 @@ func restartNote(out io.Writer, hub bool) {
 	}
 }
 
+// dmi is one of the machine's DMI fields, as its firmware gives it.
 func dmi(field string) string {
-	b, _ := os.ReadFile(filepath.Join("/sys/class/dmi/id", field))
-	return strings.TrimSpace(string(b))
+	return fsx.ReadValue("/sys/class/dmi/id", field)
 }
 
 // sensorHubName is the name the sensor hub driver asks for first on this machine: its generation
@@ -288,18 +288,10 @@ func pciDevices(sysRoot string) []string {
 	return devs
 }
 
-func sysValue(dev, file string) string {
-	b, err := os.ReadFile(filepath.Join(dev, file))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(b))
-}
-
 // isSoundDevice is true of a PCI device of class 04, multimedia: 0401 audio, 0403 HD Audio and
 // the DSPs behind it.
 func isSoundDevice(dev string) bool {
-	return strings.HasPrefix(sysValue(dev, "class"), "0x04")
+	return strings.HasPrefix(fsx.ReadValue(dev, "class"), "0x04")
 }
 
 // isSensorHub is true of the PCI device the sensor hub's driver is bound to.
@@ -316,7 +308,7 @@ func firmwareDevices(sysRoot string) []string {
 		if !isSensorHub(dev) && !isSoundDevice(dev) {
 			continue
 		}
-		vendor, device := sysValue(dev, "vendor"), sysValue(dev, "device")
+		vendor, device := fsx.ReadValue(dev, "vendor"), fsx.ReadValue(dev, "device")
 		if len(vendor) != 6 || len(device) != 6 {
 			continue
 		}
@@ -333,7 +325,7 @@ func soundSSID(sysRoot string) (string, error) {
 		if !isSoundDevice(dev) {
 			continue
 		}
-		vendor, device := sysValue(dev, "subsystem_vendor"), sysValue(dev, "subsystem_device")
+		vendor, device := fsx.ReadValue(dev, "subsystem_vendor"), fsx.ReadValue(dev, "subsystem_device")
 		if len(vendor) != 6 || len(device) != 6 || vendor == "0x0000" {
 			continue
 		}
