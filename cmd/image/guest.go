@@ -65,7 +65,7 @@ func (g *guest) run(script string, stdin string) (string, error) {
 		// A connection that never reached the guest's shell ran nothing, and is tried again: a
 		// busy guest's sshd can take longer than ConnectTimeout to send its banner - on the release
 		// builder one did, during the type matrix, and failed a release on a check that never ran.
-		if err == nil || !notConnected(stderr) || try == connectTries {
+		if err == nil || !notConnected(err, stderr) || try == connectTries {
 			if err != nil {
 				err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr))
 			}
@@ -105,8 +105,14 @@ func (g *guest) ssh(script, stdin string) (string, string, error) {
 }
 
 // notConnected says ssh failed before the guest ran anything: no banner, no connection. A command
-// that ran and failed, or a connection that dropped while it ran, is not this.
-func notConnected(stderr string) bool {
+// that ran and failed, or a connection that dropped while it ran, is not this. ssh's stderr is the
+// command's too, and a curl prints "Connection refused" as ssh does, so the words count only when
+// ssh exited 255, its own failure; a command that ran exits with its own status.
+func notConnected(err error, stderr string) bool {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 255 {
+		return false
+	}
 	return strings.Contains(stderr, "during banner exchange") || strings.Contains(stderr, "Connection refused") ||
 		strings.Contains(stderr, "connect to host") && strings.Contains(stderr, "timed out")
 }

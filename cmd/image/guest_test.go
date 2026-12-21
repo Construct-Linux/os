@@ -12,9 +12,10 @@ import (
 	"time"
 )
 
-// ssh's own words for a connection that never reached the guest are retried; a command that
-// failed, or a connection lost while one ran, is not.
+// ssh's own words, as it exits 255, for a connection that never reached the guest are retried; a
+// connection lost while a command ran is not. A command's own status is TestACommandThatRanRunsOnce's.
 func TestNotConnected(t *testing.T) {
+	ssh := exec.Command("sh", "-c", "exit 255").Run()
 	for stderr, want := range map[string]bool{
 		"Connection timed out during banner exchange\r\nConnection to UNKNOWN port 0 timed out":                                    true,
 		"kex_exchange_identification: read: Connection reset by peer\r\nConnection reset by UNKNOWN port 0 during banner exchange": true,
@@ -24,7 +25,7 @@ func TestNotConnected(t *testing.T) {
 		"cat: /run/user/1000/construct-test/keyd.txt: No such file or directory":                                                   false,
 		"": false,
 	} {
-		if got := notConnected(stderr); got != want {
+		if got := notConnected(ssh, stderr); got != want {
 			t.Errorf("notConnected(%q) = %v, want %v", stderr, got, want)
 		}
 	}
