@@ -56,7 +56,7 @@ type verdict struct {
 }
 
 // fileHarness brings the issues of the harness's tests to what the runs found: a test that failed
-// opens its issue, or comments on the open one; a test that passed closes its open issue, naming
+// opens its issue, or comments on the open one, unless a person closed it as not planned; a test that passed closes its open issue, naming
 // the commit. A test no run reached - its task did not start, or stopped before it - is left as it
 // is, and so is the open issue of a check a report no longer has.
 func fileHarness(ctx context.Context, gh GitHub, runs []harnessRun, at checkRun, out io.Writer) error {
@@ -64,7 +64,7 @@ func fileHarness(ctx context.Context, gh GitHub, runs []harnessRun, at checkRun,
 	if err != nil {
 		return err
 	}
-	open, _ := byKey(issues)
+	open, closed := byKey(issues)
 	var errs []error
 	for _, run := range runs {
 		if run.checks == nil {
@@ -79,7 +79,7 @@ func fileHarness(ctx context.Context, gh GitHub, runs []harnessRun, at checkRun,
 			fmt.Fprintf(out, "%s: %d of %d checks failed\n", run.task, failed, len(run.checks))
 		}
 		for _, v := range verdicts(run, at, open) {
-			if err := fileVerdict(ctx, gh, v, open); err != nil {
+			if err := fileVerdict(ctx, gh, v, open, closed, out); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", v.key, err))
 			}
 		}
@@ -87,15 +87,13 @@ func fileHarness(ctx context.Context, gh GitHub, runs []harnessRun, at checkRun,
 	return errors.Join(errs...)
 }
 
-func fileVerdict(ctx context.Context, gh GitHub, v verdict, open map[string]Issue) error {
+func fileVerdict(ctx context.Context, gh GitHub, v verdict, open, closed map[string]Issue, out io.Writer) error {
 	i, isOpen := open[v.key]
 	switch {
 	case v.failed && isOpen:
 		return gh.Comment(ctx, i.Number, v.text)
 	case v.failed:
-		body := v.text + "\n\nA later release:check that passes it closes this issue.\n\n" + marker(v.key) + "\n"
-		_, err := gh.CreateIssue(ctx, v.title, body, harnessLabels)
-		return err
+		return create(ctx, gh, closed, v.key, v.title, v.text+"\n\nA later release:check that passes it closes this issue.", harnessLabels, out)
 	case isOpen:
 		return gh.CloseIssue(ctx, i.Number, v.text)
 	}

@@ -108,7 +108,7 @@ func byKey(issues []Issue) (open, closed map[string]Issue) {
 
 // file opens f's issue, or updates the open one when it says something else.
 func file(ctx context.Context, gh GitHub, f finding, open, closed map[string]Issue, out io.Writer) error {
-	body := strings.TrimRight(f.body, "\n") + "\n\n" + marker(f.key) + "\n"
+	body := marked(f.body, f.key)
 	if i, ok := open[f.key]; ok {
 		// The labels a person added stay; a severity the finding no longer has goes, or a High
 		// that became Critical would carry both.
@@ -126,11 +126,22 @@ func file(ctx context.Context, gh GitHub, f finding, open, closed map[string]Iss
 		}
 		return gh.UpdateIssue(ctx, i.Number, f.title, body, labels)
 	}
-	if i, ok := closed[f.key]; ok && i.NotPlanned {
-		fmt.Fprintf(out, "  #%d %s: closed as not planned, not opened again\n", i.Number, f.title)
+	return create(ctx, gh, closed, f.key, f.title, f.body, f.labels, out)
+}
+
+func marked(body, key string) string {
+	return strings.TrimRight(body, "\n") + "\n\n" + marker(key) + "\n"
+}
+
+// create opens key's issue, for watch run's findings and the harness's checks alike, unless a
+// person closed its last one as not planned: a wontfix or a known flake stays quiet until a
+// person reopens it.
+func create(ctx context.Context, gh GitHub, closed map[string]Issue, key, title, body string, labels []string, out io.Writer) error {
+	if i, ok := closed[key]; ok && i.NotPlanned {
+		fmt.Fprintf(out, "  #%d %s: closed as not planned, not opened again\n", i.Number, title)
 		return nil
 	}
-	_, err := gh.CreateIssue(ctx, f.title, body, f.labels)
+	_, err := gh.CreateIssue(ctx, title, marked(body, key), labels)
 	return err
 }
 
