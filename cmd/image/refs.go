@@ -16,7 +16,8 @@ import (
 
 // refs checks that what the baked root's configuration names exists in it: the units it runs
 // (enabled, or started by the bus) and the programs, units, users and groups they name; the PAM
-// files and modules a PAM file includes; the users and groups tmpfiles and udev hand files to.
+// files and modules a PAM file includes; the users and groups tmpfiles and udev hand files to; the
+// libraries its programs and libraries link (checkELF).
 // A package built without its unit, a PAM file in another distribution's dialect, a group nobody
 // declares: each of these booted, logged nothing at error level, and broke something - Bluetooth,
 // polkit, sshd's keys - until a person noticed. The check makes the build notice.
@@ -30,6 +31,7 @@ func refs(root string) []string {
 	r.shells()
 	r.cups()
 	r.tmpfilesOverrides()
+	r.libraries()
 	sort.Strings(r.problems)
 	return slices.Compact(r.problems)
 }
@@ -403,6 +405,15 @@ func (r *refChecker) tmpfilesOverrides() {
 			r.fail("etc/tmpfiles.d/%s no longer matches the package's usr/lib/tmpfiles.d/%s", filepath.Base(f), filepath.Base(f))
 		}
 	}
+}
+
+// libraries checks that the loader finds every library the root's ELF files link.
+func (r *refChecker) libraries() {
+	problems, err := checkELF(dirLayer{dir: r.root})
+	if err != nil {
+		r.fail("the root's ELF files: %v", err)
+	}
+	r.problems = append(r.problems, problems...)
 }
 
 // cups checks the users and groups CUPS's configuration names: cupsd refuses to start on a

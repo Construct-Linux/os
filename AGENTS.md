@@ -169,8 +169,8 @@ falling back from a release that does not come up.
   is not on GitHub yet, so start from the newest published recipe and upstream's tag.
 - melange derives **no dependency from an unversioned soname** and **no provides for libraries in
   private directories**; declare both by hand. Wolfi ships some pkg-config names it does not
-  provide; rewrite the `.pc` or write the dependencies out. `image check` fails any ELF whose
-  libraries the root lacks.
+  provide; rewrite the `.pc` or write the dependencies out. Bake refuses a root with an ELF whose
+  libraries the loader would not find in it (`checkELF`), on every disk.
 - A Wolfi package that is stale, broken or built without what the desktop needs is a recipe here,
   with the reason in its comments, not a workaround in the image.
 - **A fork follows its upstream through `task fork:sync`, `fork:check` and `fork:pin`** (cmd/fork):
@@ -211,7 +211,7 @@ the change when one applies.
 | changed | run | and look at |
 |---|---|---|
 | Go | `task check` (what CI runs on a pull request) | a test for the behaviour, not for the lines |
-| a recipe | `task build -- <name>`, `task lock` (which builds both roots), `task disk -- -test && go run ./cmd/image check` | the package's files, `.PKGINFO` depends/provides, and the lock's diff: the recipe's package and nothing of Wolfi's |
+| a recipe | `task build -- <name>`, `task lock` (which builds both roots), `task disk -- -test` | the package's files, `.PKGINFO` depends/provides, and the lock's diff: the recipe's package and nothing of Wolfi's |
 | an affected image or package behaviour | `task test` (ext4 disk, kernel given directly) | the report and relevant screenshots in `_output/test`: a PASS means a window opened, not that it looks right |
 | a shell extension, or the shell itself | `task test` | `shell-startup.txt` (the session's shell from its unit to the last extension loaded, each extension's own load) and `idle.txt` (the session at rest: CPU, wakeups, what is busy), against the last build's |
 | boot, the initrd, `/var`, `/etc`, units, the read-only root | `task test:usb` (UEFI, a USB stick, the verified root) | the same, on the disk a machine boots, and `boot.txt` against the last build's |

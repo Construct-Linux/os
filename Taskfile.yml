@@ -205,7 +205,6 @@ tasks:
     cmds:
       - task: disk
         vars: {CLI_ARGS: -test}
-      - go run ./cmd/image check
       - go run ./cmd/image test {{.CLI_ARGS}}
 
   boot:

@@ -67,7 +67,7 @@ as a remote. Nothing here pushes: the recipe clones the fork from GitHub, so the
 7. **Stop and say what is left to the person**: the fork's `gnome-51` is not pushed, and the
    recipe builds from GitHub. Give the command (`git -C ../<fork> push origin gnome-51`) and the
    gates that follow it, which this skill does not run on its own: `task build -- <recipe>`,
-   `task lock`, `task disk -- -test && go run ./cmd/image check`, `task test` reading
+   `task lock`, `task disk -- -test`, `task test` reading
    `shell-startup.txt` and `idle.txt` against the last build's, and the screenshots in
    `_output/test` when a stylesheet or an icon changed.
 

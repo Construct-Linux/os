@@ -5,18 +5,18 @@ import (
 	"bufio"
 	"bytes"
 	"debug/elf"
-	"fmt"
 	"io"
 	"path"
+	"sort"
 	"strings"
 )
 
-// checkELF reads a root - the merged one, the initrd's - and reports every ELF whose NEEDED
-// libraries the dynamic loader would not find in it: a package whose dependency was not declared
-// - a provider that publishes no so: names, a library in a private directory - or a library
-// trimmed from the initrd that something there still links, shows up here, not as a crash at
-// boot.
-func checkELF(root layer) error {
+// checkELF reads a root - the baked one, the initrd's - and answers, one line each, the NEEDED
+// libraries of its ELF files that the dynamic loader would not find in it: a package whose
+// dependency was not declared - a provider that publishes no so: names, a library in a private
+// directory - or a library trimmed from the initrd that something there still links, shows up
+// here, not as a crash at boot.
+func checkELF(root layer) ([]string, error) {
 	type obj struct {
 		needed, runpath []string
 	}
@@ -64,7 +64,7 @@ func checkELF(root layer) error {
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	exists := func(name string) bool {
 		for i := 0; i < 16; i++ {
@@ -89,7 +89,7 @@ func checkELF(root layer) error {
 	for _, o := range objs {
 		hosts = append(hosts, o.runpath...)
 	}
-	bad := 0
+	var problems []string
 	for name, o := range objs {
 		dirs := append(append(o.runpath, "/usr/lib", "/lib", "/usr/lib64", "/lib64"), hosts...)
 		// Mozilla's applications load their own directory's libraries first, in the order its
@@ -106,13 +106,10 @@ func checkELF(root layer) error {
 				}
 			}
 			if !found {
-				fmt.Printf("%s: %s not found\n", name, lib)
-				bad++
+				problems = append(problems, name+": "+lib+" not found")
 			}
 		}
 	}
-	if bad > 0 {
-		return fmt.Errorf("%d unresolved libraries", bad)
-	}
-	return nil
+	sort.Strings(problems)
+	return problems, nil
 }

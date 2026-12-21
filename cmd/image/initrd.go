@@ -153,8 +153,12 @@ func buildInitrd(osRelease, dst string) error {
 	if err := dropPackages(stage, initrdDrop); err != nil {
 		return err
 	}
-	if err := checkELF(dirLayer{dir: stage}); err != nil {
+	problems, err := checkELF(dirLayer{dir: stage})
+	if err != nil {
 		return fmt.Errorf("the initrd: %w", err)
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("the initrd links what it does not have:\n  %s", strings.Join(problems, "\n  "))
 	}
 	if err := linkDuplicates(stage); err != nil {
 		return err
