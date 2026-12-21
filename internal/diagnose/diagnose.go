@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -37,12 +38,37 @@ func Command(file string, args ...string) Probe {
 // probeTimeout bounds each probe: fwupd or a sensor that hangs costs one file, not the archive.
 const probeTimeout = time.Minute
 
-// Gather runs each probe, one after the other, and answers their files. A probe that fails keeps
-// what it wrote and says why at its end; the rest go on.
+// parallel is how many probes run at once. Most wait on a daemon (fwupd, systemd) or the journal
+// rather than a CPU, so the archive takes about its slowest probe's time, and a few at a time
+// leave a laptop's desktop answering meanwhile.
+const parallel = 8
+
+// Gather runs the probes, parallel at a time, then each that runs Alone, one after the other, and
+// answers their files. A probe that fails keeps what it wrote and says why at its end; the rest
+// go on.
 func Gather(ctx context.Context, probes []Probe) map[string][]byte {
 	files := make(map[string][]byte, len(probes))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	limit := make(chan struct{}, parallel)
 	for _, p := range probes {
-		files[p.File] = run(ctx, p)
+		if p.Alone {
+			continue
+		}
+		limit <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-limit }()
+			out := run(ctx, p)
+			mu.Lock()
+			files[p.File] = out
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	for _, p := range probes {
+		if p.Alone {
+			files[p.File] = run(ctx, p)
+		}
 	}
 	return files
 }
