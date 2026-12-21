@@ -21,6 +21,7 @@ import (
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
 
 	"github.com/Construct-Linux/os/internal/sign"
+	"github.com/Construct-Linux/os/internal/update"
 )
 
 // A test build is signed with files alone: a release's key (KMS) is refused for it, and taken for
@@ -140,24 +141,29 @@ func TestATestBuildIsNotSignedWithAReleasesKey(t *testing.T) {
 	}
 }
 
-// sign-release holds a release directory to the build it is of: a release's key (KMS) signs its
-// SHA256SUMS only as the release image usb last built, and that no test build. A KMS key refused
-// writes no signature.
+// sign-release holds a release to the build it is of, wherever its directory is: a release's key
+// (KMS) signs its SHA256SUMS only as the release usb-sign wrote for the build image usb staged
+// last, and that no test build. A KMS key refused writes no signature.
 func TestAReleasesKeySignsOnlyTheReleaseLastBuilt(t *testing.T) {
 	const kms = "kms:alias/construct-release"
 	for name, tc := range map[string]struct {
-		b   built
-		dir string
+		b                 built
+		dir, version, why string
 	}{
-		"a test build":            {built{Version: "20261004.1", Release: true, Test: true}, "20261004.1"},
-		"another than last built": {built{Version: "20261004.2", Release: true}, "20261004.1"},
-		"a build's time":          {built{Version: "20261004.150701"}, "20261004.150701"},
+		"a test build":            {built{Version: "20261004.1", Release: true, Test: true}, "release/20261004.1", "20261004.1", "signed with a release's key"},
+		"another than last built": {built{Version: "20261004.2", Release: true}, "release/20261004.1", "20261004.1", "is not the release"},
+		"a build's time":          {built{Version: "20261004.150701"}, "release/20261004.150701", "20261004.150701", "signed with a release's key"},
+		// image usb -version again, baked only: the release beside the stage is an earlier build's,
+		// a test build's of the same version.
+		"an earlier build's": {built{Version: "20261004.1", Release: true}, "release/20261004.1", "20261004.1", "is not the release"},
+		// test:lifecycle copies each test release out of _output/release.
+		"a test build's, copied out": {built{Version: "20261004.1", Release: true, Test: true}, "lifecycle/v1.release", "20261004.1", "signed with a release's key"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			inOutput(t, tc.b)
-			dir := filepath.Join(out, "release", tc.dir)
-			writeFile(t, filepath.Join(dir, "SHA256SUMS"), []byte("sums\n"))
-			if err := signRelease([]string{"-key", kms, "-pubring", "release.pgp", "-dir", dir}); !refusedFor(err, "signed with a release's key") {
+			dir := filepath.Join(out, tc.dir)
+			writeReleaseDir(t, dir, tc.version, testRootHash)
+			if err := signRelease([]string{"-key", kms, "-pubring", "release.pgp", "-dir", dir}); !refusedFor(err, tc.why) {
 				t.Errorf("not refused: %v", err)
 			}
 			if _, err := os.Stat(filepath.Join(dir, "SHA256SUMS.gpg")); err == nil {
@@ -176,6 +182,53 @@ func TestAReleasesKeySignsOnlyTheReleaseLastBuilt(t *testing.T) {
 			t.Errorf("%s with %s: %v", c.dir, c.ref, err)
 		}
 	}
+}
+
+// usb-disk lays the stick from the release usb-sign wrote for the build the stage holds, and no
+// other: the stick boots the stage's root under the partition UUIDs its release names, so the
+// release an earlier build left is refused before anything is laid.
+func TestUSBDiskLaysTheStagedBuildsReleaseAlone(t *testing.T) {
+	for name, version := range map[string]string{
+		"an earlier version's":            "20261004.1",
+		"an earlier build of its version": "20261004.2",
+	} {
+		t.Run(name, func(t *testing.T) {
+			inOutput(t, built{Version: "20261004.2", Release: true, RootHash: testRootHash})
+			// Nothing can be laid: systemd-repart is not there to run.
+			t.Setenv("PATH", t.TempDir())
+			dir := releaseDir(version)
+			writeReleaseDir(t, dir, version, otherRootHash)
+			writeFile(t, filepath.Join(dir, update.SignatureFile), []byte("signature"))
+			if err := usbDisk(nil); !refusedFor(err, "is not the release") {
+				t.Errorf("not refused: %v", err)
+			}
+		})
+	}
+}
+
+// Root hashes of two builds: the halves of each are its partitions' UUIDs, which differ.
+var (
+	testRootHash  = strings.Repeat("ab", 16) + strings.Repeat("cd", 16)
+	otherRootHash = strings.Repeat("12", 16) + strings.Repeat("34", 16)
+)
+
+// writeReleaseDir lays a release of version and root hash rh in dir as usb-sign does, its files
+// stand-ins, and answers its SHA256SUMS.
+func writeReleaseDir(t *testing.T, dir, version, rh string) []byte {
+	t.Helper()
+	root, verity := update.SlotUUIDs(rh)
+	rootFile, verityFile, uki := update.Names(version, root, verity)
+	for _, f := range []string{rootFile, verityFile, uki} {
+		writeFile(t, filepath.Join(dir, f), []byte(f))
+	}
+	if err := update.WriteSums(dir); err != nil {
+		t.Fatal(err)
+	}
+	sums, err := os.ReadFile(filepath.Join(dir, update.SumsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sums
 }
 
 // sign-pcr takes the PCR key as RSA alone: an Ed25519 key is refused before anything is signed.
