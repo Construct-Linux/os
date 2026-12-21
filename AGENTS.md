@@ -188,8 +188,11 @@ falling back from a release that does not come up.
   (`.claude/skills/fork-merge`). The weekly `watch` files a fork behind its upstream; the weekly
   `forks` workflow merges the clean ones. A fork's branch is pushed by a person: the recipe
   clones it from GitHub.
-- `build/versions.env` pins what every build fetches from outside (the Wolfi base image, the
-  kernel, linux-firmware, microcode, Grype); a bump is checked like any other change.
+- `build/versions.env` pins what every build fetches from outside (the Wolfi base image, melange
+  and the Wolfi repository the recipes build against, the kernel, linux-firmware, microcode,
+  Grype); a bump is checked like any other change. The builder's cache keys each output by the
+  pins its build reads, packages/ by melange's, the Wolfi repository's and `build/x86-64-v3.env`:
+  a bump of one of those builds every recipe again.
 
 ## The kernel and firmware
 

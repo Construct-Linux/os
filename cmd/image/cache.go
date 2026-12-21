@@ -12,8 +12,9 @@ import (
 
 // The release builder's cache (infra's packages bucket): an EC2 machine that starts empty would
 // build every recipe, the kernel with ThinLTO and the harness's QEMU on each release, far past its
-// two hours. packages/ is synced as it is; the others are tarballs named by a hash of what they
-// are built from, so a change to their inputs is a miss and a rebuild, never a stale hit. It goes
+// two hours. packages/ is synced as it is, under a hash of what every recipe's build shares; the
+// others are tarballs named by a hash of what they are built from. A change to their inputs is a
+// miss and a rebuild, never a stale hit. It goes
 // through the AWS CLI, with the credentials and region a person's or the builder's environment
 // gives it.
 
@@ -36,9 +37,10 @@ type cached struct {
 // build's key.
 const pinsFile = "build/versions.env"
 
-// packagesCache is packages/, synced as it is: each apk's name says its recipe's version and
-// epoch, which a change to the recipe raises.
-var packagesCache = cached{name: "packages", named: []string{"recipes"}}
+// packagesCache is packages/. Each apk's name says its recipe's version and epoch, which a change
+// to the recipe raises; what every recipe's build shares - the flags of build/x86-64-v3.env,
+// melange's image and the Wolfi repository it builds against - no name says, so they are its key.
+var packagesCache = cached{name: "packages", inputs: []string{"build/x86-64-v3.env"}, pins: []string{"MELANGE_IMAGE", "WOLFI_REPOSITORY"}, named: []string{"recipes"}}
 
 var cacheable = []cached{
 	{name: "kernel", inputs: []string{"kernel"}, pins: []string{"WOLFI_BASE_IMAGE", "KERNEL_VERSION", "KERNEL_SHA256"},
@@ -122,8 +124,16 @@ func cacheCmd(args []string) error {
 	}
 	pull := args[0] == "pull"
 	s3 := "s3://" + bucket
+	pkgKey, err := cacheKey(packagesCache)
+	if err != nil {
+		return err
+	}
+	// A new key is a place no build has stored yet: pull empties packages/, and every recipe
+	// builds again.
+	packages := fmt.Sprintf("%s/packages/%s/", s3, pkgKey)
+	fmt.Printf("cache: packages %s\n", pkgKey)
 	if pull {
-		if err := run("aws", "s3", "sync", "--only-show-errors", "--delete", s3+"/packages/", "packages/"); err != nil {
+		if err := run("aws", "s3", "sync", "--only-show-errors", "--delete", packages, "packages/"); err != nil {
 			return err
 		}
 	} else {
@@ -140,7 +150,7 @@ func cacheCmd(args []string) error {
 				return fmt.Errorf("cache: %s's inputs have changes git has not committed, which its key would not say:\n%s", c.name, dirty)
 			}
 		}
-		if err := run("aws", "s3", "sync", "--only-show-errors", "--delete", "packages/", s3+"/packages/"); err != nil {
+		if err := run("aws", "s3", "sync", "--only-show-errors", "--delete", "packages/", packages); err != nil {
 			return err
 		}
 	}

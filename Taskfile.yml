@@ -10,9 +10,8 @@ version: "3"
 dotenv: [build/versions.env, .env]
 
 vars:
-  MELANGE: cgr.dev/chainguard/melange@sha256:3285b57ff3d6f241993f181c1cb154a590ec3ade8c3f6d987686b42693d27afe
   APKO: cgr.dev/chainguard/apko@sha256:730ae486fc77b0cc7326cdd66fb2bb3e093f9fd14b101af603fe714786752ab3
-  WOLFI: --repository-append https://packages.wolfi.dev/os --keyring-append https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+  WOLFI: --repository-append {{.WOLFI_REPOSITORY}} --keyring-append {{.WOLFI_REPOSITORY}}/wolfi-signing.rsa.pub
   LOCAL: --repository-append /work/packages --keyring-append /work/melange.rsa.pub
   # The kernel's banner dates it by the last commit, so the same sources make the same kernel.
   KERNEL_ARGS: >-
@@ -42,7 +41,7 @@ tasks:
     desc: "The key that signs packages/, melange.rsa, and its public half melange.rsa.pub, which apk knows the signatures by: a new pair, or the public half of a key that is here (the builder's, from Secrets Manager). Neither is in the repository: a person's builds are signed by their own."
     status: [test -f melange.rsa, test -f melange.rsa.pub]
     cmds:
-      - test -f melange.rsa || docker run --rm -u $(id -u):$(id -g) -v {{.ROOT_DIR}}:/work -w /work {{.MELANGE}} keygen melange.rsa
+      - test -f melange.rsa || docker run --rm -u $(id -u):$(id -g) -v {{.ROOT_DIR}}:/work -w /work {{.MELANGE_IMAGE}} keygen melange.rsa
       - test -f melange.rsa.pub || openssl rsa -in melange.rsa -pubout -out melange.rsa.pub
 
   build:
@@ -60,7 +59,7 @@ tasks:
       # Each build writes its own out-dir, so builds run side by side; only the merge into
       # packages/ takes the lock.
       - >-
-        docker run --rm --privileged -v {{.ROOT_DIR}}:/work -w /work {{.MELANGE}}
+        docker run --rm --privileged -v {{.ROOT_DIR}}:/work -w /work {{.MELANGE_IMAGE}}
         build recipes/{{.NAME}}.yaml --arch x86_64 --runner bubblewrap
         --signing-key melange.rsa {{.WOLFI}} {{.LOCAL}} --env-file build/x86-64-v3.env
         --out-dir .cache/out/{{.NAME}} --apk-cache-dir .cache/apk
@@ -70,7 +69,7 @@ tasks:
       - >-
         flock .cache/packages.lock sh -c '
         cp .cache/out/{{.NAME}}/x86_64/*.apk packages/x86_64/
-        && docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.MELANGE}}
+        && docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.MELANGE_IMAGE}}
         index --signing-key melange.rsa -o packages/x86_64/APKINDEX.new.tar.gz packages/x86_64/*.apk
         && {{.HANDBACK}} packages .cache/out/{{.NAME}} .cache/logs
         && mv packages/x86_64/APKINDEX.new.tar.gz packages/x86_64/APKINDEX.tar.gz'
@@ -587,7 +586,7 @@ tasks:
     cmds:
       - go run ./cmd/image packages prune
       - >-
-        docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.MELANGE}}
+        docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.MELANGE_IMAGE}}
         index --signing-key melange.rsa -o packages/x86_64/APKINDEX.tar.gz packages/x86_64/*.apk
       - '{{.HANDBACK}} packages/x86_64/APKINDEX.tar.gz'
 
@@ -723,7 +722,7 @@ tasks:
         vars: {VERSION: '{{.VERSION}}', CHANNEL: '{{.CHANNEL}}', WITHDRAW: 'true'}
 
   cache:pull:
-    desc: "The builder's cache into this checkout: packages/ as the bucket holds it (what is here and not there goes), the kernel, firmware and QEMU when their inputs' key is there, and the key the packages are signed with, melange.rsa, which replaces this checkout's own. CONSTRUCT_PACKAGES_BUCKET (infra output buckets.packages) and AWS credentials that may read it and construct/melange-key."
+    desc: "The builder's cache into this checkout: packages/ as the bucket holds it for this checkout's build/x86-64-v3.env, melange and Wolfi repository (what is here and not there goes), the kernel, firmware and QEMU when their inputs' key is there, and the key the packages are signed with, melange.rsa, which replaces this checkout's own. CONSTRUCT_PACKAGES_BUCKET (infra output buckets.packages) and AWS credentials that may read it and construct/melange-key."
     requires: {vars: [CONSTRUCT_PACKAGES_BUCKET]}
     cmds:
       # apk trusts packages/ by the key its index is signed with: the cache's packages need the
