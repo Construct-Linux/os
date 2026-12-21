@@ -640,6 +640,45 @@ func TestTheReleaseKeyIsMadeOnceOfAnEd25519Key(t *testing.T) {
 	}
 }
 
+// task keygen:pcr makes the PCR key once: every machine installed from a person's builds has
+// /var sealed in its TPM to policies that key signed, and under another key the next update opens
+// it only with the recovery key. --force refuses to replace a pcr.pem that is there, and says
+// what does; REPLACE_PCR_KEY=true makes another.
+func TestKeygenPCRKeepsThePCRKey(t *testing.T) {
+	for _, p := range []string{"task", "openssl"} {
+		if _, err := exec.LookPath(p); err != nil {
+			t.Skip(p + " is not installed")
+		}
+	}
+	home := filepath.Join(t.TempDir(), "keys")
+	key := filepath.Join(home, "pcr.pem")
+	keygen := func(args ...string) (string, error) {
+		c := exec.Command("task", append([]string{"keygen:pcr", "SIGNING_HOME=" + home}, args...)...)
+		c.Dir = filepath.Join("..", "..")
+		out, err := c.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := keygen(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	first, err := os.ReadFile(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := keygen("--force"); err == nil || !strings.Contains(out, "REPLACE_PCR_KEY=true") {
+		t.Errorf("--force over a PCR key: %v\n%s", err, out)
+	}
+	if b, _ := os.ReadFile(key); !bytes.Equal(b, first) {
+		t.Error("--force replaced the PCR key")
+	}
+	if out, err := keygen("--force", "REPLACE_PCR_KEY=true"); err != nil {
+		t.Fatalf("REPLACE_PCR_KEY=true: %v\n%s", err, out)
+	}
+	if b, _ := os.ReadFile(key); bytes.Equal(b, first) {
+		t.Error("REPLACE_PCR_KEY=true kept the PCR key")
+	}
+}
+
 // check-key fails the build for a release keyring with a key that is not Ed25519.
 func TestCheckKeyRefusesAKeyringThatIsNotEd25519(t *testing.T) {
 	for algo, want := range map[packet.PublicKeyAlgorithm]bool{packet.PubKeyAlgoEdDSA: true, packet.PubKeyAlgoRSA: false} {
