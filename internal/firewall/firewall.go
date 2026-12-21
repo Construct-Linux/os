@@ -357,10 +357,17 @@ func Scans(events []Event) int {
 	return len(sources)
 }
 
+// drops are the counters of the ruleset's rules that drop: what is invalid, what a source held as
+// a scanner sends, the packet that made it one, and the unsolicited rest at the chain's end.
+var drops = []string{"invalid", "scanners", "scanners6", "scans", "scans6", "dropped"}
+
 // Summary is one line for a report: what was dropped and who scanned this boot, and who is
 // held now.
 func Summary(counters map[string]Counter, events []Event, blocked []Blocked) string {
-	dropped := counters["dropped"].Packets + counters["invalid"].Packets
+	var dropped uint64
+	for _, name := range drops {
+		dropped += counters[name].Packets
+	}
 	s := fmt.Sprintf("%d packets dropped, %d scans this boot", dropped, Scans(events))
 	if len(blocked) > 0 {
 		var addrs []string
