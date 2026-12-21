@@ -30,6 +30,26 @@ func TestNotConnected(t *testing.T) {
 	}
 }
 
+// A command that ran in the guest and failed, its own stderr naming a refused connection (a curl,
+// an nc), is not taken for ssh never having connected: it runs once, not three times 15 s apart.
+func TestACommandThatRanRunsOnce(t *testing.T) {
+	bin := t.TempDir()
+	runs := filepath.Join(bin, "runs")
+	// As ssh comes back from a command that ran: its status, 7, not ssh's own 255.
+	script := "#!/bin/sh\necho ran >> " + runs + "\necho 'curl: (7) Failed to connect to 10.0.2.2 port 80 after 0 ms: Connection refused' >&2\nexit 7\n"
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if _, err := (&guest{cid: 1}).run("curl http://10.0.2.2/", ""); err == nil {
+		t.Error("a command that failed answered no error")
+	}
+	b, _ := os.ReadFile(runs)
+	if n := strings.Count(string(b), "ran"); n != 1 {
+		t.Errorf("the guest ran the command %d times; it ran and failed once", n)
+	}
+}
+
 // fakeMachine writes into a directory, put first on PATH by imageCommand, a qemu-system-x86_64
 // that writes its process id where QMP's socket goes and runs, an ssh whose guest answers true and
 // runs anything else until it is killed, and a docker without the harness's image.
