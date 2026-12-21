@@ -20,11 +20,13 @@ import (
 // cached is a build output the cache keeps: what it is built from - paths git tracks, and the
 // pins of build/versions.env its build reads, not the whole file, so that a scanner's or another
 // build's bump does not evict it - and what it is: directories under the repository, with the
-// file its build writes when it is whole, or a Docker image.
+// file its build writes when it is whole, or a Docker image. named are the paths its own files'
+// names say instead of its key: committed before it is stored, like its inputs.
 type cached struct {
 	name   string
 	inputs []string
 	pins   []string
+	named  []string
 	dirs   []string
 	whole  string
 	image  string
@@ -33,6 +35,10 @@ type cached struct {
 // pinsFile is where the pins are; a change to it that touches none of a build's pins keeps the
 // build's key.
 const pinsFile = "build/versions.env"
+
+// packagesCache is packages/, synced as it is: each apk's name says its recipe's version and
+// epoch, which a change to the recipe raises.
+var packagesCache = cached{name: "packages", named: []string{"recipes"}}
 
 var cacheable = []cached{
 	{name: "kernel", inputs: []string{"kernel"}, pins: []string{"WOLFI_BASE_IMAGE", "KERNEL_VERSION", "KERNEL_SHA256"},
@@ -121,11 +127,11 @@ func cacheCmd(args []string) error {
 			return err
 		}
 	} else {
-		// An output is stored under the key of its committed inputs: built from changes not yet
-		// committed (cache:seed from a person's checkout), it would be a hit for sources it was
-		// not built from. Checked before anything is stored.
-		for _, c := range cacheable {
-			inputs := append([]string{pinsFile}, c.inputs...)
+		// An output is stored under the key of its committed inputs, packages/ under its apks'
+		// names: built from changes not yet committed (cache:seed from a person's checkout), it
+		// would be a hit for sources it was not built from. Checked before anything is stored.
+		for _, c := range append([]cached{packagesCache}, cacheable...) {
+			inputs := append(append([]string{pinsFile}, c.inputs...), c.named...)
 			dirty, err := exec.Command("git", append([]string{"status", "--porcelain", "--"}, inputs...)...).Output()
 			if err != nil {
 				return fmt.Errorf("git status %v: %w", inputs, err)
