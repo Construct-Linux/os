@@ -51,6 +51,13 @@ func TestRefsOfAWholeRoot(t *testing.T) {
 		"usr/lib/tmpfiles.d/tmp.conf":   "q /tmp 1777 root root 10d\nq /var/tmp 1777 root root 30d\n",
 		"etc/tmpfiles.d/tmp.conf":       "# kept three days\nq /tmp 1777 root root 3d\nq /var/tmp 1777 root root 30d\n",
 		"usr/lib/udev/rules.d/50.rules": `KERNEL=="tpm[0-9]*", MODE="0660", GROUP="wheel"` + "\n",
+		// The presets enable a unit, an alias and a template the root has; after the catch-all, a
+		// line no unit answers takes no effect, as systemd's own 90-systemd.preset's lines do here.
+		"usr/lib/systemd/system/getty@.service":             "[Service]\nExecStart=-/bin/sh\n",
+		"usr/lib/systemd/system-preset/10-construct.preset": "enable bt.service\nenable dbus-org.bluez.service\nenable getty@.service\ndisable *\nenable after-the-catch-all.service\n",
+		"usr/lib/systemd/system-preset/90-systemd.preset":   "enable systemd-homed.service\n",
+		"usr/lib/systemd/user/pipewire.socket":              "[Socket]\n",
+		"usr/lib/systemd/user-preset/10-construct.preset":   "# the session's\nenable pipewire.socket\ndisable *\n",
 	})
 	elfObject(t, root, "usr/bin/bluetoothctl", true, "", "libc.so.6")
 	elfObject(t, root, "usr/lib/libc.so.6", false, "")
@@ -83,6 +90,10 @@ func TestRefsFindWhatIsMissing(t *testing.T) {
 		// an override that drops what systemd's file still makes.
 		"usr/lib/tmpfiles.d/tmp.conf": "q /tmp 1777 root root 10d\nq /var/tmp 1777 root root 30d\n",
 		"etc/tmpfiles.d/tmp.conf":     "q /tmp 1777 root root 3d\n",
+		// presets that enable a unit no package ships any more: systemctl preset-all passes over
+		// the line, and the service stays off.
+		"usr/lib/systemd/system-preset/10-construct.preset": "enable tailscaled.service\ndisable *\n",
+		"usr/lib/systemd/user-preset/10-construct.preset":   "enable wireplumber.service\ndisable *\n",
 	})
 	// a program whose package did not declare the library it links: the loader refuses to start it.
 	elfObject(t, root, "usr/bin/geoclue-agent", true, "", "libgeoclue-2.so.0")
@@ -101,6 +112,8 @@ func TestRefsFindWhatIsMissing(t *testing.T) {
 		"/bin/bash, a user's shell, is not in the root",
 		"etc/tmpfiles.d/tmp.conf no longer matches the package's usr/lib/tmpfiles.d/tmp.conf",
 		"usr/bin/geoclue-agent: libgeoclue-2.so.0",
+		"usr/lib/systemd/system-preset/10-construct.preset: enables tailscaled.service, which is not in the root",
+		"usr/lib/systemd/user-preset/10-construct.preset: enables wireplumber.service, which is not in the root",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("not found: %q\nin:\n%s", want, got)
