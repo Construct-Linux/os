@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"image/draw"
 	"math"
 	"os"
 	"path/filepath"
@@ -85,29 +84,35 @@ const noisePaletteShare = 0.001
 
 // NoiseOf measures img's noise against the palette's colours, each within tol.
 func NoiseOf(img image.Image, palette []color.NRGBA, tol int) Noise {
-	b := img.Bounds()
-	n := image.NewNRGBA(b)
-	draw.Draw(n, b, img, b.Min, draw.Src)
+	n := pixels.NRGBA(img)
+	b := n.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w == 0 || h == 0 {
 		return Noise{}
 	}
 	// A colour is its RGB alone, as pixels.ChannelDelta compares it: every pixel is counted opaque.
 	px := func(x, y int) color.NRGBA {
-		i := y*n.Stride + x*4
+		i := n.PixOffset(b.Min.X+x, b.Min.Y+y)
 		return color.NRGBA{n.Pix[i], n.Pix[i+1], n.Pix[i+2], 255}
 	}
 	edges := 0
 	hist := map[color.NRGBA]int{}
+	// A screenshot is runs of one colour: counted a run at a time, the map is not the loop's cost.
+	last, run := px(0, 0), 0
 	for y := range h {
 		for x := range w {
 			p := px(x, y)
-			hist[p]++
+			if p != last {
+				hist[last] += run
+				last, run = p, 0
+			}
+			run++
 			if (x+1 < w && pixels.ChannelDelta(p, px(x+1, y)) > ChannelTolerance) || (y+1 < h && pixels.ChannelDelta(p, px(x, y+1)) > ChannelTolerance) {
 				edges++
 			}
 		}
 	}
+	hist[last] += run
 	out := Noise{Edges: float64(edges) / float64(w*h)}
 	seen := map[color.NRGBA]bool{}
 	for _, c := range palette {
@@ -365,15 +370,25 @@ func Compare(ref, shot, specPath, diff string) (float64, error) {
 		return 0, fmt.Errorf("drawn on %+v, the needle on %+v: the screen changed", run.Screen, spec.Screen)
 	}
 	ignore := slices.Concat(spec.Ignore, spec.Actors, run.Actors)
+	na, nb := pixels.NRGBA(a), pixels.NRGBA(b)
 	rb := a.Bounds()
 	out := image.NewNRGBA(rb)
 	compared, differ := 0, 0
+	var across []Rect
 	for y := rb.Min.Y; y < rb.Max.Y; y++ {
+		// Most rows cross no ignored region: only those that do are tested pixel by pixel.
+		across = across[:0]
+		for _, r := range ignore {
+			if y >= r.Y && y < r.Y+r.H {
+				across = append(across, r)
+			}
+		}
 		for x := rb.Min.X; x < rb.Max.X; x++ {
-			ca := pixels.At(a, x, y)
+			i, j, k := na.PixOffset(x, y), nb.PixOffset(x, y), out.PixOffset(x, y)
+			ca := color.NRGBA{na.Pix[i], na.Pix[i+1], na.Pix[i+2], na.Pix[i+3]}
 			skipped := false
-			for _, r := range ignore {
-				if x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H {
+			for _, r := range across {
+				if x >= r.X && x < r.X+r.W {
 					skipped = true
 					break
 				}
@@ -382,16 +397,15 @@ func Compare(ref, shot, specPath, diff string) (float64, error) {
 			dim := color.NRGBA{ca.R / 3, ca.G / 3, ca.B / 3, 255}
 			if skipped {
 				dim.B = 90
-				out.SetNRGBA(x, y, dim)
-				continue
+			} else {
+				compared++
+				cb := color.NRGBA{nb.Pix[j], nb.Pix[j+1], nb.Pix[j+2], nb.Pix[j+3]}
+				if pixels.ChannelDelta(ca, cb) > ChannelTolerance {
+					differ++
+					dim = color.NRGBA{255, 40, 40, 255}
+				}
 			}
-			compared++
-			cb := pixels.At(b, x, y)
-			if pixels.ChannelDelta(ca, cb) > ChannelTolerance {
-				differ++
-				dim = color.NRGBA{255, 40, 40, 255}
-			}
-			out.SetNRGBA(x, y, dim)
+			out.Pix[k], out.Pix[k+1], out.Pix[k+2], out.Pix[k+3] = dim.R, dim.G, dim.B, dim.A
 		}
 	}
 	if err := pixels.WritePNG(diff, out); err != nil {

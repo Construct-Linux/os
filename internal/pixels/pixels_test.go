@@ -68,6 +68,59 @@ func blendAt(img *image.NRGBA, x, y int, c color.NRGBA, a float64) {
 	img.SetNRGBA(x, y, Tint(c, At(img, x, y), a))
 }
 
+// NRGBA is every pixel as At reads it, whatever the image's type: an RGBA one opaque or
+// translucent, gray, paletted, or a part of a larger image. An NRGBA one is not copied.
+func TestNRGBA(t *testing.T) {
+	src := solid(7, 5, tG)
+	for i := range src.Pix {
+		src.Pix[i] = uint8(i * 37)
+	}
+	rgba := image.NewRGBA(src.Rect)
+	gray := image.NewGray(src.Rect)
+	pal := image.NewPaletted(src.Rect, color.Palette{tBlack, tG, tAccent, color.NRGBA{0xFF, 0, 0, 0x80}})
+	for y := range 5 {
+		for x := range 7 {
+			rgba.Set(x, y, src.NRGBAAt(x, y))
+			gray.Set(x, y, src.NRGBAAt(x, y))
+			pal.Set(x, y, src.NRGBAAt(x, y))
+		}
+	}
+	for name, img := range map[string]image.Image{"rgba": rgba, "gray": gray, "paletted": pal,
+		"a part": src.SubImage(image.Rect(2, 1, 6, 4)), "a part of rgba": rgba.SubImage(image.Rect(1, 2, 5, 5))} {
+		n := NRGBA(img)
+		if n.Bounds() != img.Bounds() {
+			t.Errorf("%s: bounds %v, want %v", name, n.Bounds(), img.Bounds())
+		}
+		for y := img.Bounds().Min.Y; y < img.Bounds().Max.Y; y++ {
+			for x := img.Bounds().Min.X; x < img.Bounds().Max.X; x++ {
+				if got, want := n.NRGBAAt(x, y), At(img, x, y); got != want {
+					t.Errorf("%s (%d, %d): %v, At %v", name, x, y, got, want)
+				}
+			}
+		}
+	}
+	if NRGBA(src) != src {
+		t.Error("an NRGBA image was copied")
+	}
+}
+
+// ChannelDelta is the furthest of the three channels, each alone and either way round; alpha is
+// no channel.
+func TestChannelDelta(t *testing.T) {
+	a := color.NRGBA{100, 100, 100, 255}
+	for _, b := range []color.NRGBA{{130, 99, 101, 255}, {70, 99, 101, 0}, {99, 130, 101, 255}, {101, 70, 99, 9}, {101, 99, 130, 255}, {99, 101, 70, 255}} {
+		if d := ChannelDelta(a, b); d != 30 {
+			t.Errorf("%v to %v: %d, want 30", a, b, d)
+		}
+		if d := ChannelDelta(b, a); d != 30 {
+			t.Errorf("%v to %v: %d, want 30", b, a, d)
+		}
+	}
+	if d := ChannelDelta(color.NRGBA{0, 255, 0, 0}, color.NRGBA{255, 0, 255, 255}); d != 255 {
+		t.Errorf("black to white's furthest: %d", d)
+	}
+}
+
 // Contrast is WCAG 2.2's, and a tint is the accent at its alpha over the surface: the figures the
 // brand's palette.py computes.
 func TestContrastAndTint(t *testing.T) {

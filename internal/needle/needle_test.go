@@ -72,6 +72,18 @@ func TestNoiseOf(t *testing.T) {
 	if n := NoiseOf(img, nil, 2); n.PaletteColors != 0 || n.Edges == 0 {
 		t.Errorf("without a palette %+v", n)
 	}
+	// A surface the view ends on, at the least share that counts, counts; a screenshot read as
+	// an *image.RGBA, as a PNG without alpha decodes, is measured as the same pixels.
+	end := solid(100, 100, tG)
+	fill(end, pixels.Rect{X: 90, Y: 99, W: 10, H: 1}, tRing)
+	if n := NoiseOf(end, tPalette, 2); n.PaletteColors != 2 {
+		t.Errorf("the last row's ring: %+v", n)
+	}
+	rgba := image.NewRGBA(img.Bounds())
+	copy(rgba.Pix, img.Pix)
+	if a, b := NoiseOf(rgba, tPalette, 2), NoiseOf(img, tPalette, 2); a != b {
+		t.Errorf("as RGBA %+v, as NRGBA %+v", a, b)
+	}
 }
 
 // A view differs by the share of its compared pixels a theme change moved, not by noise, and
@@ -121,6 +133,13 @@ func TestCompareNeedle(t *testing.T) {
 	writeSpec(t, ignoring, tSpec(true, []Rect{{X: 10, Y: 50, W: 10, H: 10, Why: "a clock face"}}, nil))
 	if share, err := Compare(ref, shot("changed", changed), ignoring, diff); err != nil || share != 0 {
 		t.Errorf("ignored: %v, %v", share, err)
+	}
+	// A region a row or a column short of it leaves that row or column compared.
+	for _, r := range []Rect{{X: 10, Y: 50, W: 10, H: 9, Why: "a row short"}, {X: 10, Y: 50, W: 9, H: 10, Why: "a column short"}} {
+		writeSpec(t, ignoring, tSpec(true, []Rect{r}, nil))
+		if share, err := Compare(ref, shot("changed", changed), ignoring, diff); err != nil || share != 10.0/9910 {
+			t.Errorf("%s: %v, %v", r.Why, share, err)
+		}
 	}
 
 	// A needle drawn on another screen, or one that does not say what it is, is no needle for it.

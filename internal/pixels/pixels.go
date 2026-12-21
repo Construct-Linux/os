@@ -49,6 +49,39 @@ func At(img image.Image, x, y int) color.NRGBA {
 	return color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
 }
 
+// NRGBA is img with every pixel as At reads it, for a loop over a whole screenshot to index
+// instead: At converts through two interfaces and allocates, which costs a 2880x1800 view more
+// than what the loop does with the pixel. An *image.NRGBA is img itself.
+func NRGBA(img image.Image) *image.NRGBA {
+	switch m := img.(type) {
+	case *image.NRGBA:
+		return m
+	case *image.RGBA:
+		// What a PNG without alpha decodes to, and an opaque pixel is the same bytes in both.
+		out := image.NewNRGBA(m.Rect)
+		for y := m.Rect.Min.Y; y < m.Rect.Max.Y; y++ {
+			src := m.Pix[m.PixOffset(m.Rect.Min.X, y):][:4*m.Rect.Dx()]
+			dst := out.Pix[out.PixOffset(m.Rect.Min.X, y):][:len(src)]
+			copy(dst, src)
+			for i := 0; i < len(dst); i += 4 {
+				if dst[i+3] != 255 {
+					c := color.NRGBAModel.Convert(color.RGBA{src[i], src[i+1], src[i+2], src[i+3]}).(color.NRGBA)
+					dst[i], dst[i+1], dst[i+2], dst[i+3] = c.R, c.G, c.B, c.A
+				}
+			}
+		}
+		return out
+	}
+	b := img.Bounds()
+	out := image.NewNRGBA(b)
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			out.SetNRGBA(x, y, At(img, x, y))
+		}
+	}
+	return out
+}
+
 // Near is whether a and b are within tol on every channel.
 func Near(a, b color.NRGBA, tol int) bool { return ChannelDelta(a, b) <= tol }
 
@@ -556,15 +589,8 @@ func FocusDiff(a, b image.Image, r Rect, delta int, accent color.NRGBA, tol int)
 
 // ChannelDelta is how far a and b are apart on their furthest channel.
 func ChannelDelta(a, b color.NRGBA) int {
-	d := 0
-	for _, c := range [][2]uint8{{a.R, b.R}, {a.G, b.G}, {a.B, b.B}} {
-		v := int(c[0]) - int(c[1])
-		if v < 0 {
-			v = -v
-		}
-		d = max(d, v)
-	}
-	return d
+	d := func(x, y uint8) int { return int(max(x, y) - min(x, y)) }
+	return max(d(a.R, b.R), d(a.G, b.G), d(a.B, b.B))
 }
 
 // ParseHex reads #RGB, #RGBA, #RRGGBB or #RRGGBBAA.
