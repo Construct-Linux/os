@@ -302,3 +302,33 @@ func TestForgedSticksAreRefusedForTheirForgery(t *testing.T) {
 		})
 	}
 }
+
+// A lifecycle that stops before its report - here at a release it was not given - leaves nothing
+// of the last run's to read as its own, and keeps the releases task test:lifecycle put beside it.
+func TestLifecycleClearsTheLastRun(t *testing.T) {
+	t.Chdir(t.TempDir())
+	dir := filepath.Join(out, "lifecycle")
+	stale := []string{"report.json", "report.txt", "install.png", "reboot-notice.txt", "stick-update.txt", "units/gdm.service.log", "v1.stick", "nvme.raw"}
+	kept := []string{"v1.raw", "v1.version", "v1.release/SHA256SUMS", "v2-uki.raw"}
+	for _, f := range append(stale, kept...) {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("20261004.1"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := lifecycle(nil); err == nil {
+		t.Fatal("a lifecycle without v2 ran")
+	}
+	for _, f := range stale {
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+			t.Errorf("the last run's %s is still there", f)
+		}
+	}
+	for _, f := range kept {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("the release's %s: %v", f, err)
+		}
+	}
+}
