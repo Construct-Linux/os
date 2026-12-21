@@ -252,3 +252,21 @@ func TestNoAnswerIsNoAbsence(t *testing.T) {
 		}
 	}
 }
+
+// sudo -n asks for the password by refusing with status 1; a sudo that could not run at all, or
+// was not allowed to, did not ask.
+func TestSudoAsksForThePasswordByItsStatus(t *testing.T) {
+	for out, asks := range map[string]bool{
+		"sudo: a password is required\nrc=1\n":  true,
+		"sh: sudo: not found\nrc=127\n":         false,
+		"sh: sudo: Permission denied\nrc=126\n": false,
+		"rc=0\n":                                false,
+	} {
+		newFakeGuest(t, false, [2]string{"sudo -n true", out})
+		r := &report{dir: t.TempDir()}
+		synctest.Test(t, func(t *testing.T) { r.person(&guest{cid: 3}) })
+		if x, ok := checkOf(r, "sudo asks for the password"); !ok || x.ok != asks {
+			t.Errorf("%q: %+v", out, x)
+		}
+	}
+}
