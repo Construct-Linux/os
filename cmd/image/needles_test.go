@@ -2,12 +2,15 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -145,26 +148,6 @@ func TestNoiseCell(t *testing.T) {
 	}
 }
 
-// Up to 20 views are one proposal; more are one per group, in the groups' order.
-func TestProposalBatches(t *testing.T) {
-	few := []lookView{{Name: "a", Group: needle.GroupGTK}, {Name: "b", Group: needle.GroupShell}}
-	if b := proposalBatches(few); len(b) != 1 || b[0].group != "" || len(b[0].views) != 2 {
-		t.Errorf("few: %+v", b)
-	}
-	var many []lookView
-	for i := range 25 {
-		g := needle.GroupApp
-		if i%5 == 0 {
-			g = needle.GroupShell
-		}
-		many = append(many, lookView{Name: fmt.Sprint(i), Group: g})
-	}
-	b := proposalBatches(many)
-	if len(b) != 2 || b[0].group != needle.GroupShell || len(b[0].views) != 5 || b[1].group != needle.GroupApp || len(b[1].views) != 20 {
-		t.Errorf("many: %d batches %+v", len(b), b)
-	}
-}
-
 func tGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	c := exec.Command("git", append([]string{"-C", dir}, args...)...)
@@ -277,10 +260,72 @@ func TestNeedlesProposeStopsClean(t *testing.T) {
 func (n tNeedles) proposals(t *testing.T) []string {
 	t.Helper()
 	b, err := os.ReadFile(n.heads)
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)
 	}
 	return strings.Fields(string(b))
+}
+
+// A proposal holds at most needlesPerProposal views, for a person to review: up to that many are
+// one proposal, whatever their groups; more are one per group, in needle.Groups' order, a group
+// past it in parts.
+func TestNeedlesProposeBatches(t *testing.T) {
+	n := newNeedles(t)
+	from := t.TempDir()
+	// propose proposes a view of each group given, and says what each pull request it opened holds.
+	propose := func(version string, groups ...string) [][]string {
+		t.Helper()
+		l := look{Version: version, OS: "abc"}
+		for i, g := range groups {
+			name := fmt.Sprintf("%s-%02d", g, i)
+			tRunView(t, from, name, g)
+			l.Views = append(l.Views, lookView{Name: name, Group: g, New: true})
+		}
+		writeLook(t, from, l)
+		before := len(n.proposals(t))
+		if err := needlesPropose([]string{"-from", from, "-needles", n.checkout}); err != nil {
+			t.Fatal(err)
+		}
+		var prs [][]string
+		for _, h := range n.proposals(t)[before:] {
+			prs = append(prs, strings.Fields(tGit(t, n.origin, "diff", "--name-only", "main", "refs/heads/"+h, "--", "*.png")))
+		}
+		return prs
+	}
+	if prs := propose("20261221.1", needle.GroupGTK, needle.GroupShell); len(prs) != 1 || len(prs[0]) != 2 {
+		t.Errorf("two views: %v", prs)
+	}
+	// 29 app views, as many as the harness shoots, and 5 of the shell's among them.
+	var groups []string
+	for i := range 34 {
+		g := needle.GroupApp
+		if i%7 == 0 {
+			g = needle.GroupShell
+		}
+		groups = append(groups, g)
+	}
+	prs := propose("20261221.2", groups...)
+	seen, last := map[string]bool{}, -1
+	for _, pr := range prs {
+		group, _, _ := strings.Cut(pr[0], "-")
+		at := slices.Index(needle.Groups, group)
+		if len(pr) > needlesPerProposal {
+			t.Errorf("a proposal of %d %s views", len(pr), group)
+		}
+		if at < last {
+			t.Errorf("the %s views after the %s ones", group, needle.Groups[last])
+		}
+		last = at
+		for _, v := range pr {
+			if g, _, _ := strings.Cut(v, "-"); g != group || seen[v] {
+				t.Errorf("%s again, or among the %s views", v, group)
+			}
+			seen[v] = true
+		}
+	}
+	if len(prs) != 3 || len(seen) != len(groups) {
+		t.Errorf("%d views in %d proposals: %v", len(seen), len(prs), prs)
+	}
 }
 
 // One build proposed again, with fewer or more views than one proposal holds, proposes each time:
