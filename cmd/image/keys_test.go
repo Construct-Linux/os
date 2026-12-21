@@ -21,6 +21,7 @@ import (
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
+	"github.com/foxboron/go-uefi/authenticode"
 
 	"github.com/Construct-Linux/os/internal/sign"
 	"github.com/Construct-Linux/os/internal/update"
@@ -264,6 +265,138 @@ func TestUSBDiskLaysTheStagedBuildsReleaseAlone(t *testing.T) {
 		t.Errorf("the root's partition: %q, %v; want UUID=%s", def, err, root)
 	}
 }
+
+// usb-seal lays on the stick only a key set machines enroll - its variables signed as the
+// firmware checks them, under the certificates beside them - and only EFI programs signed under
+// its db certificate: a db.auth an earlier db key left, or systemd-boot signed under another db
+// certificate, enrolls a db that refuses the stick's own boot loader. Either is refused before the
+// root is sealed, with nothing written; the set the programs are signed under goes on to be sealed.
+func TestUSBSealShipsTheKeySetItsProgramsAreSignedUnder(t *testing.T) {
+	pk, kek := keyFile(t, newRSA(t)), keyFile(t, newRSA(t))
+	db, otherDB := keyFile(t, newRSA(t)), keyFile(t, newRSA(t))
+	shipped := keySetDir(t, pk, kek, db, nil)
+	// The same PK and KEK, and a db key made again: what a person's SIGNING_HOME holds after it.
+	other := keySetDir(t, pk, kek, otherDB, map[string]string{"PK.crt": shipped, "KEK.crt": shipped})
+	stale := filepath.Join(t.TempDir(), "secureboot")
+	if err := os.CopyFS(stale, os.DirFS(shipped)); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(stale, "db.auth"), dirContents(t, other)["db.auth"])
+	for name, tc := range map[string]struct {
+		set, signedBy, dbKey, why string
+	}{
+		"a db.auth of another db key":                  {stale, shipped, db, "is not a key set machines enroll"},
+		"programs signed under another db certificate": {shipped, other, otherDB, "is not signed under the db certificate"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stageBaked(t, tc.signedBy, tc.dbKey)
+			was := filesUnder(t, out)
+			if err := usbSeal([]string{"-pcr-public", "pcr-public.pem", "-secureboot", tc.set}); !refusedFor(err, tc.why) {
+				t.Errorf("not refused: %v", err)
+			}
+			if got := filesUnder(t, out); !slices.Equal(got, was) {
+				t.Errorf("wrote %q", got)
+			}
+		})
+	}
+	stageBaked(t, shipped, db)
+	if err := usbSeal([]string{"-pcr-public", "pcr-public.pem", "-secureboot", shipped}); !refusedFor(err, "mkfs.erofs") {
+		t.Errorf("not sealed: %v", err)
+	}
+}
+
+// usb-sign signs the kernel image under the db certificate of the key set usb-seal laid on the
+// stick, which the stick's systemd-boot is signed under: a db key that is not that certificate's
+// is refused before anything is signed, and the certificate's own signs.
+func TestUSBSignSignsUnderTheShippedDBCertificate(t *testing.T) {
+	db := newRSA(t)
+	cert, err := sign.SecureBootCertificate("Construct db", db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inOutput(t, built{Version: "20261004.1", Release: true, RootHash: testRootHash})
+	// As usb-seal leaves the stage: the set's db certificate, the kernel image with its PCR
+	// policy's signature joined, and the ESP.
+	stage := filepath.Join(out, "usb")
+	writeFile(t, filepath.Join(stage, dbCert), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))
+	writeFile(t, filepath.Join(stage, joinedUKI), helloEFI(t))
+	if err := os.MkdirAll(filepath.Join(stage, "esp", "EFI", "Linux"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The release is not written: xz is not there to run.
+	t.Setenv("PATH", t.TempDir())
+	uki := filepath.Join(stage, "esp", "EFI", "Linux", "construct_20261004.1.efi")
+	if err := usbSign([]string{"-key", keyFile(t, newRSA(t))}); !refusedFor(err, "not its certificate's") {
+		t.Errorf("another db key: %v", err)
+	}
+	if _, err := os.Stat(uki); err == nil {
+		t.Error("the kernel image signed with another db key")
+	}
+	if err := usbSign([]string{"-key", keyFile(t, db)}); !refusedFor(err, "xz") {
+		t.Errorf("not signed: %v", err)
+	}
+	raw, err := os.ReadFile(uki)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pe, err := authenticode.Parse(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := pe.Verify(cert); !ok || err != nil {
+		t.Errorf("the kernel image is not signed under the stick's db certificate: %v", err)
+	}
+}
+
+// keySetDir is the public half of a key set made by secureboot-keys from the key files pk, kek
+// and db, each certificate in from taken from that directory instead of made.
+func keySetDir(t *testing.T, pk, kek, db string, from map[string]string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "secureboot")
+	for name, src := range from {
+		writeFile(t, filepath.Join(dir, name), dirContents(t, src)[name])
+	}
+	if err := secureBootKeys([]string{"-dir", dir, "-pk", pk, "-kek", kek, "-db", db}); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// stageBaked runs the test in a directory of its own whose _output/usb holds a release's build as
+// sign-efi leaves it: the root baked with its EFI programs, each signed beside it by the db key
+// dbKey under the certificate in set. Nothing can be sealed: mkfs.erofs is not there to run.
+func stageBaked(t *testing.T, set, dbKey string) {
+	t.Helper()
+	inOutput(t, built{Version: "20261004.1", Release: true})
+	t.Setenv("PATH", t.TempDir())
+	key, cert, err := dbSigner(dbKey, filepath.Join(set, dbCert))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage := filepath.Join(out, "usb")
+	for _, p := range efiPrograms {
+		raw := helloEFI(t)
+		writeFile(t, filepath.Join(stage, "root", p), raw)
+		signed, err := sign.EFI(raw, key, cert)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(stage, unsignedEFI, p+".signed"), signed)
+	}
+}
+
+// helloEFI is an EFI program, internal/sign's: what firmware runs, to sign.
+func helloEFI(t *testing.T) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(helloEFIFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// helloEFIFile is found before a test leaves the package's directory (inOutput).
+var helloEFIFile, _ = filepath.Abs("../../internal/sign/testdata/HelloWorld.efi")
 
 // Root hashes of two builds: the halves of each are its partitions' UUIDs, which differ.
 var (
