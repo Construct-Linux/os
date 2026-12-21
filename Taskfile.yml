@@ -240,9 +240,14 @@ tasks:
       - go run ./cmd/image secureboot-keys -dir {{.SB}} -pk {{.SB}}/PK.pem -kek {{.SB}}/KEK.pem -db {{.SB}}/db.pem
 
   keygen:pcr:
-    desc: "The PCR key, {{.SIGNING_HOME}}/pcr.pem, beside the release key: it signs each kernel image's PCR 11 policy, which an installed machine's TPM releases /var's key to (cmd/image/pcrsig.go). RSA-2048, the one kind of key besides Ed25519: a TPM cannot verify Ed25519, and systemd verifies PCR policies as RSA."
+    desc: "The PCR key, {{.SIGNING_HOME}}/pcr.pem, beside the release key: it signs each kernel image's PCR 11 policy, which an installed machine's TPM releases /var's key to (cmd/image/pcrsig.go). RSA-2048, the one kind of key besides Ed25519: a TPM cannot verify Ed25519, and systemd verifies PCR policies as RSA. Once: --force refuses to replace it, REPLACE_PCR_KEY=true makes another."
     status: ['test -f {{.SIGNING_HOME}}/pcr.pem']
     cmds:
+      # Every machine installed from these builds has /var sealed in its TPM to policies this key
+      # signed: under another, the next update's kernel image opens it only with the recovery key.
+      - >-
+        test ! -f {{.SIGNING_HOME}}/pcr.pem || test "{{.REPLACE_PCR_KEY}}" = true ||
+        { echo "{{.SIGNING_HOME}}/pcr.pem is the key machines installed from these builds have /var sealed to: REPLACE_PCR_KEY=true makes another, and the next update opens /var on each of them only with its recovery key" >&2; exit 1; }
       # In SIGNING_HOME, which is the owner's alone (0700).
       - mkdir -p -m 700 {{.SIGNING_HOME}}
       - openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out {{.SIGNING_HOME}}/pcr.pem
