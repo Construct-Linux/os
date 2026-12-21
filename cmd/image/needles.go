@@ -337,9 +337,10 @@ small{color:#9FB3C0}</style><h1>Look: this run against the needles</h1>`)
 // needlesPropose opens a pull request in the needles repository with the views this run drew
 // differently from their needles, or that have none: GitHub shows each image's difference (side by
 // side, swipe, onion skin), and merging it is approving the new look. A run whose views all match
-// proposes nothing. The branch is look/<version>, or look/<version>-<group> for each group of a
-// split proposal, from the needles' main, and the checkout is left as it was. Each needle it
-// writes carries its whole spec and its approval; tolerance.json is written beside them.
+// proposes nothing. The branch is look/<version>, or look/<version>-<name> for each part of a
+// split proposal (proposalBatches), from the needles' main, and the checkout is left as it was.
+// Each needle it writes carries its whole spec and its approval; tolerance.json is written beside
+// them.
 func needlesPropose(args []string) error {
 	fl := flag.NewFlagSet("needles-propose", flag.ExitOnError)
 	from := fl.String("from", filepath.Join(out, "test"), "the run")
@@ -402,11 +403,11 @@ func needlesPropose(args []string) error {
 	}()
 	for i, b := range proposalBatches(changed) {
 		branch, title := "look/"+l.Version, fmt.Sprintf("Look of %s: %d view(s)", l.Version, len(b.views))
-		if b.group != "" {
+		if b.name != "" {
 			// One name under look/, never a directory: git cannot hold a ref and a ref under it,
 			// and one build can be proposed whole in one run and split in the next.
-			branch += "-" + b.group
-			title = fmt.Sprintf("Look of %s, %s: %d view(s)", l.Version, b.group, len(b.views))
+			branch += "-" + b.name
+			title = fmt.Sprintf("Look of %s, %s: %d view(s)", l.Version, b.name, len(b.views))
 		}
 		if err := git(wt, "checkout", "-q", "--detach", "origin/main"); err != nil {
 			return err
@@ -459,28 +460,35 @@ func needlesPropose(args []string) error {
 // proposal could not be reviewed, and was merged without one.
 const needlesPerProposal = 20
 
-// proposalBatch is the views one pull request proposes, and the group they are, when split.
+// proposalBatch is the views one pull request proposes and, when split, its name: their group, and
+// which part of it when the group is more than one proposal.
 type proposalBatch struct {
-	group string
+	name  string
 	views []lookView
 }
 
-// proposalBatches is one proposal for up to needlesPerProposal views, else one per group, in
-// needle.Groups' order: a group is what a reviewer judges together.
+// proposalBatches is one proposal for up to needlesPerProposal views, else one per group in
+// needle.Groups' order, since a group is what a reviewer judges together, and a group of more
+// than needlesPerProposal views in parts of up to that many.
 func proposalBatches(views []lookView) []proposalBatch {
 	if len(views) <= needlesPerProposal {
 		return []proposalBatch{{views: views}}
 	}
 	var out []proposalBatch
 	for _, g := range needle.Groups {
-		b := proposalBatch{group: g}
+		var of []lookView
 		for _, v := range views {
 			if v.Group == g {
-				b.views = append(b.views, v)
+				of = append(of, v)
 			}
 		}
-		if len(b.views) > 0 {
-			out = append(out, b)
+		parts := slices.Collect(slices.Chunk(of, needlesPerProposal))
+		for i, p := range parts {
+			name := g
+			if len(parts) > 1 {
+				name = fmt.Sprintf("%s-%d", g, i+1)
+			}
+			out = append(out, proposalBatch{name: name, views: p})
 		}
 	}
 	return out
