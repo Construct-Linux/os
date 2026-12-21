@@ -233,8 +233,8 @@ func indexOf(t *testing.T, path, db string) {
 }
 
 // lockCheckout is a checkout task lock writes in: one recipe built in packages/, both roots'
-// configurations and locks, and apko's resolution of each root as resolved names, a recipe's
-// from packages/ and Wolfi's from its URL. A root missing from resolved has no resolution.
+// configurations and locks, and apko's resolutions in _output/lock, by file, as resolved names:
+// a recipe's from packages/ and Wolfi's from its URL.
 func lockCheckout(t *testing.T, resolved map[string][]resolvedPackage) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -252,7 +252,7 @@ func lockCheckout(t *testing.T, resolved map[string][]resolvedPackage) string {
 	must(t, os.MkdirAll(filepath.Join(dir, "packages", "x86_64"), 0o755))
 	indexOf(t, filepath.Join(dir, "packages", "x86_64", "APKINDEX.tar.gz"), "P:foo\nV:1.0-r0\no:foo\n\n")
 	must(t, os.MkdirAll(filepath.Join(dir, out, "lock"), 0o755))
-	for root, pkgs := range resolved {
+	for file, pkgs := range resolved {
 		var doc struct {
 			Contents struct {
 				Packages []resolvedPackage `json:"packages"`
@@ -261,7 +261,7 @@ func lockCheckout(t *testing.T, resolved map[string][]resolvedPackage) string {
 		doc.Contents.Packages = pkgs
 		b, err := json.Marshal(doc)
 		must(t, err)
-		must(t, os.WriteFile(filepath.Join(dir, out, "lock", root+".lock.json"), b, 0o644))
+		must(t, os.WriteFile(filepath.Join(dir, out, "lock", file), b, 0o644))
 	}
 	return dir
 }
@@ -278,8 +278,8 @@ func TestLockWriteWritesBothLocksOrNeither(t *testing.T) {
 		why      string
 		resolved map[string][]resolvedPackage
 	}{
-		{"the initrd has no resolution", map[string][]resolvedPackage{"rootfs": {foo, zlib, added}}},
-		{"the initrd's resolution takes Wolfi's package for a recipe's", map[string][]resolvedPackage{"rootfs": {foo, zlib, added}, "initrd": {wolfisFoo, zlib, added}}},
+		{"the initrd has no resolution", map[string][]resolvedPackage{"rootfs.lock.json": {foo, zlib, added}}},
+		{"the initrd's resolution takes Wolfi's package for a recipe's", map[string][]resolvedPackage{"rootfs.lock.json": {foo, zlib, added}, "initrd.lock.json": {wolfisFoo, zlib, added}}},
 	} {
 		dir := lockCheckout(t, c.resolved)
 		before := map[string]string{}
@@ -298,13 +298,46 @@ func TestLockWriteWritesBothLocksOrNeither(t *testing.T) {
 			}
 		}
 	}
-	t.Chdir(lockCheckout(t, map[string][]resolvedPackage{"rootfs": {foo, zlib, added}, "initrd": {foo, zlib}}))
+	t.Chdir(lockCheckout(t, map[string][]resolvedPackage{"rootfs.lock.json": {foo, zlib, added}, "initrd.lock.json": {foo, zlib}}))
 	if err := lockCmd([]string{"write"}); err != nil {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]string{"image/apko.lock.yaml": "nettle=3.10.2-r2", "image/initrd/apko.lock.yaml": "foo=1.0-r0"} {
 		if l, err := lock.Read(path); err != nil || l.Pinned()[strings.Split(want, "=")[0]] != strings.Split(want, "=")[1] {
 			t.Errorf("%s does not pin %s: %+v, %v", path, want, l, err)
+		}
+	}
+}
+
+// task lock -- <argument> is -all or nothing: a misspelling (-al, all) is refused before anything
+// is written, not taken for a lock that keeps Wolfi's pins, and --all is -all, as Go's flags take
+// it. So is any other argument of lock outdated and lock passed.
+func TestLockRefusesAnArgumentItDoesNotTake(t *testing.T) {
+	zlib := resolvedPackage{"zlib", "https://packages.wolfi.dev/os/x86_64/zlib-1.3.2-r0.apk", "1.3.2-r0"}
+	resolved := map[string][]resolvedPackage{"rootfs.newest.json": {zlib}, "initrd.newest.json": {zlib}}
+	world := filepath.Join(out, "lock", "rootfs.world.yaml")
+	for _, args := range [][]string{{"world", "-al"}, {"world", "all"}, {"world", "-all", "x"}, {"write", "--al"}, {"outdated", "-all"}, {"passed", "x"}} {
+		t.Chdir(lockCheckout(t, resolved))
+		if err := lockCmd(args); err == nil {
+			t.Errorf("lock %s passed", strings.Join(args, " "))
+		}
+		if _, err := os.Stat(world); err == nil {
+			t.Errorf("lock %s wrote %s", strings.Join(args, " "), world)
+		}
+	}
+	for flag, pinned := range map[string]bool{"": true, "-all": false, "--all": false} {
+		t.Chdir(lockCheckout(t, resolved))
+		args := []string{"world"}
+		if flag != "" {
+			args = append(args, flag)
+		}
+		if err := lockCmd(args); err != nil {
+			t.Fatalf("lock world %s: %v", flag, err)
+		}
+		b, err := os.ReadFile(world)
+		must(t, err)
+		if got := strings.Contains(string(b), "- zlib=1.3.1-r0"); got != pinned {
+			t.Errorf("lock world %s keeps Wolfi's pins: %v, want %v:\n%s", flag, got, pinned, b)
 		}
 	}
 }
