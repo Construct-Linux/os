@@ -3,32 +3,33 @@
 # and goes - task lock pins what follows. Never edited by hand. A Wolfi bump reaches a build only
 # here, through task lock: it resolves the set again with apko, takes a bumped recipe's package
 # and keeps Wolfi's lines, or with -- -all takes Wolfi's newest too, and builds both roots.
+# After each of recipes/' packages, the package of the recipe that made it: its apk's origin.
 include: image/initrd/apko.yaml
 contents:
   packages:
     # recipes/' packages, at their build in packages/.
-    - adwaita-fonts=51.0-r0
-    - adwaita-fonts-mono=51.0-r0
-    - adwaita-fonts-sans=51.0-r0
-    - device-mapper=2.03.44-r3
-    - device-mapper-event-libs=2.03.44-r3
-    - device-mapper-libs=2.03.44-r3
-    - device-mapper-udev=2.03.44-r3
-    - duktape=2.7.0-r5
-    - glib=2.91.1-r1
-    - libfido2=1.17.0-r9
-    - libsystemd=263-r1
-    - libsystemd-compression-libs=263-r1
-    - libsystemd-shared=263-r1
-    - libudev=263-r1
-    - lvm2=2.03.44-r3
-    - pcsc-lite=2.5.5-r1
-    - plymouth=26.134.222_git20260929-r0
-    - polkit=128-r2
-    - systemd=263-r1
-    - systemd-boot=263-r1
-    - systemd-systemctl=263-r1
-    - udev=263-r1
+    - adwaita-fonts=51.0-r0 # adwaita-fonts
+    - adwaita-fonts-mono=51.0-r0 # adwaita-fonts
+    - adwaita-fonts-sans=51.0-r0 # adwaita-fonts
+    - device-mapper=2.03.44-r3 # lvm2
+    - device-mapper-event-libs=2.03.44-r3 # lvm2
+    - device-mapper-libs=2.03.44-r3 # lvm2
+    - device-mapper-udev=2.03.44-r3 # lvm2
+    - duktape=2.7.0-r5 # duktape
+    - glib=2.91.1-r1 # glib
+    - libfido2=1.17.0-r9 # libfido2
+    - libsystemd=263-r1 # systemd
+    - libsystemd-compression-libs=263-r1 # systemd
+    - libsystemd-shared=263-r1 # systemd
+    - libudev=263-r1 # systemd
+    - lvm2=2.03.44-r3 # lvm2
+    - pcsc-lite=2.5.5-r1 # pcsc-lite
+    - plymouth=26.134.222_git20260929-r0 # plymouth
+    - polkit=128-r2 # polkit
+    - systemd=263-r1 # systemd
+    - systemd-boot=263-r1 # systemd
+    - systemd-systemctl=263-r1 # systemd
+    - udev=263-r1 # systemd
     # Wolfi's: as pinned, or at Wolfi's newest with task lock -- -all.
     - PQC-MLDSA=1-r0
     - PQC-MLKEM=1-r0

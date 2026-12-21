@@ -24,8 +24,11 @@ type File struct {
 	Provided    []string
 }
 
-// Pin is a package at one version, as apko takes it: name=version.
-type Pin struct{ Name, Version string }
+// Pin is a package at one version, as apko takes it: name=version. Origin, for one of recipes/'
+// packages, is the package of the recipe that made it, as its apk says: the lock follows a pin
+// with it, so a subpackage is known as its recipe's without reading the recipe, whose names
+// melange makes from ranges and variables.
+type Pin struct{ Name, Version, Origin string }
 
 // Root is a root that is built from a lock: the configuration a person writes, the lock apko
 // builds, and the task that builds it.
@@ -68,11 +71,15 @@ func Read(path string) (File, error) {
 		case strings.HasPrefix(line, "    #   "):
 			l.Provided = strings.Fields(line)[1:]
 		case strings.HasPrefix(line, "    - "):
-			name, version, ok := strings.Cut(strings.TrimPrefix(line, "    - "), "=")
+			p, origin, _ := strings.Cut(strings.TrimPrefix(line, "    - "), " # ")
+			name, version, ok := strings.Cut(p, "=")
 			if !ok || part == nil {
 				return l, fmt.Errorf("%s: %q is not name=version under a part of the lock", path, line)
 			}
-			*part = append(*part, Pin{name, version})
+			if part == &l.Ours && origin == "" {
+				return l, fmt.Errorf("%s: %q does not say the recipe that made it: task lock", path, line)
+			}
+			*part = append(*part, Pin{name, version, origin})
 		}
 	}
 	return l, nil
@@ -86,6 +93,7 @@ func (l File) Write(root Root) error {
 # and goes - task lock pins what follows. Never edited by hand. A Wolfi bump reaches a build only
 # here, through task lock: it resolves the set again with apko, takes a bumped recipe's package
 # and keeps Wolfi's lines, or with -- -all takes Wolfi's newest too, and builds both roots.
+# After each of recipes/' packages, the package of the recipe that made it: its apk's origin.
 include: %s
 contents:
   packages:
@@ -97,7 +105,11 @@ contents:
 		sort.Slice(part.pins, func(i, j int) bool { return part.pins[i].Name < part.pins[j].Name })
 		b.WriteString(part.mark + "\n")
 		for _, p := range part.pins {
-			fmt.Fprintf(&b, "    - %s=%s\n", p.Name, p.Version)
+			fmt.Fprintf(&b, "    - %s=%s", p.Name, p.Version)
+			if p.Origin != "" {
+				b.WriteString(" # " + p.Origin)
+			}
+			b.WriteString("\n")
 		}
 	}
 	if len(l.Provided) > 0 {

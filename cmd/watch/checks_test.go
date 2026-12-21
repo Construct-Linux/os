@@ -78,7 +78,7 @@ func TestSecurityCheckTakesRecipesPackagesFromTheLocks(t *testing.T) {
 	dir := t.TempDir()
 	for name, body := range map[string]string{
 		"recipes/mesa.yaml": "package:\n  name: mesa\n  version: 26.3.0\n  epoch: 1\n\ndata:\n  - name: libs\n    items:\n      libgallium: libgallium\n\nsubpackages:\n  - range: libs\n    name: mesa-${{range.key}}\n",
-		"image/apko.lock.yaml": "include: image/apko.yaml\ncontents:\n  packages:\n    # recipes/' packages, at their build in packages/.\n    - mesa-libgallium=26.3.0-r1\n" +
+		"image/apko.lock.yaml": "include: image/apko.yaml\ncontents:\n  packages:\n    # recipes/' packages, at their build in packages/.\n    - mesa-libgallium=26.3.0-r1 # mesa\n" +
 			"    # Wolfi's: as pinned, or at Wolfi's newest with task lock -- -all.\n    - zlib=1.3.1-r0\n",
 		"image/initrd/apko.lock.yaml": "include: image/initrd/apko.yaml\ncontents:\n  packages:\n    # recipes/' packages, at their build in packages/.\n" +
 			"    # Wolfi's: as pinned, or at Wolfi's newest with task lock -- -all.\n    - zlib=1.3.1-r0\n",

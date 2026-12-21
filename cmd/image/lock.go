@@ -112,12 +112,7 @@ func lockResolution(resolved []resolvedPackage, old lock.File, all bool, recipes
 	for _, p := range resolved {
 		switch {
 		case p.ours():
-			if r, ok := byRecipe[origin[p.Name]]; !ok {
-				fails = append(fails, fmt.Sprintf("packages/ holds %s=%s, which no recipe makes now: task packages:prune, then task lock", p.Name, p.Version))
-			} else if want := fmt.Sprintf("%s-r%d", r.Version, r.Epoch); p.Version != want {
-				fails = append(fails, fmt.Sprintf("packages/ holds %s=%s, not recipes/%s.yaml's %s, and apko took it as the newest: task packages:prune, then task lock", p.Name, p.Version, r.File, want))
-			}
-			l.Ours = append(l.Ours, lock.Pin{Name: p.Name, Version: p.Version})
+			l.Ours = append(l.Ours, lock.Pin{Name: p.Name, Version: p.Version, Origin: origin[p.Name]})
 		case origin[p.Name] != "" && byRecipe[origin[p.Name]].Name != "":
 			r := byRecipe[origin[p.Name]]
 			fails = append(fails, fmt.Sprintf("%s resolved to Wolfi's %s, above the recipe's %s-r%d: give recipes/%s.yaml a version or epoch above it",
@@ -128,11 +123,35 @@ func lockResolution(resolved []resolvedPackage, old lock.File, all bool, recipes
 			l.Wolfi = append(l.Wolfi, lock.Pin{Name: p.Name, Version: p.Version})
 		}
 	}
+	for _, off := range offRecipe(l.Ours, recipes) {
+		fails = append(fails, "packages/ holds "+off+": task packages:prune, then task lock")
+	}
 	if len(fails) > 0 {
 		sort.Strings(fails)
 		return lock.File{}, errors.New(strings.Join(fails, "\n"))
 	}
 	return l, nil
+}
+
+// offRecipe are the pins of recipes/' packages that are not what a recipe makes now, a line each:
+// one at another version or epoch than its recipe's (an older build, an uncommitted recipe's, a
+// recipe bumped since), and one of a recipe that is gone. A pin's origin says its recipe, so a
+// subpackage is held to it as the recipe's own package is.
+func offRecipe(pins []lock.Pin, recipes []recipe) []string {
+	byName := make(map[string]recipe, len(recipes))
+	for _, r := range recipes {
+		byName[r.Name] = r
+	}
+	var off []string
+	for _, p := range pins {
+		r, ok := byName[p.Origin]
+		if !ok {
+			off = append(off, fmt.Sprintf("%s=%s, which no recipe makes now", p.Name, p.Version))
+		} else if want := fmt.Sprintf("%s-r%d", r.Version, r.Epoch); p.Version != want {
+			off = append(off, fmt.Sprintf("%s=%s, not recipes/%s.yaml's %s", p.Name, p.Version, r.File, want))
+		}
+	}
+	return off
 }
 
 // lockWorld is the configuration task lock resolves a second time: root's own, with Wolfi's

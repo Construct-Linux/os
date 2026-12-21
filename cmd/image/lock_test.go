@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -176,20 +175,14 @@ func TestLocksPinRecipesAtTheirBuild(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		built := map[string]string{}
-		for _, r := range recipes {
-			built[r.Name] = fmt.Sprintf("%s-r%d", r.Version, r.Epoch)
-		}
 		var lines []string
 		for _, root := range lock.Roots {
 			l, err := lock.Read(filepath.Join(dir, root.Lock))
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, p := range l.Ours {
-				if want, ok := built[p.Name]; ok && p.Version != want {
-					lines = append(lines, fmt.Sprintf("%s pins %s=%s, its recipe builds %s: task build -- <recipe>, then task lock", root.Lock, p.Name, p.Version, want))
-				}
+			for _, off := range offRecipe(l.Ours, recipes) {
+				lines = append(lines, root.Lock+" pins "+off+": task build -- <recipe>, then task lock")
 			}
 		}
 		return lines
