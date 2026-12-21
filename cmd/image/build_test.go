@@ -62,6 +62,46 @@ func TestTransfersAreChecked(t *testing.T) {
 	}
 }
 
+// A machine follows testing, where every release goes (release:publish), until a person picks
+// another channel: the default component's transfers read testing's index. Every channel is also a
+// component of its own, testing included: a machine's /etc/construct/channel names one, and must
+// mean the same channel in every release the machine boots, those from before testing was the
+// default among them.
+func TestTransfersFollowTesting(t *testing.T) {
+	defer func(d string) { transfersDir = d }(transfersDir)
+	transfersDir = t.TempDir()
+	const updates = "https://updates.example.org"
+	if err := writeTransfers(updates); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"sysupdate.d":         updates + "/testing",
+		"sysupdate.testing.d": updates + "/testing",
+		"sysupdate.stable.d":  updates + "/stable",
+	}
+	dirs, _ := filepath.Glob(filepath.Join(transfersDir, "usr/lib/sysupdate*.d"))
+	if len(dirs) != len(want) {
+		t.Errorf("components %v, want %d", dirs, len(want))
+	}
+	path := regexp.MustCompile(`(?m)^\[Source\][^\[]*Path=(\S+)`)
+	for dir, url := range want {
+		files, _ := filepath.Glob(filepath.Join(transfersDir, "usr/lib", dir, "*.transfer"))
+		if len(files) != 3 {
+			t.Errorf("%s: %d transfers, want 3", dir, len(files))
+		}
+		for _, f := range files {
+			b, _ := os.ReadFile(f)
+			got := ""
+			if m := path.FindSubmatch(b); m != nil {
+				got = string(m[1])
+			}
+			if got != url {
+				t.Errorf("%s/%s reads %q, want %s", dir, filepath.Base(f), got, url)
+			}
+		}
+	}
+}
+
 // A later layer's file replaces an earlier one's; a directory keeps the first layer's header and
 // comes before its files; a symlink stays a symlink.
 func TestMergeLaysLaterLayersOver(t *testing.T) {
