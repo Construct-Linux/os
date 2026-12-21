@@ -646,7 +646,8 @@ func (r *report) person(g *guest) {
 	keyring, _ := g.run(keyringRoundTrip(lifecycleUser, 1000), "")
 	r.add("the login keyring is open", strings.TrimSpace(keyring) == "kept", oneLine(keyring))
 	noPw, _ := g.run(`sudo -u `+lifecycleUser+` sudo -n true 2>&1; echo rc=$?`, "")
-	r.add("sudo asks for the password", strings.Contains(noPw, "rc=1"), oneLine(noPw))
+	// 1 is sudo refusing for want of the password; 126 and 127 are a sudo that could not run.
+	r.add("sudo asks for the password", strings.HasSuffix("\n"+strings.TrimSpace(noPw), "\nrc=1"), oneLine(noPw))
 	withPw, _ := g.run(`printf '%s\n' '`+lifecyclePassword+`' | sudo -u `+lifecycleUser+` sudo -S -p '' id -u 2>&1; echo rc=$?`, "")
 	r.add("sudo takes the password", sudoRanID(withPw), oneLine(withPw))
 	// The person changes their own password, where Settings and passwd change it (pam_unix,
