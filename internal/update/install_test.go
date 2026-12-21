@@ -271,6 +271,25 @@ func TestTheMediumIsTheDiskUnderTheRoot(t *testing.T) {
 	}
 }
 
+// An installed machine is the one whose /var is opened from LUKS, and a stick is not one, whatever
+// disk either runs from: a stick's /var is a plain partition, and a development root has neither.
+func TestInstalledIsAnOpenedVar(t *testing.T) {
+	stick := map[string]string{"block/dm-0/dm/name": "root\n"}
+	installed := map[string]string{"block/dm-0/dm/name": "root\n", "block/dm-1/dm/name": "var\n"}
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  bool
+	}{
+		"a stick":              {stick, false},
+		"an installed machine": {installed, true},
+		"a development root":   {map[string]string{"block/sda/size": "100\n"}, false},
+	} {
+		if got := Installed(sysfs(t, tc.files, nil)); got != tc.want {
+			t.Errorf("%s: installed %v", name, got)
+		}
+	}
+}
+
 // testVarUUID is /var's UUID for the machine id of TestVarUUIDIsSystemds.
 const testVarUUID = "cc7a4ffd-7252-425e-8a6a-2142f38a9264"
 

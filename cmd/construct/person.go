@@ -234,14 +234,15 @@ const factoryEtc = "/usr/share/factory/etc"
 
 // liveCmd gives a stick nobody is installed from the live user, logged in at boot
 // (construct-live.service, before GDM), and the installer; a development root (the ext4 test
-// disk) gets the live user too. An installed machine - a verified root that is no stick - has
-// its person, written by construct install, or after a factory reset left it nobody, GNOME's
-// Initial Setup makes one: it never gets the live user.
+// disk) gets the live user too. An installed machine, on whatever disk, has its person, written
+// by construct install, or after a factory reset left it nobody, GNOME's Initial Setup makes one:
+// it never gets the live user.
 func liveCmd(sys, etc, varDir string) error {
-	stick := update.FromStick(sys)
-	if !stick && update.VerifiedRoot(sys) {
+	if update.Installed(sys) {
 		return nil
 	}
+	// A verified root that is not installed is a stick's.
+	stick := update.VerifiedRoot(sys)
 	installed, err := account.HasPerson(etc)
 	if err != nil || installed {
 		return err
