@@ -32,9 +32,10 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # The Taskfile is how every step is run, here as anywhere; the module's checksum pins it.
+      # The Taskfile is how every step is run, here as anywhere: the release builder's Task,
+      # build/host.env's, held to its digest.
       - name: Install Task
-        run: go install github.com/go-task/task/v3/cmd/task@v3.54.0
+        run: sudo build/host-tools.sh task
 
       # Grype, pinned in build/versions.env, over the SBOM the latest release carries, held to
       # build/grype.yaml as task scan is. Its exit status says a Critical or High was found, which

@@ -26,12 +26,9 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # Task's own build of the version recipes/task makes, held to its digest, as check installs it.
+      # The release builder's Task, build/host.env's, held to its digest.
       - name: Install Task
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/task.tar.gz" https://github.com/go-task/task/releases/download/v3.54.0/task_linux_amd64.tar.gz
-          echo "680859dbb4d881a9c72d4d9a8f510825450849af8567deacd7302c01124416fb  $RUNNER_TEMP/task.tar.gz" | sha256sum -c -
-          sudo tar -xzf "$RUNNER_TEMP/task.tar.gz" -C /usr/local/bin task
+        run: sudo build/host-tools.sh task
 
       - name: What Wolfi has newer
         run: task --silent lock:outdated >> "$GITHUB_STEP_SUMMARY"

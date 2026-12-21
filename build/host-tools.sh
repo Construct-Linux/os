@@ -2,7 +2,8 @@
 # Installs the host tools build/host.env pins, as root, on Ubuntu: the release builder's (infra
 # builder/user-data.sh runs it from the commit it builds), so a release is made with the versions
 # the repository was tested with and never Ubuntu's older ones. It runs before task exists, which
-# is why it is a script and not a task.
+# is why it is a script and not a task. "host-tools.sh task" installs Task alone: the workflows
+# run it, so CI checks the Taskfile with the builder's Task, the pin cmd/watch watches.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=build/host.env
@@ -17,14 +18,31 @@ fetch() {
   echo "$3  $2" | sha256sum -c --quiet -
 }
 
+install_task() {
+  fetch "https://github.com/go-task/task/releases/download/v${TASK_VERSION}/task_linux_amd64.tar.gz" "$tmp/task.tar.gz" "$TASK_SHA256"
+  tar -C /usr/local/bin -xzf "$tmp/task.tar.gz" task
+}
+
+case "${1:-}" in
+"") ;;
+task)
+  install_task
+  task --version
+  exit 0
+  ;;
+*)
+  echo "usage: host-tools.sh [task]" >&2
+  exit 2
+  ;;
+esac
+
 fetch "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" "$tmp/go.tar.gz" "$GO_SHA256"
 rm -rf /usr/local/go
 tar -C /usr/local -xzf "$tmp/go.tar.gz"
 ln -sf /usr/local/go/bin/go /usr/local/bin/go
 ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
 
-fetch "https://github.com/go-task/task/releases/download/v${TASK_VERSION}/task_linux_amd64.tar.gz" "$tmp/task.tar.gz" "$TASK_SHA256"
-tar -C /usr/local/bin -xzf "$tmp/task.tar.gz" task
+install_task
 
 fetch "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz" "$tmp/gh.tar.gz" "$GH_SHA256"
 tar -C "$tmp" -xzf "$tmp/gh.tar.gz"
