@@ -32,8 +32,9 @@ var capable = map[string]string{
 	"usr/bin/newgidmap": "as newuidmap, for groups",
 }
 
-// unprivileged is what the packages make setuid or setgid and the image does not need to be, and
-// why: bake clears the bits. Each still runs, with its caller's rights.
+// unprivileged is what the packages make setuid or setgid, or give capabilities, and the image
+// does not need to be, and why: bake clears the bits and the capabilities. Each still runs, with
+// its caller's rights.
 var unprivileged = map[string]string{
 	"usr/bin/chage":   "password ageing, which a one-person machine does not set",
 	"usr/bin/chfn":    "the full name: Settings changes it through accountsservice, as root",
@@ -48,33 +49,45 @@ var unprivileged = map[string]string{
 		"(usr/lib/systemd/system/polkit-agent-helper@.service.d)",
 }
 
-// limitPrivilege clears the setuid and setgid bits of unprivileged's programs in root and refuses
-// a root whose programs with more rights are not exactly privileged's and capable's: a package that adds one, or
-// drops one, is a decision this file records, not one the build takes alone.
+// limitPrivilege clears the setuid and setgid bits and the file capabilities of unprivileged's
+// programs in root, and refuses a root whose setuid and setgid programs are not exactly
+// privileged's or whose programs with capabilities are not exactly capable's: a package that adds
+// one, drops one, or gives one a right of the other kind is a decision this file records, not one
+// the build takes alone.
 func limitPrivilege(root string) error {
 	found, err := privilegedFiles(root)
 	if err != nil {
 		return err
 	}
 	var problems []string
-	for path, mode := range found {
+	for path, r := range found {
 		if _, ok := unprivileged[path]; ok {
-			if err := os.Chmod(filepath.Join(root, path), mode.Perm()); err != nil {
+			p := filepath.Join(root, path)
+			if err := os.Chmod(p, r.mode.Perm()); err != nil {
 				return err
+			}
+			if r.caps {
+				if err := unix.Lremovexattr(p, "security.capability"); err != nil {
+					return fmt.Errorf("%s: %w", p, err)
+				}
 			}
 			continue
 		}
-		_, p := privileged[path]
-		_, c := capable[path]
-		if !p && !c {
-			problems = append(problems, path+" is setuid, setgid or has capabilities: add it to privileged or capable with its reason, or to unprivileged")
+		if _, ok := privileged[path]; r.setid() && !ok {
+			problems = append(problems, path+" is setuid or setgid: add it to privileged with its reason, or to unprivileged")
+		}
+		if _, ok := capable[path]; r.caps && !ok {
+			problems = append(problems, path+" has file capabilities: add it to capable with its reason, or to unprivileged")
 		}
 	}
-	for _, list := range []map[string]string{privileged, capable} {
-		for path := range list {
-			if _, ok := found[path]; !ok {
-				problems = append(problems, path+" is listed as privileged but the root does not make it so: take it out")
-			}
+	for path := range privileged {
+		if !found[path].setid() {
+			problems = append(problems, path+" is in privileged but the root does not make it setuid or setgid: take it out")
+		}
+	}
+	for path := range capable {
+		if !found[path].caps {
+			problems = append(problems, path+" is in capable but the root gives it no capabilities: take it out")
 		}
 	}
 	for path := range unprivileged {
@@ -89,10 +102,19 @@ func limitPrivilege(root string) error {
 	return nil
 }
 
+// rights are what a file holds beyond its caller's: a setuid or setgid bit in its mode, file
+// capabilities.
+type rights struct {
+	mode fs.FileMode
+	caps bool
+}
+
+func (r rights) setid() bool { return r.mode&(fs.ModeSetuid|fs.ModeSetgid) != 0 }
+
 // privilegedFiles is every regular file under root, by its path relative to root, that is setuid,
-// setgid or carries file capabilities, with its mode.
-func privilegedFiles(root string) (map[string]fs.FileMode, error) {
-	found := map[string]fs.FileMode{}
+// setgid or carries file capabilities, with its rights.
+func privilegedFiles(root string) (map[string]rights, error) {
+	found := map[string]rights{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -108,14 +130,15 @@ func privilegedFiles(root string) (map[string]fs.FileMode, error) {
 		if err != nil {
 			return err
 		}
-		if info.Mode()&(fs.ModeSetuid|fs.ModeSetgid) == 0 && !caps {
+		r := rights{mode: info.Mode(), caps: caps}
+		if !r.setid() && !r.caps {
 			return nil
 		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
-		found[filepath.ToSlash(rel)] = info.Mode()
+		found[filepath.ToSlash(rel)] = r
 		return nil
 	})
 	return found, err
