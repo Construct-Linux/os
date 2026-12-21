@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -303,8 +304,11 @@ func (r *report) urlUpdate(l *lifeRun, cdn *updateCDN) bool {
 			`journalctl -b --no-pager -o short-monotonic --user-unit construct-reboot-notice.path --user-unit construct-reboot-notice.service | tail -30`, lifecycleUser), "")
 		_ = os.WriteFile(filepath.Join(dir, "reboot-notice.txt"), []byte(why), 0o644)
 	}
-	g.reboot()
-	if err := g.wait(5 * time.Minute); err != nil {
+	err = g.reboot()
+	if err == nil {
+		err = g.wait(5 * time.Minute)
+	}
+	if err != nil {
 		// What the screen shows where the boot stopped: a prompt, an emergency shell.
 		_ = v.PNG(filepath.Join(dir, "reboot-v2.png"))
 		r.add("reboot into v2", false, err.Error()+"; screen: reboot-v2.png")
@@ -351,12 +355,15 @@ func (r *report) rollback(l *lifeRun) (*qemu.VM, *guest, string, error) {
 			`journalctl -b --no-pager -o short-monotonic -u 'construct-update@*' | tail -40`, "")
 		_ = os.WriteFile(filepath.Join(dir, "stick-update.txt"), []byte(why), 0o644)
 	}
-	g.reboot()
-	until(20*time.Minute, 10*time.Second, func() bool {
-		return g.wait(30*time.Second) == nil && g.version() == versions["v2"] && g.uptimeOver(20*time.Second)
-	})
+	// The machine already runs v2: only a reboot makes the v2 it then answers with a rollback.
+	err = g.reboot()
+	if err == nil {
+		until(20*time.Minute, 10*time.Second, func() bool {
+			return g.wait(30*time.Second) == nil && g.version() == versions["v2"] && g.uptimeOver(20*time.Second)
+		})
+	}
 	running := g.version()
-	r.add("v3 rolls back to v2", running == versions["v2"], "running "+running)
+	r.add("v3 rolls back to v2", err == nil && running == versions["v2"], "running "+running+errText(err))
 	esp, _ := g.run(`ls /boot/EFI/Linux/`, "")
 	r.add("v3 is marked bad", strings.Contains(esp, "construct_"+versions["v3"]+"+0-3"), oneLine(esp))
 	kept, _ := g.run(`cat /var/home/`+lifecycleUser+`/marker /etc/construct-marker`, "")
@@ -369,8 +376,11 @@ func (r *report) rollback(l *lifeRun) (*qemu.VM, *guest, string, error) {
 // GNOME's Initial Setup for the machine's new person.
 func (r *report) factoryReset(l *lifeRun, g *guest) {
 	_, _ = g.run(`systemctl start --no-block factory-reset.target`, "")
-	g.waitGone(3 * time.Minute)
-	err := g.wait(10 * time.Minute)
+	// It runs the release it ran before: only going down says it reset.
+	err := errors.New("the guest still answered 3m0s after the factory reset was asked")
+	if g.waitGone(3 * time.Minute) {
+		err = g.wait(10 * time.Minute)
+	}
 	running := g.version()
 	r.add("factory reset reboots", err == nil && running == l.versions["v2"], "running "+running+errText(err))
 	gone, _ := g.run(`ls /var/home/; getent passwd `+lifecycleUser+`; cat /etc/construct-marker 2>&1`, "")
@@ -723,7 +733,10 @@ func (r *report) noSplash(v *qemu.VM, g *guest, dir, entry string) {
 		r.add("the boot without the splash", false, "bootctl set-oneshot: "+err.Error())
 		return
 	}
-	g.reboot()
+	if err := g.reboot(); err != nil {
+		r.add("the boot without the splash", false, err.Error())
+		return
+	}
 	asked := g.wait(45*time.Second) != nil
 	_ = v.PNG(filepath.Join(dir, "no-splash-password.png"))
 	err := v.TypeText(lifecyclePassword)

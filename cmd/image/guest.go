@@ -267,10 +267,14 @@ func (g *guest) uptimeOver(d time.Duration) bool {
 	return err == nil && s > d.Seconds()
 }
 
-// reboot asks the guest to restart and waits for it to stop answering.
-func (g *guest) reboot() {
+// reboot asks the guest to restart and waits for it to stop answering, the one sign that it did: a
+// guest that still answers is still the one that was asked.
+func (g *guest) reboot() error {
 	g.shutdown("reboot")
-	g.waitGone(2 * time.Minute)
+	if !g.waitGone(2 * time.Minute) {
+		return errors.New("the guest still answered 2m0s after its reboot was asked")
+	}
+	return nil
 }
 
 // shutdown asks the guest to reboot or power off from a unit of its own, not from the SSH login:
