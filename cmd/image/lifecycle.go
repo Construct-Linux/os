@@ -208,19 +208,10 @@ func (r *report) firstBoot(l *lifeRun) (bool, error) {
 		return false, err
 	}
 	g := &guest{cid: v.CID}
-	asked := g.wait(45*time.Second) != nil
-	_ = v.PNG(filepath.Join(dir, "password.png"))
-	r.add("the disk asks for the password", asked, "screen: password.png")
-	err = v.TypeText(lifecyclePassword)
 	// The outro goes back into the loop once the password is in, so the grid is there before GDM:
 	// eight screens half a second apart, since when it starts depends on the TPM's unlock.
-	for i := range 8 {
-		_ = v.PNG(filepath.Join(dir, fmt.Sprintf("password-after-%d.png", i)))
-		time.Sleep(500 * time.Millisecond)
-	}
-	if err == nil {
-		err = g.wait(5 * time.Minute)
-	}
+	asked, err := typeSecret(v, g, dir, "password", lifecyclePassword, 8)
+	r.add("the disk asks for the password", asked, "screen: password.png")
 	r.add("the password opens the disk", err == nil, errText(err))
 	if err != nil {
 		_ = v.Stop()
@@ -478,14 +469,9 @@ func (r *report) securityKey(m, first qemu.Machine, dir string) bool {
 		return false
 	}
 	g = &guest{cid: v.CID}
-	asked := g.wait(45*time.Second) != nil
-	_ = v.PNG(filepath.Join(dir, "key-pin.png"))
-	r.add("the disk asks for the key's PIN", asked, "screen: key-pin.png")
 	// The key's PIN is no password: had the boot asked for the password, this would not open it.
-	err = v.TypeText(lifecycleKeyPIN)
-	if err == nil {
-		err = g.wait(5 * time.Minute)
-	}
+	asked, err := typeSecret(v, g, dir, "key-pin", lifecycleKeyPIN, 0)
+	r.add("the disk asks for the key's PIN", asked, "screen: key-pin.png")
 	r.add("the key's PIN and a touch open the disk", err == nil, errText(err))
 	if err != nil {
 		_ = v.Stop()
@@ -829,6 +815,24 @@ func tpmUnlocked(g *guest) (bool, string) {
 	return err == nil && strings.HasPrefix(out, "active") && strings.TrimSpace(strings.TrimPrefix(out, "active")) == "", oneLine(out)
 }
 
+// typeSecret is a boot that stops at the disk for a secret, typed as a person types it: sshd still
+// silent after 45 s is the boot asking. It saves the screen then as dir/<shot>.png and, with frames,
+// that many screens half a second apart once the secret is in, <shot>-after-<i>.png; then it waits
+// for sshd. It answers whether the boot asked, and why it did not come up once the secret was typed.
+func typeSecret(v *qemu.VM, g *guest, dir, shot, secret string, frames int) (bool, error) {
+	asked := g.wait(45*time.Second) != nil
+	_ = v.PNG(filepath.Join(dir, shot+".png"))
+	err := v.TypeText(secret)
+	for i := range frames {
+		_ = v.PNG(filepath.Join(dir, fmt.Sprintf("%s-after-%d.png", shot, i)))
+		time.Sleep(500 * time.Millisecond)
+	}
+	if err == nil {
+		err = g.wait(5 * time.Minute)
+	}
+	return asked, err
+}
+
 // noSplash boots the kernel image's profile without the splash once (usb.go), as a person picks
 // it in systemd-boot's menu: the boot is text, and the TPM still opens /var - the profile's PCR 11
 // policy is signed as the main one's is - with the password typed at a text prompt.
@@ -841,12 +845,7 @@ func (r *report) noSplash(v *qemu.VM, g *guest, dir, entry string) {
 		r.add("the boot without the splash", false, err.Error())
 		return
 	}
-	asked := g.wait(45*time.Second) != nil
-	_ = v.PNG(filepath.Join(dir, "no-splash-password.png"))
-	err := v.TypeText(lifecyclePassword)
-	if err == nil {
-		err = g.wait(5 * time.Minute)
-	}
+	asked, err := typeSecret(v, g, dir, "no-splash-password", lifecyclePassword, 0)
 	cmdline, _ := g.run(`cat /proc/cmdline`, "")
 	r.add("the boot without the splash", err == nil && asked && strings.Contains(cmdline, "plymouth.enable=0") && strings.Contains(cmdline, "rd.plymouth=0"),
 		"asked for the password "+fmt.Sprint(asked)+"; "+oneLine(cmdline)+errText(err)+"; screen: no-splash-password.png")
