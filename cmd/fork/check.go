@@ -223,7 +223,8 @@ func shell51(metadata []byte) error {
 	return nil
 }
 
-var patchLine = regexp.MustCompile(`(?m)^\s+patches:\s*(\S+)`)
+// patchLine is a patch step's list, its names apart by spaces.
+var patchLine = regexp.MustCompile(`(?m)^[ \t]+patches:[ \t]*([^#\n]*)`)
 
 // recipePatches are the patches the recipe applies over the checkout, relative to the recipes
 // directory, as melange's patch pipeline reads them.
