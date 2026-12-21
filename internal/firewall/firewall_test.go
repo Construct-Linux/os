@@ -129,3 +129,16 @@ func TestSummary(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// A source held as a scanner has everything it sends dropped by the scanners rules, and the
+// packet that made it one by a scans rule: the summary counts those with the rest of what the
+// ruleset drops, and nothing a rule let in.
+func TestSummaryCountsEveryDrop(t *testing.T) {
+	c := map[string]Counter{
+		"invalid": {Packets: 1}, "scanners": {Packets: 5000}, "scanners6": {Packets: 20}, "scans": {Packets: 300},
+		"scans6": {Packets: 4000}, "dropped": {Packets: 60000}, "ssh": {Packets: 7}, "allow-8080-tcp": {Packets: 8},
+	}
+	if got := Summary(c, nil, nil); got != "69321 packets dropped, 0 scans this boot" {
+		t.Error(got)
+	}
+}
