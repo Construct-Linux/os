@@ -51,6 +51,14 @@ func TestBuildToSign(t *testing.T) {
 func inOutput(t *testing.T, b built) {
 	t.Helper()
 	t.Chdir(t.TempDir())
+	// A release's key a command fails to refuse reaches no KMS: there are no credentials to ask
+	// with.
+	for _, v := range []string{"AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI"} {
+		t.Setenv(v, "")
+	}
+	t.Setenv("AWS_CONFIG_FILE", os.DevNull)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", os.DevNull)
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 	raw, err := json.Marshal(b)
 	if err != nil {
 		t.Fatal(err)
@@ -120,25 +128,33 @@ func newRSA(t *testing.T) *rsa.PrivateKey {
 	return k
 }
 
-// sign-efi, sign-pcr and usb-sign refuse a release's key (KMS) for a test build, or for a build without a
-// release's version, before they open the key: nothing is asked of KMS and nothing is written.
+// sign-efi, sign-pcr, usb-sign and sign-release refuse a release's key (KMS) for a test build, for
+// a build without a release's version, or for one whose signed command line carries -append's
+// options, before they open the key: nothing is asked of KMS and nothing is written. The release
+// usb-sign wrote for the build is there, so that is all they refuse it for.
 func TestATestBuildIsNotSignedWithAReleasesKey(t *testing.T) {
 	const kms = "kms:alias/construct-db"
 	for name, b := range map[string]built{
-		"a test build":   {Version: "20261004.1", Release: true, Test: true},
-		"a build's time": {Version: "20261004.150701"},
+		"a test build":   {Version: "20261004.1", Release: true, Test: true, RootHash: testRootHash},
+		"a build's time": {Version: "20261004.150701", RootHash: testRootHash},
+		// An unauthenticated root shell in the initrd, which a TPM-sealed /var would open under.
+		"a build with -append": {Version: "20261004.1", Release: true, Append: "rd.systemd.debug_shell", RootHash: testRootHash},
 	} {
 		for cmd, run := range map[string]func() error{
 			"sign-efi": func() error { return signEFI([]string{"-key", kms, "-cert", "db.crt"}) },
 			"sign-pcr": func() error { return signPCR([]string{"-key", kms}) },
 			"usb-sign": func() error { return usbSign([]string{"-key", kms, "-cert", "db.crt"}) },
+			"sign-release": func() error {
+				return signRelease([]string{"-key", kms, "-pubring", "release.pgp", "-dir", releaseDir(b.Version)})
+			},
 		} {
 			t.Run(name+"/"+cmd, func(t *testing.T) {
-				inOutput(t, b)
+				stageRelease(t, b)
+				was := filesUnder(t, out)
 				if err := run(); !refusedFor(err, "signed with a release's key") {
 					t.Errorf("not refused: %v", err)
 				}
-				if got := filesUnder(t, out); !slices.Equal(got, []string{filepath.Join(out, "usb", builtFile)}) {
+				if got := filesUnder(t, out); !slices.Equal(got, was) {
 					t.Errorf("wrote %q", got)
 				}
 			})
