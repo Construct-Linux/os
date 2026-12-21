@@ -678,8 +678,6 @@ tasks:
       - go run ./cmd/image sign-release -key kms:{{.CONSTRUCT_KMS_RELEASE}} -pubring keys/release.pgp -dir _output/stick
       - task: release:index
         vars: {VERSION: '{{.VERSION}}', CHANNEL: dl, ADD: _output/stick/SHA256SUMS, NEW: '{{.NEW}}'}
-      # Only once the signed index no longer names them: before, a download of one would fail.
-      - for old in $(cat _output/channel/dl/dropped); do aws s3 rm --only-show-errors {{.DIST}}/dl/$old || exit 1; done
       # The public keys at keys.<domain>, whose addresses do not move: the same files every release.
       - aws s3 sync --only-show-errors keys/ {{.DIST}}/keys/
       - aws s3 cp --only-show-errors _output/release-key/pcr-public.pem {{.DIST}}/keys/pcr-public.pem
@@ -706,6 +704,11 @@ tasks:
       - go run ./cmd/image sign-release -key kms:{{.CONSTRUCT_KMS_RELEASE}} -pubring keys/release.pgp -index -dir {{.OUT}}
       - aws s3 cp --only-show-errors {{.OUT}}/SHA256SUMS {{.DIST}}/{{.AT}}/SHA256SUMS
       - aws s3 cp --only-show-errors {{.OUT}}/SHA256SUMS.gpg {{.DIST}}/{{.AT}}/SHA256SUMS.gpg
+      # The sticks dl's index no longer names, kept out or withdrawn, are in no other index: they
+      # go, once the signed index that names them no more is up - before, a download of one it
+      # names would fail.
+      - cmd: for old in $(cat {{.OUT}}/dropped); do aws s3 rm --only-show-errors {{.DIST}}/dl/$old || exit 1; done
+        if: '[ "{{.CHANNEL}}" = dl ]'
 
   release:promote:
     desc: "Offer a release testing proved to the next channel: task release:promote VERSION=20261004.1 [FROM=testing] [TO=stable] [NEW=true, the first time TO gets a release]. Signs with the KMS release key: AWS credentials that may, and CONSTRUCT_DIST_BUCKET (infra output buckets.dist)."
@@ -721,11 +724,15 @@ tasks:
         vars: {VERSION: '{{.VERSION}}', CHANNEL: '{{.TO}}', ADD: '_output/channel/{{.FROM}}.from', NEW: '{{.NEW}}'}
 
   release:withdraw:
-    desc: "Take a release out of a channel, so machines that have not taken it never will: task release:withdraw VERSION=20261004.1 CHANNEL=stable. Signs with the KMS release key; CONSTRUCT_DIST_BUCKET."
+    desc: "Take a release out of a channel, so machines that have not taken it never will, and its stick out of dl's index and the bucket, so no new machine installs it: task release:withdraw VERSION=20261004.1 CHANNEL=testing. CHANNEL=dl takes the stick alone. Signs with the KMS release key; CONSTRUCT_DIST_BUCKET."
     requires: {vars: [VERSION, CHANNEL, CONSTRUCT_DIST_BUCKET]}
     cmds:
+      # The machines' channel first: if dl's step fails, the release is already offered to none.
       - task: release:index
         vars: {VERSION: '{{.VERSION}}', CHANNEL: '{{.CHANNEL}}', WITHDRAW: 'true'}
+      - task: release:index
+        if: '[ "{{.CHANNEL}}" != dl ]'
+        vars: {VERSION: '{{.VERSION}}', CHANNEL: dl, WITHDRAW: 'true'}
 
   cache:pull:
     desc: "The builder's cache into this checkout: packages/ as the bucket holds it for this checkout's build/x86-64-v3.env, melange and Wolfi repository (what is here and not there goes), the kernel, firmware and QEMU when their inputs' key is there, and the key the packages are signed with, melange.rsa, which replaces this checkout's own. CONSTRUCT_PACKAGES_BUCKET (infra output buckets.packages) and AWS credentials that may read it and construct/melange-key."

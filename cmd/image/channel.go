@@ -140,16 +140,22 @@ func (idx index) String() string {
 // indexVersions is how many versions an index keeps (index.keep).
 const indexVersions = 3
 
+// drop takes version v out of the index, and returns its files.
+func (idx index) drop(v string) (files []string) {
+	for _, l := range idx[v] {
+		files = append(files, strings.Fields(l)[1])
+	}
+	delete(idx, v)
+	return files
+}
+
 // keep drops all but the newest n versions: what a machine might still need, a release to take
 // and the one before it to go back to, and no more for systemd-sysupdate to consider. It returns
 // the files of the versions it dropped.
 func (idx index) keep(n int) (dropped []string) {
 	for i, v := range idx.versions() {
 		if i >= n {
-			for _, l := range idx[v] {
-				dropped = append(dropped, strings.Fields(l)[1])
-			}
-			delete(idx, v)
+			dropped = append(dropped, idx.drop(v)...)
 		}
 	}
 	sort.Strings(dropped)
@@ -161,8 +167,8 @@ func (idx index) keep(n int) (dropped []string) {
 // version withdrawn (-withdraw), and the newest indexVersions kept; each index it reads is the
 // release key's (-pubring, readSignedIndex). task release:publish and release:promote sign it
 // (image sign-release) and upload it. -kind dl is the same for the sticks at dl.<domain>: its
-// "dropped" lists the sticks the index no longer names, which the task deletes only after the new
-// index is up.
+// "dropped" lists the sticks the index no longer names, kept out or withdrawn, which the task
+// deletes only after the new index is up.
 func channelIndex(args []string) error {
 	fl := flag.NewFlagSet("channel-index", flag.ExitOnError)
 	kindName := fl.String("kind", "channel", "the index: a channel's (channel), or the sticks' at dl.<domain> (dl)")
@@ -204,9 +210,9 @@ func channelIndex(args []string) error {
 	var dropped []string
 	if *withdraw {
 		if _, ok := idx[*version]; !ok {
-			return fmt.Errorf("the channel does not list %s", *version)
+			return fmt.Errorf("the index does not list %s", *version)
 		}
-		delete(idx, *version)
+		dropped = idx.drop(*version)
 	} else {
 		from, err := readSignedIndex(*add, keys, kind)
 		if err != nil {
