@@ -27,18 +27,24 @@ func TestPinLines(t *testing.T) {
 }
 
 // cacheCheckout is a clone with what every cached output is built from committed - a recipe, and
-// env as build/versions.env - and aws and docker on PATH as scripts that write their arguments to
-// the file it answers, and succeed: the bucket has everything.
-func cacheCheckout(t *testing.T, env []byte) (clone, calls string) {
+// env as build/versions.env, files over them - and aws and docker on PATH as scripts that write
+// their arguments to the file it answers: the bucket holds nothing, and nothing but packages/ is
+// built here.
+func cacheCheckout(t *testing.T, env []byte, files map[string]string) (clone, calls string) {
 	t.Helper()
 	tree := map[string][]byte{"build/versions.env": env, "build/x86-64-v3.env": []byte("CFLAGS=-march=x86-64-v3\n"),
 		"kernel/desktop.config": []byte("CONFIG_X=y\n"), "firmware/Dockerfile": []byte("FROM x\n"), "build/qemu/Dockerfile": []byte("FROM x\n"),
 		"recipes/glib.yaml": []byte("package:\n  name: glib\n  version: 2.91.1\n  epoch: 1\n")}
-	clone, _ = pushedRepo(t, tree, map[string][]byte{"recipes/glib.yaml": []byte("package:\n  name: glib\n  version: 2.91.1\n  epoch: 2\n")})
+	for p, b := range files {
+		tree[p] = []byte(b)
+	}
+	clone, _ = pushedRepo(t, tree, map[string][]byte{"recipes/x.yaml": []byte("package:\n  name: x\n  version: 1\n  epoch: 0\n")})
 	bin := t.TempDir()
 	calls = filepath.Join(bin, "calls")
+	writeFile(t, filepath.Join(bin, "aws"), []byte("#!/bin/sh\necho aws \"$@\" >> "+calls+"\n"+
+		"[ \"$1\" != s3api ] || { echo 'An error occurred (404) when calling the HeadObject operation: Not Found' >&2; exit 254; }\n"))
+	writeFile(t, filepath.Join(bin, "docker"), []byte("#!/bin/sh\necho docker \"$@\" >> "+calls+"\nexit 1\n"))
 	for _, cmd := range []string{"aws", "docker"} {
-		writeFile(t, filepath.Join(bin, cmd), []byte("#!/bin/sh\necho "+cmd+" \"$@\" >> "+calls+"\n"))
 		must(t, os.Chmod(filepath.Join(bin, cmd), 0o755))
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -57,7 +63,7 @@ func TestCachePushRefusesPackagesOfUncommittedRecipes(t *testing.T) {
 		"a recipe edited":         "recipes/glib.yaml",
 		"a recipe not yet in git": "recipes/new.yaml",
 	} {
-		clone, calls := cacheCheckout(t, env)
+		clone, calls := cacheCheckout(t, env, nil)
 		writeFile(t, filepath.Join(clone, edit), []byte("package:\n  name: x\n  version: 1\n  epoch: 0\npipeline:\n  - runs: make\n"))
 		t.Chdir(clone)
 		if err := cacheCmd([]string{"push"}); err == nil || !strings.Contains(err.Error(), edit) {
@@ -67,12 +73,72 @@ func TestCachePushRefusesPackagesOfUncommittedRecipes(t *testing.T) {
 			t.Errorf("%s: cache push stored before it refused:\n%s", why, b)
 		}
 	}
-	clone, calls := cacheCheckout(t, env)
+	clone, calls := cacheCheckout(t, env, nil)
 	t.Chdir(clone)
 	if err := cacheCmd([]string{"push"}); err != nil {
 		t.Fatalf("a checkout whose recipes are committed: %v", err)
 	}
 	if b, _ := os.ReadFile(calls); !strings.Contains(string(b), "aws s3 sync --only-show-errors --delete packages/ s3://bucket/packages/") {
 		t.Errorf("a checkout whose recipes are committed did not store packages/:\n%s", b)
+	}
+}
+
+// The bucket's packages/ is the one built with the checkout's build/x86-64-v3.env, melange's
+// image and the Wolfi repository every recipe builds against: none of them names an apk anew, so
+// a change to any of them is another place in the bucket, a miss, and every recipe builds again.
+// cache pull reads packages/ where cache push writes it. A recipe, which its apk's name says, and
+// another build's pin keep the place.
+func TestPackagesCacheIsKeyedByWhatEveryRecipeBuildShares(t *testing.T) {
+	env, err := os.ReadFile("../../build/versions.env")
+	must(t, err)
+	// where answers where pull reads packages/ from and push writes it to, in a checkout with files.
+	where := func(files map[string]string) (pull, push string) {
+		clone, calls := cacheCheckout(t, env, files)
+		t.Chdir(clone)
+		must(t, cacheCmd([]string{"pull"}))
+		must(t, cacheCmd([]string{"push"}))
+		b, _ := os.ReadFile(calls)
+		for _, line := range strings.Split(string(b), "\n") {
+			if sync, ok := strings.CutPrefix(line, "aws s3 sync --only-show-errors --delete "); ok {
+				switch src, dst, _ := strings.Cut(sync, " "); {
+				case dst == "packages/":
+					pull = src
+				case src == "packages/":
+					push = dst
+				}
+			}
+		}
+		return pull, push
+	}
+	// setPin is build/versions.env with pin set to value.
+	setPin := func(pin, value string) string {
+		var lines []string
+		for _, line := range strings.Split(strings.TrimSuffix(string(env), "\n"), "\n") {
+			if !strings.HasPrefix(line, pin+"=") {
+				lines = append(lines, line)
+			}
+		}
+		return strings.Join(append(lines, pin+"="+value), "\n") + "\n"
+	}
+	pull, push := where(nil)
+	if pull == "" || pull != push {
+		t.Fatalf("pull reads packages/ from %q, push writes it to %q", pull, push)
+	}
+	for why, files := range map[string]map[string]string{
+		"build/x86-64-v3.env":  {"build/x86-64-v3.env": "CFLAGS=-march=x86-64-v4\n"},
+		"melange's image":      {"build/versions.env": setPin("MELANGE_IMAGE", "cgr.dev/chainguard/melange@sha256:0")},
+		"the Wolfi repository": {"build/versions.env": setPin("WOLFI_REPOSITORY", "https://packages.wolfi.dev/another")},
+	} {
+		if _, got := where(files); got == push {
+			t.Errorf("%s changed, and packages/ is stored where it was: %s", why, got)
+		}
+	}
+	for why, files := range map[string]map[string]string{
+		"a recipe":          {"recipes/glib.yaml": "package:\n  name: glib\n  version: 2.91.1\n  epoch: 2\n"},
+		"the scanner's pin": {"build/versions.env": setPin("GRYPE_IMAGE", "anchore/grype@sha256:0")},
+	} {
+		if _, got := where(files); got != push {
+			t.Errorf("%s changed, and packages/ moved from %s to %s", why, push, got)
+		}
 	}
 }
