@@ -155,6 +155,47 @@ func TestChannelIndexReadsOnlySigned(t *testing.T) {
 	}
 }
 
+// An index is read as a machine reads a release's SHA256SUMS (update.ParseSums, update.Find): each
+// line a lowercase SHA-256 and a name, no name twice, and each version a release - one root, one
+// hash tree, one kernel image. Anything else, in the release added or the index it joins, is
+// refused rather than signed into an index machines would refuse or take a root without its tree
+// from.
+func TestChannelIndexTakesOnlyReleases(t *testing.T) {
+	dir, key := t.TempDir(), newTestRelease(t)
+	write := func(name, s string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	const root = "construct_20261004.1_11111111-2222-3333-4444-555555555555.root.raw.xz"
+	const verity = "construct_20261004.1_66666666-7777-8888-9999-000000000000.verity.raw.xz"
+	broken := map[string]string{
+		"its root twice":                  a + "  " + root + "\n" + b + "  " + root + "\n" + a + "  construct_20261004.1.efi\n",
+		"two roots and no hash tree":      a + "  " + root + "\n" + a + "  construct_20261004.1_99999999-2222-3333-4444-555555555555.root.raw.xz\n" + a + "  construct_20261004.1.efi\n",
+		"a digest that is no SHA-256":     strings.Repeat("Z", 64) + "  " + root + "\n" + a + "  " + verity + "\n" + a + "  construct_20261004.1.efi\n",
+		"an upper-case digest":            strings.ToUpper(a) + "  " + root + "\n" + a + "  " + verity + "\n" + a + "  construct_20261004.1.efi\n",
+		"its root and tree one partition": a + "  " + root + "\n" + a + "  construct_20261004.1_11111111-2222-3333-4444-555555555555.verity.raw.xz\n" + a + "  construct_20261004.1.efi\n",
+	}
+	next := write("rel-20261005.1", releaseSums("20261005.1"))
+	for what, sums := range broken {
+		add := write("add", sums)
+		if err := key.index(t, []string{"-new", "-add", add, "-version", "20261004.1", "-o", filepath.Join(dir, "added")}); err == nil {
+			t.Errorf("a release with %s: added", what)
+		}
+		current := write("current", sums)
+		if err := key.index(t, []string{"-current", current, "-add", next, "-version", "20261005.1", "-o", filepath.Join(dir, "joined")}); err == nil {
+			t.Errorf("an index listing a release with %s: taken", what)
+		}
+	}
+	stick := write("stick", strings.Repeat("Z", 64)+"  construct_20261004.1.raw.xz\n")
+	if err := key.index(t, []string{"-new", "-kind", "dl", "-add", stick, "-version", "20261004.1", "-o", filepath.Join(dir, "dl")}); err == nil {
+		t.Error("a stick whose digest is no SHA-256: added")
+	}
+}
+
 // A channel's index gains a release, keeps the newest versions, and loses a withdrawn one; a
 // release with a missing file is refused.
 func TestChannelIndex(t *testing.T) {
