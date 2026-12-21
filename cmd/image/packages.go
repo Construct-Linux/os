@@ -28,8 +28,12 @@ type recipe struct {
 	Needs               []string
 }
 
+// pkgver is the version every package of the recipe is built at, as apk and the apk's .PKGINFO
+// say it: version-r<epoch>.
+func (r recipe) pkgver() string { return fmt.Sprintf("%s-r%d", r.Version, r.Epoch) }
+
 // apk is the file a recipe's own package is: name-version-r<epoch>.apk.
-func (r recipe) apk() string { return fmt.Sprintf("%s-%s-r%d.apk", r.Name, r.Version, r.Epoch) }
+func (r recipe) apk() string { return r.Name + "-" + r.pkgver() + ".apk" }
 
 // readRecipe reads a melange recipe's package block (name, version, epoch, runtime dependencies)
 // and its build environment's packages, line by line: no YAML library, and the recipes' layout is
@@ -193,7 +197,7 @@ func pkgInfo(path string) (origin, pkgver string, err error) {
 func unmade(dir string, recipes []recipe) ([]string, error) {
 	makes := make(map[string]string, len(recipes))
 	for _, r := range recipes {
-		makes[r.Name] = fmt.Sprintf("%s-r%d", r.Version, r.Epoch)
+		makes[r.Name] = r.pkgver()
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -330,7 +334,7 @@ func overtaken(recipes []recipe, db []apkPackage) []string {
 		if !ok {
 			continue
 		}
-		if want := fmt.Sprintf("%s-r%d", r.Version, r.Epoch); p.Version != want {
+		if want := r.pkgver(); p.Version != want {
 			out = append(out, fmt.Sprintf("%s is %s in the root, not the recipe's %s: give recipes/%s.yaml a version or epoch above Wolfi's, then task lock",
 				p.Name, p.Version, want, r.File))
 		}

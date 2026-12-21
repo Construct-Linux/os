@@ -104,7 +104,7 @@ func lockResolution(resolved []resolvedPackage, old lock.File, all bool, recipes
 	}
 	var fails []string
 	for _, r := range recipes {
-		if !made[r.Name+"="+fmt.Sprintf("%s-r%d", r.Version, r.Epoch)] {
+		if !made[r.Name+"="+r.pkgver()] {
 			fails = append(fails, fmt.Sprintf("packages/ lacks what recipes/%s.yaml makes: task build -- %s", r.File, r.File))
 		}
 	}
@@ -116,8 +116,8 @@ func lockResolution(resolved []resolvedPackage, old lock.File, all bool, recipes
 			l.Ours = append(l.Ours, lock.Pin{Name: p.Name, Version: p.Version, Origin: origin[p.Name]})
 		case origin[p.Name] != "" && byRecipe[origin[p.Name]].Name != "":
 			r := byRecipe[origin[p.Name]]
-			fails = append(fails, fmt.Sprintf("%s resolved to Wolfi's %s, above the recipe's %s-r%d: give recipes/%s.yaml a version or epoch above it",
-				p.Name, p.Version, r.Version, r.Epoch, r.File))
+			fails = append(fails, fmt.Sprintf("%s resolved to Wolfi's %s, above the recipe's %s: give recipes/%s.yaml a version or epoch above it",
+				p.Name, p.Version, r.pkgver(), r.File))
 		case !all && kept[p.Name] != "":
 			l.Wolfi = append(l.Wolfi, lock.Pin{Name: p.Name, Version: kept[p.Name]})
 		default:
@@ -148,7 +148,7 @@ func offRecipe(pins []lock.Pin, recipes []recipe) []string {
 		r, ok := byName[p.Origin]
 		if !ok {
 			off = append(off, fmt.Sprintf("%s=%s, which no recipe makes now", p.Name, p.Version))
-		} else if want := fmt.Sprintf("%s-r%d", r.Version, r.Epoch); p.Version != want {
+		} else if want := r.pkgver(); p.Version != want {
 			off = append(off, fmt.Sprintf("%s=%s, not recipes/%s.yaml's %s", p.Name, p.Version, r.File, want))
 		}
 	}
@@ -229,7 +229,7 @@ func outdated(l lock.File, recipes []recipe, index []apkPackage) (pins, over []s
 		}
 	}
 	for _, r := range recipes {
-		want := fmt.Sprintf("%s-r%d", r.Version, r.Epoch)
+		want := r.pkgver()
 		if v := byOrigin[r.Name]; v != "" && apkver.Compare(v, want) > 0 {
 			over = append(over, r.File+" "+want+" "+v)
 		}
