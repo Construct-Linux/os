@@ -273,6 +273,38 @@ func TestNeedlesProposeStopsClean(t *testing.T) {
 	}
 }
 
+// proposals are the heads of the pull requests needles-propose opened, in order.
+func (n tNeedles) proposals(t *testing.T) []string {
+	t.Helper()
+	b, err := os.ReadFile(n.heads)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Fields(string(b))
+}
+
+// One build proposed again, with fewer or more views than one proposal holds, proposes each time:
+// the branches of one build's proposals never stand in each other's way.
+func TestNeedlesProposeSameBuildAgain(t *testing.T) {
+	n := newNeedles(t)
+	from := t.TempDir()
+	for _, count := range []int{3, 25, 3} {
+		l := look{Version: "20261221.1", OS: "abc"}
+		for i := range count {
+			name := fmt.Sprintf("shell-%02d", i)
+			tRunView(t, from, name, needle.GroupShell)
+			l.Views = append(l.Views, lookView{Name: name, Group: needle.GroupShell, New: true})
+		}
+		writeLook(t, from, l)
+		if err := needlesPropose([]string{"-from", from, "-needles", n.checkout}); err != nil {
+			t.Fatalf("%d views: %v", count, err)
+		}
+	}
+	for _, h := range n.proposals(t) {
+		tGit(t, n.origin, "rev-parse", "--verify", "-q", "refs/heads/"+h)
+	}
+}
+
 // Only the run's views are compared: a picture the report keeps beside them (an installer's page)
 // is no view, and listing it as a new one would stop needles-propose on its missing group.
 func TestCompareNeedlesViewsOnly(t *testing.T) {
