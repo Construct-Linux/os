@@ -17,16 +17,57 @@ func TestKeydFollowsTheKeysTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := table.keydLines()
-	if err != nil {
-		t.Fatal(err)
-	}
 	conf, err := os.ReadFile("image/rootfs/etc/keyd/default.conf")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := keydBindings(string(conf)); strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("etc/keyd/default.conf's [meta] layer:\n%s\nkeys.json says:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	if strays := keydStrays(table, string(conf)); len(strays) > 0 {
+		t.Errorf("etc/keyd/default.conf departs from keys.json:\n%s", strings.Join(strays, "\n"))
+	}
+}
+
+// keydStrays are where a keyd file departs from the table.
+func keydStrays(table keysTable, conf string) []string {
+	want, err := table.keydLines()
+	if err != nil {
+		return []string{err.Error()}
+	}
+	got := keydBindings(conf)
+	var out []string
+	for _, l := range got {
+		if !slices.Contains(want, l) {
+			out = append(out, "binds "+l)
+		}
+	}
+	for _, l := range want {
+		if !slices.Contains(got, l) {
+			out = append(out, "lacks "+l)
+		}
+	}
+	return out
+}
+
+// What keyd reads, not how the file spells it, is compared, and every part of the file: a
+// composite layer ([meta+shift]), a remap of the Super key itself in another layer or a file it
+// includes bind Super chords as surely as [meta] does.
+func TestKeydStraysAreFound(t *testing.T) {
+	table := keysTable{Everywhere: []keyEntry{
+		{Key: "c", Sends: "<Control>Insert"}, {Key: "v", Sends: "<Shift>Insert"}, {Key: "x", Sends: "<Control>x"},
+	}}
+	const meta = "[ids]\n*\n\n[meta]\nc = C-insert\nv = S-insert\nx = C-x\n"
+	for conf, strays := range map[string]bool{
+		meta: false,
+		"# keyd's own spelling\n[ids]\n*\n[meta]\nc=C-insert\nv = S-Insert\nx  =  C-x\n": false,
+		meta + "\n[meta+shift]\nt = C-S-t\n":                                             true,
+		meta + "\n[main]\nleftmeta = layer(control)\n":                                   true,
+		"include common\n" + meta:                                                        true,
+		meta + "z = C-z\n":                                                               true,
+		"[ids]\n*\n\n[meta]\nc = C-insert\nv = S-insert\n":                               true,
+		"[ids]\n*\n\n[meta]\nc = C-insert\nv = S-insert\nx = S-delete\n":                 true,
+	} {
+		if got := keydStrays(table, conf); (len(got) > 0) != strays {
+			t.Errorf("keyd file %q: strays %q, want any: %v", conf, got, strays)
+		}
 	}
 }
 
