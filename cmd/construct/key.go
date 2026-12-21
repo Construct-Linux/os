@@ -137,10 +137,13 @@ func keyAdd(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 		}
 	}
 	// From here a failure takes the slot back: a slot with no record is a key with no name, which
-	// nothing lists and construct key remove cannot reach.
+	// nothing lists and construct key remove cannot reach. The likeliest is an interrupt, which
+	// cancelled ctx.
 	fail := func(err error) error {
 		if k.Slot >= 0 {
-			if werr := securitykey.Wipe(ctx, partition, password, k.Slot); werr != nil {
+			cctx, cancel := program.Cleanup(ctx)
+			defer cancel()
+			if werr := securitykey.Wipe(cctx, partition, password, k.Slot); werr != nil {
 				return fmt.Errorf("%w; and its slot %d, which stays in the disk's header: %v", err, k.Slot, werr)
 			}
 		}

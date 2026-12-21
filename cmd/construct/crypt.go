@@ -78,7 +78,11 @@ func makeVar(ctx context.Context, log *slog.Logger, partition string, p person, 
 		log.Info("preparing /var")
 		err = prepareVar(ctx, dev, p, registered)
 	}
-	if cerr := program.Run(ctx, "cryptsetup", "close", installVar); err == nil {
+	// Closed though an interrupt cancelled ctx: an open /var holds the partition, and the next
+	// install fails as the kernel reads the new table.
+	cctx, cancel := program.Cleanup(ctx)
+	defer cancel()
+	if cerr := program.Run(cctx, "cryptsetup", "close", installVar); err == nil {
 		err = cerr
 	}
 	return recovery, err

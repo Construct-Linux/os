@@ -11,7 +11,17 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
+
+// Cleanup is a context for undoing what a command did: ctx's values without its cancel. A signal
+// cancels the command's context (main's NotifyContext), which is when undoing matters most and
+// when a program run on that context never starts. It ends by itself after a minute, many times
+// the slowest undoing takes (systemd-cryptenroll deriving the password's key to wipe a slot),
+// since a second Ctrl-C is caught too and would not end a program that hangs.
+func Cleanup(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+}
 
 // Run runs name with args, its output on construct's standard error.
 func Run(ctx context.Context, name string, args ...string) error {

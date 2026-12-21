@@ -46,8 +46,9 @@ func VarPartition(ctx context.Context, dev string) (string, error) {
 
 // Enroll adds a slot to partition's LUKS2 header that the key at device opens with pin and a touch
 // (systemd-cryptenroll's FIDO2 token, which the initrd's var-key reads), unlocked for it by the
-// person's password, and answers the slot. A new key is given pin first. It asks to be touched.
-// run is /run, where the PIN is held for systemd-cryptenroll.
+// person's password, and answers the slot; failing, it takes back a slot it wrote. A new key is
+// given pin first. It asks to be touched. run is /run, where the PIN is held for
+// systemd-cryptenroll.
 func Enroll(ctx context.Context, run, partition, password, device, pin string) (int, error) {
 	if err := ensurePIN(ctx, device, pin); err != nil {
 		return 0, err
@@ -67,14 +68,26 @@ func Enroll(ctx context.Context, run, partition, password, device, pin string) (
 	if err := os.WriteFile(filepath.Join(creds, "cryptenroll.fido2-pin"), []byte(pin), 0o600); err != nil {
 		return 0, err
 	}
-	if err := (program.With{Env: []string{"PASSWORD=" + password, "CREDENTIALS_DIRECTORY=" + creds}}).Run(ctx,
+	err = (program.With{Env: []string{"PASSWORD=" + password, "CREDENTIALS_DIRECTORY=" + creds}}).Run(ctx,
 		"systemd-cryptenroll", "--fido2-device="+device, "--fido2-with-client-pin=yes",
-		"--fido2-with-user-presence=yes", partition); err != nil {
+		"--fido2-with-user-presence=yes", partition)
+	// An interrupt can end systemd-cryptenroll after it wrote the slot, or Enroll just after
+	// systemd-cryptenroll finished: the header is read on a context the interrupt did not cancel,
+	// so that the slot is answered, or wiped when systemd-cryptenroll did not finish, since an
+	// error names no slot for the caller to take back.
+	cctx, cancel := program.Cleanup(ctx)
+	defer cancel()
+	after, aerr := tokenSlots(cctx, partition)
+	if err != nil {
+		if slot, serr := newSlot(before, after); aerr == nil && serr == nil {
+			if werr := Wipe(cctx, partition, password, slot); werr != nil {
+				return 0, fmt.Errorf("%w; and its slot %d, which stays in the disk's header: %v", err, slot, werr)
+			}
+		}
 		return 0, notTouched(err)
 	}
-	after, err := tokenSlots(ctx, partition)
-	if err != nil {
-		return 0, err
+	if aerr != nil {
+		return 0, aerr
 	}
 	return newSlot(before, after)
 }
