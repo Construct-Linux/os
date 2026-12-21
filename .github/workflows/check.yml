@@ -46,5 +46,14 @@ jobs:
           - name: Install gettext
             run: sudo apt-get install -y --no-install-recommends gettext
 
+      # The setuid policy's tests give files capabilities as root in a user namespace of their own
+      # (cmd/image/setuid_test.go), and fail here without one; Ubuntu's AppArmor denies an
+      # unconfined process's namespace its capabilities.
+      - name: Allow user namespaces
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
       - name: Check
         run: task check
