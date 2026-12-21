@@ -57,9 +57,11 @@ const usage = `usage:
 // interruptible is the context every command runs on, cancelled by what ends a command early, so
 // that the command still undoes what it changed (program.Cleanup). SIGHUP too: a dropped SSH
 // session must still let a command undo what it changed (bench puts the machine's own settings
-// back), which a process killed by the signal never does.
+// back), which a process killed by the signal never does. SIGPIPE too: the reader of its output
+// gone - the graphical installer's window closed - is a person who stopped it, and Go dies of the
+// signal at the next write to standard output unless it is caught, when the write fails instead.
 func interruptible() (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
 }
 
 func main() {

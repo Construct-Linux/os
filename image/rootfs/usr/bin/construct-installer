@@ -75,9 +75,31 @@ class Installer(Adw.ApplicationWindow):
         self.disks = self.read_disks()
         self.disk = next((d for d in self.disks if d["default"]), self.disks[0] if self.disks else None)
         self.login_edited = False
+        self.installing = False
         self.nav = Adw.NavigationView()
         self.set_content(self.nav)
         self.nav.add(self.welcome_page())
+        self.connect("close-request", self.on_close)
+
+    # Closed, the window takes construct's reader with it, and construct stops and undoes what it
+    # did (cmd/construct's interruptible): mid-install that is asked first.
+    def on_close(self, *args):
+        if not self.installing:
+            return False
+        dialog = Adw.AlertDialog(heading=_("Stop installing?"),
+                                 body=_("Construct is not installed, and what the disk held may already be erased."))
+        dialog.add_response("keep", _("Keep Installing"))
+        dialog.add_response("stop", _("Stop"))
+        dialog.set_response_appearance("stop", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("keep")
+        dialog.set_close_response("keep")
+        dialog.connect("response", lambda d, response: response == "stop" and self.stop())
+        dialog.present(self)
+        return True
+
+    def stop(self):
+        self.installing = False
+        self.close()
 
     # construct's disk list: never the stick this runs from.
     def read_disks(self):
@@ -268,6 +290,7 @@ class Installer(Adw.ApplicationWindow):
         page = self.page(_("Installing"), status, "installing")
         page.set_can_pop(False)
         self.nav.push(page)
+        self.installing = True
         self.errors = []
         self.recovery_key = ""
         keys = self.chosen_keys()
@@ -331,6 +354,7 @@ class Installer(Adw.ApplicationWindow):
 
     def on_exit(self, proc, result):
         proc.wait_finish(result)
+        self.installing = False
         if proc.get_successful():
             self.done()
         else:
@@ -365,6 +389,7 @@ class Installer(Adw.ApplicationWindow):
         self.nav.push(page)
 
     def failed(self, detail):
+        self.installing = False
         status = Adw.StatusPage(icon_name="dialog-error-symbolic", title=_("Construct was not installed"),
                                 description=detail.replace("construct: ", ""))
         status.set_child(self.button(_("Back"), "pill", lambda *args: self.nav.pop_to_tag("person")))
