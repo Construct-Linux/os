@@ -13,14 +13,14 @@ import (
 	"github.com/Construct-Linux/os/internal/fsx"
 )
 
-// A machine follows a channel: stable, the default sysupdate component (usr/lib/sysupdate.d), or
+// A machine follows a channel: testing, the default sysupdate component (usr/lib/sysupdate.d), or
 // another the image has transfers for (usr/lib/sysupdate.<channel>.d, cmd/image transfers.go).
 // construct-update.service reads which from channelFile: systemd-sysupdate's --component, or
-// nothing for stable.
+// nothing for testing.
 
 const (
 	channelFile    = "etc/construct/channel"
-	defaultChannel = "stable"
+	defaultChannel = "testing"
 )
 
 // channelCmd prints the channel the machine follows and those it could, or, given one, follows it
@@ -49,7 +49,7 @@ func channelCmd(args []string, w io.Writer, root string) error {
 		}
 	} else {
 		// construct-update.service reads it at every check: one cut short by a power cut would
-		// have the machine follow stable without a word.
+		// have the machine follow the default channel without a word.
 		body := "# Written by construct channel: the channel construct-update.service follows.\n" +
 			"SYSUPDATE_COMPONENT=--component=" + ch + "\n"
 		if err := fsx.WriteFile(file, []byte(body), 0o644); err != nil {
@@ -60,21 +60,22 @@ func channelCmd(args []string, w io.Writer, root string) error {
 	return nil
 }
 
-// channelsOf are the channels the root has transfers for, stable first.
+// channelsOf are the channels the root has transfers for: each its own component, the default's
+// too (cmd/image transfers.go).
 func channelsOf(root string) ([]string, error) {
 	dirs, err := filepath.Glob(filepath.Join(root, "usr/lib/sysupdate.*.d"))
 	if err != nil {
 		return nil, err
 	}
-	var others []string
+	var chs []string
 	for _, d := range dirs {
-		others = append(others, strings.TrimSuffix(strings.TrimPrefix(filepath.Base(d), "sysupdate."), ".d"))
+		chs = append(chs, strings.TrimSuffix(strings.TrimPrefix(filepath.Base(d), "sysupdate."), ".d"))
 	}
-	sort.Strings(others)
-	return append([]string{defaultChannel}, others...), nil
+	sort.Strings(chs)
+	return chs, nil
 }
 
-// currentChannel is the channel channelFile names, stable without it.
+// currentChannel is the channel channelFile names, the default without it.
 func currentChannel(root string) string {
 	b, err := os.ReadFile(filepath.Join(root, channelFile))
 	if err != nil {

@@ -1,4 +1,4 @@
-# Downloads the newest release of the channel the machine follows (stable, the default sysupdate
+# Downloads the newest release of the channel the machine follows (testing, the default sysupdate
 # component, or the one construct channel wrote into /etc/construct/channel) and writes it into the
 # slot the machine did not boot, once systemd-pull has checked the channel's signature and every
 # file. It never reboots: the person is told
@@ -13,7 +13,7 @@ ConditionPathExists=/dev/mapper/var
 
 [Service]
 Type=oneshot
-# SYSUPDATE_COMPONENT: --component=<channel>, or unset for stable.
+# SYSUPDATE_COMPONENT: --component=<channel>, or unset for testing.
 EnvironmentFile=-/etc/construct/channel
 # An update that stopped half way - a refused kernel image after its slot was written, a lost
 # network - is never booted (it has no kernel image), but systemd-sysupdate will not write that

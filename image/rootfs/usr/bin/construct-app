@@ -226,7 +226,7 @@ class KeysPage(Adw.PreferencesPage):
 class UpdatesPage(Adw.PreferencesPage):
     """The release this machine runs and the channel it follows (construct channel)."""
 
-    CHANNELS = [("stable", _("Stable")), ("testing", _("Testing"))]
+    CHANNELS = [("testing", _("Testing")), ("stable", _("Stable"))]
 
     def __init__(self, window):
         super().__init__(title=_("Updates"), icon_name="software-update-available-symbolic")

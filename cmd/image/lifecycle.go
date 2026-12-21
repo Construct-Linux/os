@@ -242,10 +242,10 @@ func (r *report) refuseForged(l *lifeRun) (bool, error) {
 }
 
 // urlUpdate is step 4: v2 comes from its channel - the update CDN, played by an HTTP server on
-// this host, which the channels' transfers are pointed at - by the daily timer's service. stable
-// lists v1 alone, so the machine finds nothing newer there; following testing, it takes v2, each
-// file through a redirect as from the CDN to GitHub. It reports whether the machine booted and
-// came back from the reboot into v2.
+// this host, which the channels' transfers are pointed at - by the daily timer's service. The
+// machine follows testing from its install; told to follow stable, which lists v1 alone, it finds
+// nothing newer; back on testing, the default, it takes v2, each file through a redirect as from
+// the CDN to GitHub. It reports whether the machine booted and came back from the reboot into v2.
 func (r *report) urlUpdate(l *lifeRun, cdn *updateCDN) bool {
 	dir, versions := l.dir, l.versions
 	url := cdn.url
@@ -254,14 +254,18 @@ func (r *report) urlUpdate(l *lifeRun, cdn *updateCDN) bool {
 		r.add("boot for the URL update", false, err.Error())
 		return false
 	}
-	_, err = g.run(`for ch in stable testing; do d=/usr/lib/sysupdate.$ch.d; e=/etc/sysupdate.$ch.d; `+
-		`[ $ch = stable ] && d=/usr/lib/sysupdate.d && e=/etc/sysupdate.d; mkdir -p $e && for f in $d/*.transfer; do `+
-		`sed "s|^Path=https://.*|Path=`+url+`/$ch|" "$f" > $e/$(basename "$f") || exit 1; done; done`, "")
+	// Every component's transfers, the default's and each channel's own, as /etc's copies read from
+	// the test CDN: its address for the build's, the channel still the path's last part.
+	_, err = g.run(`for d in /usr/lib/sysupdate.d /usr/lib/sysupdate.*.d; do e=/etc/${d#/usr/lib/}; mkdir -p $e && for f in $d/*.transfer; do `+
+		`sed "s|^Path=https://[^/]*/|Path=`+url+`/|" "$f" > $e/$(basename "$f") || exit 1; done; done`, "")
 	r.add("point the channels at the test CDN", err == nil, url+errText(err))
-	_, err = g.run(`systemctl start construct-update.service`, "")
+	outs, err := g.run(`construct channel`, "")
+	r.add("testing is the default", err == nil && strings.HasPrefix(outs, "testing (of"), oneLine(outs)+errText(err))
+	_, err = g.run(`construct channel stable && systemctl start construct-update.service`, "")
 	esp, _ := g.run(`ls /boot/EFI/Linux/`, "")
 	r.add("stable has nothing newer", err == nil && !strings.Contains(esp, versions["v2"]), oneLine(esp)+errText(err))
-	outs, err := g.run(`construct channel testing && construct channel`, "")
+	// Back on the default, the file is gone: what follows comes through the default component.
+	outs, err = g.run(`construct channel testing && construct channel && ! test -e /etc/construct/channel`, "")
 	r.add("follow testing", err == nil && strings.HasPrefix(outs, "following testing") && strings.Contains(outs, "\ntesting (of"), oneLine(outs)+errText(err))
 	_, err = g.run(`systemctl start construct-update.service`, "")
 	outs, _ = g.run(`journalctl -b --no-pager -o cat -u construct-update.service | tail -3`, "")

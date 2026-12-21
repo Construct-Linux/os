@@ -21,9 +21,12 @@ import (
 // <updates>/releases/<version>/, which the CDN redirects a channel's file to, so an index is the
 // only thing a channel holds.
 
-// channels are the channels machines follow: the default sysupdate component is the first, each
-// other its own component (sysupdate.<channel>.d, construct channel).
-var channels = []string{"stable", "testing"}
+// channels are the channels machines follow, each its own sysupdate component
+// (sysupdate.<channel>.d, construct channel). The first is also the default component, which a
+// machine that names none follows: testing, which every release goes to (release:publish); stable
+// has only what a person promoted, and a machine following a channel no release reaches never
+// updates.
+var channels = []string{"testing", "stable"}
 
 // releaseFile is a release file's name: its version is what a channel keeps or drops it by.
 var releaseFile = regexp.MustCompile(`^construct_([0-9]{8}\.[0-9]+)(?:_[0-9a-f-]{36}\.(?:root|verity)\.raw\.xz|\.efi)$`)

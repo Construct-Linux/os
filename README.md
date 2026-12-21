@@ -118,9 +118,10 @@ of a forgotten password. Take the stick out and restart.
   touch, and its touch answers sudo, polkit and the lock screen. **A fingerprint**, enrolled in
   Settings, answers the login and lock screens only, beside the password.
 - **Updates** are checked once a day and written into the slot not running; a notice says when a
-  restart will start the new version. A machine follows `stable` unless told to follow `testing`
-  (`sudo construct channel testing`). A release's stick, plugged in, is an update too. A version
-  that fails to bring the desktop up three times is dropped for the one before it.
+  restart will start the new version. A machine follows `testing`, which every release reaches
+  first, unless told to follow `stable` (`sudo construct channel stable`), which takes a release
+  once it has held up. A release's stick, plugged in, is an update too. A version that fails to
+  bring the desktop up three times is dropped for the one before it.
 - **Factory reset**: `sudo systemctl start factory-reset.target` restarts the machine, makes
   `/var` anew (every person, file, container and setting gone; the system slots untouched) and
   GNOME's Initial Setup asks who it is for. The disk still opens with the password it was installed
