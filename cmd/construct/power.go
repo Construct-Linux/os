@@ -11,12 +11,12 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"time"
 
 	"github.com/Construct-Linux/os/internal/power"
+	"github.com/Construct-Linux/os/internal/program"
 )
 
 // sleepMessageID marks the journal entry the sleep hook writes for each suspend, which construct
@@ -30,7 +30,7 @@ const sleepState = "/run/construct/power-sleep.json"
 // suspend since this boot cost.
 func powerCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	if len(args) > 0 && args[0] == "suspend" {
-		return powerSuspends(stdout)
+		return powerSuspends(ctx, stdout)
 	}
 	fl := flag.NewFlagSet("power", flag.ContinueOnError)
 	seconds := fl.Int("seconds", 10, "how long to measure over")
@@ -149,13 +149,13 @@ func sleepSummary(s power.Sleep) string {
 }
 
 // powerSuspends lists what each suspend of this boot cost: /var's journal keeps every boot's.
-func powerSuspends(stdout io.Writer) error {
-	out, err := exec.Command("journalctl", "-b", "--no-pager", "-o", "json", "MESSAGE_ID="+sleepMessageID).Output()
-	if err != nil {
-		return fmt.Errorf("journalctl: %w", err)
+func powerSuspends(ctx context.Context, stdout io.Writer) error {
+	var out bytes.Buffer
+	if err := (program.With{Stdout: &out}).Run(ctx, "journalctl", "-b", "--no-pager", "-o", "json", "MESSAGE_ID="+sleepMessageID); err != nil {
+		return err
 	}
 	n := 0
-	sc := bufio.NewScanner(bytes.NewReader(out))
+	sc := bufio.NewScanner(&out)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
 		var e map[string]any

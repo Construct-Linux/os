@@ -434,7 +434,7 @@ func dropTime(_ []string, a slog.Attr) slog.Attr {
 type systemctl struct{}
 
 func (systemctl) Active(ctx context.Context, unit string) (bool, error) {
-	err := exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", unit).Run()
+	err := program.Run(ctx, "systemctl", "is-active", "--quiet", unit)
 	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
 		return false, nil
 	}
@@ -442,10 +442,7 @@ func (systemctl) Active(ctx context.Context, unit string) (bool, error) {
 }
 
 func (systemctl) Reboot(ctx context.Context) error {
-	if out, err := exec.CommandContext(ctx, "systemctl", "reboot").CombinedOutput(); err != nil {
-		return fmt.Errorf("systemctl reboot: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return program.Run(ctx, "systemctl", "reboot")
 }
 
 // pendingCmd prints the version systemd-boot starts at the next boot when it is newer than the

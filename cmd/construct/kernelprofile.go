@@ -7,9 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
+
+	"github.com/Construct-Linux/os/internal/program"
 )
 
 // kernelProfileCmd records the kernel at work on this machine for its AutoFDO profile, as the
@@ -36,11 +37,9 @@ func kernelProfileCmd(ctx context.Context, args []string, stdout io.Writer) erro
 		return errors.New("only Intel processors are recorded yet: AMD's branch event needs perf with libpfm4")
 	}
 	fmt.Fprintf(stdout, "Recording the kernel for %d minutes into %s. Use the machine as every day meanwhile.\n", *minutes, *out)
-	rec := exec.CommandContext(ctx, "perf", "record", "-e", "BR_INST_RETIRED.NEAR_TAKEN:k", "-a", "-N", "-b",
-		"-c", "500009", "-o", *out, "--", "sleep", strconv.Itoa(*minutes*60))
-	rec.Stdout, rec.Stderr = stdout, os.Stderr
-	if err := rec.Run(); err != nil {
-		return fmt.Errorf("perf record: %w", err)
+	if err := (program.With{Stdout: stdout}).Run(ctx, "perf", "record", "-e", "BR_INST_RETIRED.NEAR_TAKEN:k", "-a", "-N", "-b",
+		"-c", "500009", "-o", *out, "--", "sleep", strconv.Itoa(*minutes*60)); err != nil {
+		return err
 	}
 	fmt.Fprintf(stdout, "Done. On the machine that built this release, from the same commit:\n  task kernel:profile PERF=%s\n", *out)
 	return nil

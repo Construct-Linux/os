@@ -29,11 +29,12 @@ func Run(ctx context.Context, name string, args ...string) error {
 }
 
 // With is what a program is given besides its arguments: its standard input, variables added to
-// construct's environment, and where its standard output goes, construct's standard error without.
+// construct's environment, and where its standard output and standard error go, each construct's
+// standard error without. Its error has the last line of its standard error wherever that went.
 type With struct {
-	Stdin  []byte
-	Env    []string
-	Stdout io.Writer
+	Stdin          []byte
+	Env            []string
+	Stdout, Stderr io.Writer
 }
 
 // Run runs name with args as w says.
@@ -44,10 +45,14 @@ func (w With) Run(ctx context.Context, name string, args ...string) error {
 	}
 	c.Env = append(os.Environ(), w.Env...)
 	var said bytes.Buffer
-	c.Stdout, c.Stderr = os.Stderr, io.MultiWriter(os.Stderr, &said)
+	stdout, stderr := io.Writer(os.Stderr), io.Writer(os.Stderr)
 	if w.Stdout != nil {
-		c.Stdout = w.Stdout
+		stdout = w.Stdout
 	}
+	if w.Stderr != nil {
+		stderr = w.Stderr
+	}
+	c.Stdout, c.Stderr = stdout, io.MultiWriter(stderr, &said)
 	if err := c.Run(); err != nil {
 		err = fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
 		if said := strings.TrimSpace(said.String()); said != "" {

@@ -1,9 +1,11 @@
 package bench
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,10 +13,18 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/Construct-Linux/os/internal/program"
 )
 
 // What runs on the machine itself: the workloads, and a profile put in place with the zram swap
 // systemd's units own. The rest of the package decides and parses; this is the part that acts.
+
+// quiet runs a program whose output is not the person's: the workloads write their numbers to
+// files, and a failure's last line is in its error.
+var quiet = program.With{Stdout: io.Discard, Stderr: io.Discard}
 
 // Result is what one run of the workloads measured.
 type Result struct {
@@ -36,10 +46,10 @@ func Run(ctx context.Context, dir string, seconds int) (Result, error) {
 	}
 	out := filepath.Join(dir, "schbench.json")
 	threads := strconv.Itoa(max(1, runtime.NumCPU()/2))
-	err := exec.CommandContext(ctx, "schbench", "-m", "2", "-t", threads, "-r", strconv.Itoa(seconds), "-j", out).Run()
+	err := quiet.Run(ctx, "schbench", "-m", "2", "-t", threads, "-r", strconv.Itoa(seconds), "-j", out)
 	_ = load.Wait()
 	if err != nil {
-		return Result{}, fmt.Errorf("schbench: %w", err)
+		return Result{}, err
 	}
 	b, err := os.ReadFile(out)
 	if err != nil {
@@ -51,14 +61,14 @@ func Run(ctx context.Context, dir string, seconds int) (Result, error) {
 
 	// A large buffered write, and small direct reads beside it: what writeback limits and the I/O
 	// scheduler decide is how long those reads wait.
-	_ = exec.Command("sync").Run()
-	fio, err := exec.CommandContext(ctx, "fio", "--output-format=json", "--directory="+dir, "--runtime="+strconv.Itoa(seconds),
+	unix.Sync()
+	var fio bytes.Buffer
+	if err := (program.With{Stdout: &fio, Stderr: io.Discard}).Run(ctx, "fio", "--output-format=json", "--directory="+dir, "--runtime="+strconv.Itoa(seconds),
 		"--time_based", "--name=writer", "--rw=write", "--bs=1M", "--size=2G",
-		"--name=reader", "--rw=randread", "--bs=4k", "--direct=1", "--size=256M").Output()
-	if err != nil {
-		return Result{}, fmt.Errorf("fio: %w", err)
+		"--name=reader", "--rw=randread", "--bs=4k", "--direct=1", "--size=256M"); err != nil {
+		return Result{}, err
 	}
-	if m.ReadP99, err = fioReadP99(fio, "reader"); err != nil {
+	if m.ReadP99, err = fioReadP99(fio.Bytes(), "reader"); err != nil {
 		return Result{}, err
 	}
 
@@ -71,10 +81,10 @@ func Run(ctx context.Context, dir string, seconds int) (Result, error) {
 	yaml := filepath.Join(dir, "stress.yaml")
 	// In a scope of its own that outlives a kill: systemd stops a unit the kernel's OOM killer
 	// reached, and stress-ng's in the caller's took the terminal, or the SSH session, with it.
-	if err := exec.CommandContext(ctx, "systemd-run", "--scope", "--quiet", "-p", "OOMPolicy=continue", "--",
+	if err := quiet.Run(ctx, "systemd-run", "--scope", "--quiet", "-p", "OOMPolicy=continue", "--",
 		"stress-ng", "--vm", "2", "--vm-bytes", strconv.FormatUint(total*6/10, 10), "--vm-keep",
-		"--timeout", strconv.Itoa(seconds)+"s", "--metrics-brief", "--yaml", yaml, "--quiet").Run(); err != nil {
-		return Result{}, fmt.Errorf("stress-ng --vm: %w", err)
+		"--timeout", strconv.Itoa(seconds)+"s", "--metrics-brief", "--yaml", yaml, "--quiet"); err != nil {
+		return Result{}, err
 	}
 	oomAfter, _ := vmstat("oom_kill")
 	m.OOMKills = float64(oomAfter - oomBefore)
@@ -90,7 +100,7 @@ func Run(ctx context.Context, dir string, seconds int) (Result, error) {
 
 // Use puts the machine under root under p: its settings, zram swap on or off with it, then the
 // page cache emptied so each run starts from the same place.
-func Use(root string, p Profile) error {
+func Use(ctx context.Context, root string, p Profile) error {
 	if err := apply(root, p); err != nil {
 		return err
 	}
@@ -106,16 +116,15 @@ func Use(root string, p Profile) error {
 		// that still fails is tried again before it counts.
 		var err error
 		for try := 0; try < 5; try++ {
-			var out []byte
-			if out, err = exec.Command("systemctl", args...).CombinedOutput(); err == nil {
+			if err = quiet.Run(ctx, "systemctl", args...); err == nil {
 				break
 			}
-			err = fmt.Errorf("systemctl %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 			time.Sleep(time.Second)
 		}
 		if err != nil {
-			log, _ := exec.Command("journalctl", "-q", "-n", "5", "-o", "cat", "-u", "systemd-zram-setup@zram0.service").Output()
-			return fmt.Errorf("%w; systemd-zram-setup: %s", err, strings.TrimSpace(string(log)))
+			var log bytes.Buffer
+			_ = (program.With{Stdout: &log, Stderr: io.Discard}).Run(ctx, "journalctl", "-q", "-n", "5", "-o", "cat", "-u", "systemd-zram-setup@zram0.service")
+			return fmt.Errorf("%w; systemd-zram-setup: %s", err, strings.TrimSpace(log.String()))
 		}
 		if !p.Zram {
 			if err := zramEmpty(); err != nil {
@@ -123,7 +132,7 @@ func Use(root string, p Profile) error {
 			}
 		}
 	}
-	_ = exec.Command("sync").Run()
+	unix.Sync()
 	return os.WriteFile(filepath.Join(root, "proc/sys/vm/drop_caches"), []byte("3"), 0o644)
 }
 

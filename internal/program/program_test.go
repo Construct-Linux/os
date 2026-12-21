@@ -3,6 +3,7 @@ package program
 import (
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
 )
@@ -26,5 +27,14 @@ func TestWith(t *testing.T) {
 	err := With{Stdin: []byte("in\n"), Env: []string{"WORD=given"}, Stdout: &out}.Run(context.Background(), "sh", "-c", "read x; echo $x $WORD")
 	if err != nil || out.String() != "in given\n" {
 		t.Errorf("With: %v, %q", err, out.String())
+	}
+}
+
+// Its standard error goes where asked, and the error still says why.
+func TestWithStderr(t *testing.T) {
+	var said bytes.Buffer
+	err := With{Stdout: io.Discard, Stderr: &said}.Run(context.Background(), "sh", "-c", "echo out; echo busy >&2; exit 1")
+	if err == nil || !strings.HasSuffix(err.Error(), ": busy") || said.String() != "busy\n" {
+		t.Errorf("With{Stderr}: %v, %q", err, said.String())
 	}
 }

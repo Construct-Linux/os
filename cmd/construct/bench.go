@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Construct-Linux/os/internal/bench"
+	"github.com/Construct-Linux/os/internal/program"
 )
 
 // benchDir is where the I/O workload writes: on /var's disk.
@@ -60,7 +61,10 @@ func benchCmd(ctx context.Context, args []string, stdout io.Writer) error {
 // fails is its error, the run's own beside it: the machine is left on settings it did not choose.
 func compare(ctx context.Context, stdout io.Writer, root string, rounds, seconds int, kernel, construct bench.Profile) (runs map[string][]bench.Result, err error) {
 	defer func() {
-		if rerr := bench.Use(root, construct); rerr != nil {
+		// After a signal too, which cancelled ctx: the restore is what it must not stop.
+		rctx, cancel := program.Cleanup(ctx)
+		defer cancel()
+		if rerr := bench.Use(rctx, root, construct); rerr != nil {
 			err = errors.Join(err, fmt.Errorf("this machine's own settings did not all come back, which a restart does: %w", rerr))
 		}
 	}()
@@ -76,7 +80,7 @@ func compare(ctx context.Context, stdout io.Writer, root string, rounds, seconds
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if err := bench.Use(root, p); err != nil {
+			if err := bench.Use(ctx, root, p); err != nil {
 				return nil, err
 			}
 			fmt.Fprintf(stdout, "round %d, %s settings...\n", r+1, p.Name)

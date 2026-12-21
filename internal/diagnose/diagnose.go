@@ -6,16 +6,18 @@ package diagnose
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/Construct-Linux/os/internal/program"
 )
 
 // Probe is one file of the archive and what writes it.
@@ -27,11 +29,13 @@ type Probe struct {
 	Alone bool
 }
 
-// Command is a probe whose file is a program's output, standard error too: what it could not read
-// is part of the answer.
+// Command is a probe whose file is a program's output, then its standard error: what it could not
+// read is part of the answer.
 func Command(file string, args ...string) Probe {
 	return Probe{File: file, Run: func(ctx context.Context) ([]byte, error) {
-		return exec.CommandContext(ctx, args[0], args[1:]...).CombinedOutput()
+		var out, said bytes.Buffer
+		err := program.With{Stdout: &out, Stderr: &said}.Run(ctx, args[0], args[1:]...)
+		return append(out.Bytes(), said.Bytes()...), err
 	}}
 }
 
