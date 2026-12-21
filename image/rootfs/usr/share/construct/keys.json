@@ -6,17 +6,17 @@
     {"key": "x", "does": "Cut", "sends": "<Control>x"}
   ],
   "shell": [
-    {"key": "Super", "does": "The overview; pressed twice, the app grid"},
-    {"key": "1 to 9", "does": "The dock's apps, in order"},
-    {"key": "a", "does": "The app grid"},
-    {"key": "s", "does": "Quick settings"},
-    {"key": "m", "does": "Notifications"},
-    {"key": "n", "does": "The newest notification"},
-    {"key": "l", "does": "Lock the screen"},
-    {"key": "h", "does": "Hide the window"},
-    {"key": "p", "does": "Switch displays"},
-    {"key": "o", "does": "Lock the screen's rotation"},
-    {"key": "k", "does": "This table"},
-    {"key": "Tab", "does": "Switch windows"}
+    {"key": "Super", "does": "The overview; pressed twice, the app grid", "bound": ["org.gnome.mutter overlay-key"]},
+    {"key": "1 to 9", "does": "The dock's apps, in order", "bound": ["org.gnome.shell.keybindings switch-to-application-1", "org.gnome.shell.keybindings switch-to-application-2", "org.gnome.shell.keybindings switch-to-application-3", "org.gnome.shell.keybindings switch-to-application-4", "org.gnome.shell.keybindings switch-to-application-5", "org.gnome.shell.keybindings switch-to-application-6", "org.gnome.shell.keybindings switch-to-application-7", "org.gnome.shell.keybindings switch-to-application-8", "org.gnome.shell.keybindings switch-to-application-9"]},
+    {"key": "a", "does": "The app grid", "bound": ["org.gnome.shell.keybindings toggle-application-view"]},
+    {"key": "s", "does": "Quick settings", "bound": ["org.gnome.shell.keybindings toggle-quick-settings"]},
+    {"key": "m", "does": "Notifications", "bound": ["org.gnome.shell.keybindings toggle-message-tray"]},
+    {"key": "n", "does": "The newest notification", "bound": ["org.gnome.shell.keybindings focus-active-notification"]},
+    {"key": "l", "does": "Lock the screen", "bound": ["org.gnome.settings-daemon.plugins.media-keys screensaver"]},
+    {"key": "h", "does": "Hide the window", "bound": ["org.gnome.desktop.wm.keybindings minimize"]},
+    {"key": "p", "does": "Switch displays", "bound": ["org.gnome.mutter.keybindings switch-monitor"]},
+    {"key": "o", "does": "Lock the screen's rotation", "bound": ["org.gnome.settings-daemon.plugins.media-keys rotate-video-lock-static"]},
+    {"key": "k", "does": "This table", "bound": ["org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/keys/ binding"]},
+    {"key": "Tab", "does": "Switch windows", "bound": ["org.gnome.desktop.wm.keybindings switch-applications"]}
   ]
 }

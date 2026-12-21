@@ -495,12 +495,7 @@ func superBindings(lines string) map[string]string {
 			if !strings.Contains(strings.ToLower(accel), "<super>") {
 				continue
 			}
-			var keys []string
-			for _, mod := range modRe.FindAllStringSubmatch(accel, -1) {
-				keys = append(keys, mod[1])
-			}
-			keys = append(keys, modRe.ReplaceAllString(accel, ""))
-			k := chordKey(keys)
+			k := accelChord(accel)
 			name := strings.TrimPrefix(f[0], "org.gnome.") + " " + f[1]
 			if m[k] != "" {
 				name = m[k] + ", " + name
@@ -509,6 +504,16 @@ func superBindings(lines string) map[string]string {
 		}
 	}
 	return m
+}
+
+// accelChord is a GTK accelerator ("<Super><Shift>t", or a modifier alone: "Super") in
+// chordKey's spelling.
+func accelChord(accel string) string {
+	var keys []string
+	for _, mod := range modRe.FindAllStringSubmatch(accel, -1) {
+		keys = append(keys, mod[1])
+	}
+	return chordKey(append(keys, modRe.ReplaceAllString(accel, "")))
 }
 
 // keydMeta maps each chord with Super that etc/keyd/default.conf's [meta] layer rebinds to what

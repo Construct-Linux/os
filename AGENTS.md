@@ -93,7 +93,9 @@ falling back from a release that does not come up.
   what Ctrl+letter means per application grows with every application (#107). Where an
   application binds those chords otherwise, its recipe fixes it (Ghostty's Shift+Insert, Code's
   terminal), never a table. `usr/share/construct/keys.json` lists the three and what the shell
-  binds; `go test ./cmd/image` holds keyd's file to it, and `construct-keys` (Super+K) shows it.
+  binds, each entry with the GSettings key that binds it; `go test ./cmd/image` holds keyd's file
+  to it, the build its shell half to the baked root's GSettings (refs), and `construct-keys`
+  (Super+K) shows it.
   keyd's socket stays closed to the session (recipes/keyd). `task test` pastes with Super+V in a
   GTK field and in Ghostty with different text on the clipboard and the primary selection, and
   moves and copies a file in Files with Super+X, C and V.

@@ -2,12 +2,14 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -33,6 +35,7 @@ func refs(root string) []string {
 	r.shells()
 	r.cups()
 	r.tmpfilesOverrides()
+	r.shellKeys()
 	r.libraries()
 	sort.Strings(r.problems)
 	return slices.Compact(r.problems)
@@ -452,6 +455,60 @@ func (r *refChecker) tmpfilesOverrides() {
 		}
 	}
 }
+
+// shellKeys checks the shell's half of keys.json, which construct-keys (Super+K) shows a person,
+// against what the root's GSettings binds for a new user: GNOME, Mutter, the settings daemon or
+// an extension rebinding a key would otherwise leave the table telling them what is no longer so.
+// Each chord an entry shows is held by the key it names; a custom keybinding, only at a path
+// gnome-settings-daemon's list of them names, as it runs no other.
+func (r *refChecker) shellKeys() {
+	table, err := readKeysTable(filepath.Join(r.root, keysJSON))
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		r.fail("%v", err)
+		return
+	}
+	g, err := readGSettings(r.root)
+	if err != nil {
+		r.fail("the root's GSettings schemas: %v", err)
+		return
+	}
+	const customs = "org.gnome.settings-daemon.plugins.media-keys"
+	listed, _ := g.value(customs, "custom-keybindings")
+	for _, e := range table.Shell {
+		chords := e.chords()
+		if len(chords) != len(e.Bound) {
+			r.fail("%s: %s (%s) shows %d chords and names %d keys", keysJSON, e.label(), e.Does, len(chords), len(e.Bound))
+			continue
+		}
+		for i, b := range e.Bound {
+			schema, key, _ := strings.Cut(b, " ")
+			v, ok := g.value(schema, key)
+			switch _, path, custom := strings.Cut(schema, customs+".custom-keybinding:"); {
+			case !ok:
+				r.fail("%s: %s (%s): %s is in no schema of the root", keysJSON, e.label(), e.Does, b)
+			case custom && !slices.Contains(gvariantStrings(listed), path):
+				r.fail("%s: %s (%s): %s custom-keybindings does not name %s", keysJSON, e.label(), e.Does, customs, path)
+			case !slices.ContainsFunc(gvariantStrings(v), func(a string) bool { return accelChord(a) == chords[i] }):
+				r.fail("%s: %s (%s): %s is %s", keysJSON, e.label(), e.Does, b, v)
+			}
+		}
+	}
+}
+
+// gvariantStrings are the strings of a GVariant's text form: one ('<Super>k'), or an array of
+// them (['<Super>m'], @as []).
+func gvariantStrings(v string) []string {
+	var out []string
+	for _, m := range gvariantString.FindAllStringSubmatch(v, -1) {
+		out = append(out, m[1]+m[2])
+	}
+	return out
+}
+
+var gvariantString = regexp.MustCompile(`'([^']*)'|"([^"]*)"`)
 
 // libraries checks that the loader finds every library the root's ELF files link.
 func (r *refChecker) libraries() {
