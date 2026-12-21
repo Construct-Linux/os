@@ -236,11 +236,11 @@ func (r *report) refuseForged(l *lifeRun) (bool, error) {
 			return false, nil
 		}
 		u := g.waitUpdate(15 * time.Minute)
-		esp, _ := g.run(`ls /boot/EFI/Linux/`, "")
+		esp, err := g.run(`ls /boot/EFI/Linux/`, "")
 		// Refused by systemd-sysupdate itself: a unit that never ran, or failed before sysupdate
 		// read the stick (its mount), refused nothing.
-		refused := u.ended && !u.ok && u.sysupdate != "" && !strings.Contains(esp, l.versions["v2"]) && g.version() == l.versions["v1"]
-		r.add("refuse a stick: "+bad, refused, u.detail()+"; ESP: "+oneLine(esp))
+		refused := u.ended && !u.ok && u.sysupdate != "" && err == nil && !strings.Contains(esp, l.versions["v2"]) && g.version() == l.versions["v1"]
+		r.add("refuse a stick: "+bad, refused, u.detail()+"; ESP: "+oneLine(esp)+errText(err))
 		powerOff(v, g)
 		_ = os.Remove(s)
 	}
@@ -270,7 +270,8 @@ func (r *report) urlUpdate(l *lifeRun, cdn *updateCDN) bool {
 	outs, err := g.run(`construct channel`, "")
 	r.add("testing is the default", err == nil && strings.HasPrefix(outs, "testing (of"), oneLine(outs)+errText(err))
 	_, err = g.run(`construct channel stable && systemctl start construct-update.service`, "")
-	esp, _ := g.run(`ls /boot/EFI/Linux/`, "")
+	esp, lsErr := g.run(`ls /boot/EFI/Linux/`, "")
+	err = errors.Join(err, lsErr)
 	r.add("stable has nothing newer", err == nil && !strings.Contains(esp, versions["v2"]), oneLine(esp)+errText(err))
 	// GNOME Software updates through systemd-sysupdated's host target, the default component,
 	// which its start makes the followed channel's again, as after a boot.
@@ -383,8 +384,9 @@ func (r *report) factoryReset(l *lifeRun, g *guest) {
 	}
 	running := g.version()
 	r.add("factory reset reboots", err == nil && running == l.versions["v2"], "running "+running+errText(err))
-	gone, _ := g.run(`ls /var/home/; getent passwd `+lifecycleUser+`; cat /etc/construct-marker 2>&1`, "")
-	r.add("factory reset forgets the person", !strings.Contains(gone, lifecycleUser) && !strings.Contains(gone, "kept"), oneLine(gone))
+	// Whether the guest answered is the last command's status: cat fails on the marker it should not find.
+	gone, err := g.run(`ls /var/home/; getent passwd `+lifecycleUser+`; cat /etc/construct-marker 2>&1; true`, "")
+	r.add("factory reset forgets the person", err == nil && !strings.Contains(gone, lifecycleUser) && !strings.Contains(gone, "kept"), oneLine(gone)+errText(err))
 	setup, _ := g.run(`for i in $(seq 60); do loginctl list-sessions --no-legend | grep -q gnome-initial-setup && break; sleep 2; done; loginctl list-sessions --no-legend | awk '{print $3}' | sort -u | tr '\n' ' '`, "")
 	r.add("initial setup for the new person", strings.Contains(setup, "gnome-initial-setup"), "sessions: "+setup)
 }
