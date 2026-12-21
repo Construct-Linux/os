@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -326,7 +327,8 @@ func (r *report) urlUpdate(l *lifeRun, cdn *updateCDN) bool {
 	r.add("the person is told to reboot", strings.TrimSpace(mark) == versions["v2"], "reboot-required: "+oneLine(mark))
 	// Told once: the mark stays until the reboot, and a path unit whose service went inactive
 	// fires again while it does - a new notice each time, until the trigger limit fails the path.
-	// The user manager's lines are matched by USER_UNIT: --user-unit, run as root, also asks for
+	// A notice that did not come again is no condition to wait for: ten seconds is longer than the
+	// path takes to hit its limit (2 s). The user manager's lines are matched by USER_UNIT: --user-unit, run as root, also asks for
 	// root's UID, and found none.
 	told, _ := g.run(fmt.Sprintf(`sleep 10; sudo -u %s XDG_RUNTIME_DIR=/run/user/1000 systemctl --user is-failed construct-reboot-notice.path; `+
 		`journalctl -b -o cat USER_UNIT=construct-reboot-notice.service | grep -c '^Starting '`, lifecycleUser), "")
@@ -360,9 +362,10 @@ func (r *report) urlUpdate(l *lifeRun, cdn *updateCDN) bool {
 	r.add("the reboot left /var clean", strings.TrimSpace(replayed) == "0", "journal replays at this boot: "+oneLine(replayed))
 	ok, detail := g.waitUnit2Active("boot-complete.target", 5*time.Minute)
 	r.add("v2 comes up", ok, detail)
-	time.Sleep(10 * time.Second) // systemd-bless-boot runs once the target is reached
+	// systemd-bless-boot renames the kernel image once the target is reached.
+	_, blessing := g.waitUnit2Active("systemd-bless-boot.service", time.Minute)
 	esp, _ = g.run(`ls /boot/EFI/Linux/`, "")
-	r.add("v2 is blessed", strings.Contains(esp, "construct_"+versions["v2"]+".efi"), oneLine(esp))
+	r.add("v2 is blessed", strings.Contains(esp, "construct_"+versions["v2"]+".efi"), oneLine(esp)+"; "+blessing)
 	powerOff(v, g)
 	return true
 }
@@ -495,8 +498,9 @@ func (r *report) securityKey(m, first qemu.Machine, dir string) bool {
 	}
 	r.add("no error opening it with the key", strings.TrimSpace(used) == "end", oneLine(used))
 	r.cryptFlags(g, "the key's mapping has crypttab's flags")
-	// No password was typed, and the keyring is open all the same.
-	keyring, _ := g.run(`sleep 20; `+keyringRoundTrip(lifecycleUser, 1000), "")
+	// No password was typed, and the keyring is open all the same, once GDM logged the person in.
+	g.waitSession(lifecycleUser, 2*time.Minute)
+	keyring, _ := g.run(keyringRoundTrip(lifecycleUser, 1000), "")
 	r.add("the login keyring is open after the key", strings.TrimSpace(keyring) == "kept", oneLine(keyring))
 	powerOff(v, g)
 
@@ -711,9 +715,9 @@ const (
 // person checks who an installed machine is for: logged in once their password opened /var, no live
 // user, and sudo asks for their password and takes it.
 func (r *report) person(g *guest) {
-	sessions, _ := g.run(`sleep 20; loginctl list-sessions --no-legend | awk '{print $3}' | sort -u | tr '\n' ' '`, "")
 	// The password opened /var at boot: GDM logs the person in, and there is no live user.
-	r.add("logged in at boot", strings.Contains(sessions, lifecycleUser) && !strings.Contains(sessions, "live"), "sessions: "+sessions)
+	in, sessions := g.waitSession(lifecycleUser, 2*time.Minute)
+	r.add("logged in at boot", in && !slices.Contains(sessionUsers(sessions), "live"), "sessions: "+oneLine(sessions))
 	name, _ := g.run(`hostnamectl hostname`, "")
 	r.add("the computer's name", strings.TrimSpace(name) == lifecycleHostname, "hostname: "+oneLine(name))
 	// Their login keyring has no password of its own (construct clearKeyring): open once GDM logs
@@ -744,6 +748,28 @@ func sudoRanID(out string) bool {
 // sessionsScript prints each login session's user, class and whether it is the seat's active one.
 const sessionsScript = `for s in $(loginctl list-sessions --no-legend | awk '{print $1}'); do ` +
 	`echo "session $s $(loginctl show-session $s -p Name -p Class -p Active --value | tr '\n' ' ')"; done; `
+
+// sessionUsers are the users with a session in what sessionsScript printed.
+func sessionUsers(sessions string) []string {
+	var users []string
+	for _, line := range strings.Split(sessions, "\n") {
+		if f := strings.Fields(line); len(f) > 2 && f[0] == "session" {
+			users = append(users, f[2])
+		}
+	}
+	return users
+}
+
+// waitSession waits up to d for user to have a login session, as GDM makes one when it gets to
+// it, and answers whether they had and the sessions sessionsScript printed last.
+func (g *guest) waitSession(user string, d time.Duration) (bool, string) {
+	var sessions string
+	in := until(d, 2*time.Second, func() bool {
+		sessions, _ = g.run(sessionsScript, "")
+		return slices.Contains(sessionUsers(sessions), user)
+	})
+	return in, sessions
+}
 
 // installAsTheInstaller runs the command construct-installer's Erase and Install runs - which
 // construct-installer --install-argv prints, so it is written once - from inside the live session
