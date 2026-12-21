@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -117,8 +118,10 @@ func (s sources) forkFinding(ctx context.Context, f forks.Pin) (*finding, error)
 		fmt.Fprintf(&b, "| %s | [`%s`](%s) | %s |\n", cm.Commit.Committer.Date.Format("2006-01-02"), cm.SHA[:7], cm.URL, strings.ReplaceAll(strings.TrimSpace(subject), "|", "\\|"))
 		rows++
 	}
+	// cmd/fork names a fork by its recipe's name, as a person types it.
+	name := strings.TrimSuffix(filepath.Base(f.Recipe), ".yaml")
 	fmt.Fprintf(&b, "\n`task fork:sync -- %s` merges %s into %s and writes the report; the fork-merge skill resolves what conflicts; "+
-		"`task fork:check` and `task fork:pin -- %s` verify the tree and move this pin.\n", f.Recipe, repo.Parent.DefaultBranch, f.Branch, f.Recipe)
+		"`task fork:check -- %s` and `task fork:pin -- %s` verify the tree and move this pin.\n", name, repo.Parent.DefaultBranch, f.Branch, name, name)
 	return &finding{key: "forks:" + f.Name, title: fmt.Sprintf("update: %s is %d commit(s) behind %s", f.Name, c.AheadBy, repo.Parent.FullName),
 		labels: []string{"update", "area:desktop"}, body: b.String()}, nil
 }
