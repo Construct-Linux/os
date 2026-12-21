@@ -56,10 +56,15 @@ func benchCmd(ctx context.Context, args []string, stdout io.Writer) error {
 }
 
 // compare runs the workloads rounds times under kernel and under construct, the machine under
-// root's own settings, in A B B A order, and puts construct back whatever happens.
-func compare(ctx context.Context, stdout io.Writer, root string, rounds, seconds int, kernel, construct bench.Profile) (map[string][]bench.Result, error) {
-	defer func() { _ = bench.Use(root, construct) }()
-	runs := map[string][]bench.Result{}
+// root's own settings, in A B B A order, and puts construct back whatever happens. A restore that
+// fails is its error, the run's own beside it: the machine is left on settings it did not choose.
+func compare(ctx context.Context, stdout io.Writer, root string, rounds, seconds int, kernel, construct bench.Profile) (runs map[string][]bench.Result, err error) {
+	defer func() {
+		if rerr := bench.Use(root, construct); rerr != nil {
+			err = errors.Join(err, fmt.Errorf("this machine's own settings did not all come back, which a restart does: %w", rerr))
+		}
+	}()
+	runs = map[string][]bench.Result{}
 	order := []bench.Profile{kernel, construct}
 	for r := 0; r < rounds; r++ {
 		for i := range order {
