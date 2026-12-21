@@ -105,8 +105,9 @@ func TestConflictThenResolve(t *testing.T) {
 	git(t, w.fork, "cherry-pick", taken)
 
 	var out bytes.Buffer
-	if err := syncCmd(ctx, w.args("thefork"), &out); err != nil {
-		t.Fatal(err)
+	// A merge left for a person is not a sync that succeeded: what runs it next must stop.
+	if err := syncCmd(ctx, w.args("thefork"), &out); err == nil {
+		t.Error("sync left conflicts and succeeded")
 	}
 	r := w.report(t)
 	if r.Result != "conflicts" || !strings.Contains(out.String(), "conflicts in 2 file(s)") {
@@ -279,6 +280,45 @@ func TestSquashedUpstream(t *testing.T) {
 	if _, err := git2(w.fork, "merge-base", "--is-ancestor", "upstream/main", "HEAD"); err != nil {
 		t.Error("upstream's head is not recorded as merged")
 	}
+}
+
+// task fork:update, as a person runs it: -ours goes to the sync and the fork is checked and
+// pinned; a conflict stops it at the sync's report, with nothing checked or pinned.
+func TestUpdateTask(t *testing.T) {
+	if _, err := exec.LookPath("task"); err != nil {
+		t.Skip("task is not installed")
+	}
+	update := func(w world, extra ...string) (string, error) {
+		c := exec.Command("task", append([]string{"fork:update", "--"}, append(w.args("thefork"), extra...)...)...)
+		c.Dir = filepath.Join("..", "..")
+		out, err := c.CombinedOutput()
+		return string(out), err
+	}
+	t.Run("ours", func(t *testing.T) {
+		w := setup(t)
+		git(t, w.upstream, "fetch", "-q", w.fork, "gnome-51:fork")
+		git(t, w.upstream, "merge", "-q", "--squash", "fork")
+		git(t, w.upstream, "commit", "-q", "-m", "version 2.0")
+		out, err := update(w, "-ours")
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		recipe, _ := os.ReadFile(filepath.Join(w.recipes, "thefork.yaml"))
+		if r := w.report(t); r.Result != "recorded" || !strings.Contains(string(recipe), "expected-commit: "+git(t, w.fork, "rev-parse", "HEAD")) {
+			t.Errorf("%+v\n%s\n%s", r, recipe, out)
+		}
+	})
+	t.Run("conflict", func(t *testing.T) {
+		w := setup(t)
+		write(t, w.upstream, "a.txt", "one, upstream's way\ntwo\nthree\n")
+		git(t, w.upstream, "commit", "-q", "-a", "-m", "a: fix the first line")
+		before, _ := os.ReadFile(filepath.Join(w.recipes, "thefork.yaml"))
+		out, err := update(w)
+		after, _ := os.ReadFile(filepath.Join(w.recipes, "thefork.yaml"))
+		if err == nil || !strings.Contains(out, "conflicts in 1 file(s)") || strings.Contains(out, "FAIL:") || !bytes.Equal(before, after) {
+			t.Errorf("update past a conflict: %v\n%s", err, out)
+		}
+	})
 }
 
 func git2(dir string, args ...string) (string, error) {
