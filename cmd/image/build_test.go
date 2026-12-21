@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -150,6 +151,68 @@ func TestMergeLaysLaterLayersOver(t *testing.T) {
 }
 
 func filepathDir(name string) string { return filepath.Dir(strings.TrimSuffix(name, "/")) }
+
+// A root built with the release key carries its keyring where construct install and
+// systemd-sysupdate read it, and nothing else task usb keeps beside it: the PCR key's public half
+// and the Secure Boot variables, a test stick's dbx among them, are the ESP's and the kernel
+// image's.
+func TestTheRootCarriesTheReleaseKeyringAlone(t *testing.T) {
+	t.Chdir(t.TempDir())
+	emptyTar := func(p string) {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tar.NewWriter(f).Close(); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	emptyTar(filepath.Join(out, "rootfs.tar"))
+	emptyTar(filepath.Join(out, "firmware", "firmware.tar"))
+	for _, d := range []string{filepath.Join(out, "modules"), "image/rootfs", themeDir, cliDir, transfersDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// What task usb leaves in keyDir.
+	writeFile(t, filepath.Join(keyDir, "release.pgp"), []byte("the keyring"))
+	writeFile(t, filepath.Join(keyDir, "pcr-public.pem"), []byte("pcr"))
+	for _, v := range []string{"PK", "KEK", "db", "dbx"} {
+		writeFile(t, filepath.Join(keyDir, "secureboot", v+".auth"), []byte(v))
+	}
+	dst := filepath.Join(t.TempDir(), "root.tar")
+	if err := merge(rootLayers(false), dst); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	got := map[string]string{}
+	tr := tar.NewReader(f)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.Typeflag == tar.TypeReg {
+			b, _ := io.ReadAll(tr)
+			got[h.Name] = string(b)
+		}
+	}
+	want := map[string]string{update.KeyringPath: "the keyring", "usr/lib/systemd/import-pubring.pgp": "the keyring"}
+	if !maps.Equal(got, want) {
+		t.Errorf("the root's files from %s: %q, want %q", keyDir, got, want)
+	}
+}
 
 // The build fails unless root has no password: on a read-only root nothing could remove one.
 func TestRootLocked(t *testing.T) {
