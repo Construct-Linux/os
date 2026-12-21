@@ -30,8 +30,17 @@ func lifecycle(args []string) error {
 	keys := filepath.Join(".cache", "test-keys")
 	_ = fl.Parse(args)
 
+	// Held before the last run's files are cleared: another run's machine may have them open.
+	d, err := qemu.LockDir(out)
+	if err != nil {
+		return err
+	}
+	defer d.Unlock()
+	if err := clearRun(dir); err != nil {
+		return err
+	}
 	versions := map[string]string{}
-	for _, v := range []string{"v1", "v2", "v3"} {
+	for _, v := range lifeReleases {
 		b, err := os.ReadFile(filepath.Join(dir, v+".version"))
 		if err != nil {
 			return err
@@ -42,16 +51,7 @@ func lifecycle(args []string) error {
 	if err != nil {
 		return err
 	}
-	d, err := qemu.LockDir(out)
-	if err != nil {
-		return err
-	}
-	defer d.Unlock()
 	nvme, vars, tpm := filepath.Join(dir, "nvme.raw"), filepath.Join(dir, "OVMF_VARS.fd"), filepath.Join(dir, "tpm")
-	_ = os.Remove(nvme)
-	if err := os.RemoveAll(tpm); err != nil {
-		return err
-	}
 	if err := qemu.Blank(nvme); err != nil {
 		return err
 	}
@@ -107,6 +107,35 @@ func lifecycle(args []string) error {
 	powerOff(v, g)
 	_ = os.Remove(s3)
 	return err
+}
+
+// lifeReleases are the releases task test:lifecycle builds for a run, oldest first: each one's
+// stick <v>.raw, its version <v>.version and its release <v>.release.
+var lifeReleases = []string{"v1", "v2", "v3"}
+
+// clearRun takes out of dir what an earlier run left - its report, screens and logs, the machine's
+// disk, TPM and key, the sticks' copies - and keeps the releases and image forge's sticks: a run that
+// stops before its report would otherwise leave the last one's, which reads as its own.
+func clearRun(dir string) error {
+	keep := map[string]bool{}
+	for _, v := range lifeReleases {
+		keep[v+".raw"], keep[v+".version"], keep[v+".release"] = true, true, true
+	}
+	for _, f := range forgeries {
+		keep["v2-"+f.name+".raw"] = true
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if !keep[e.Name()] {
+			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // lifeRun is what a lifecycle's steps share: where its files are, the releases' versions, and the
