@@ -23,8 +23,8 @@ const loaderPath = `\EFI\systemd\systemd-bootx64.efi`
 const entryTitle = "Construct"
 
 // bootEntry makes the firmware whose variables are vars start systemd-boot from the ESP esp, at
-// the number its disk's table gives it: a Boot#### entry, first in BootOrder. An entry of the same
-// title and ESP - a machine installed again - is replaced rather than added to. It answers the
+// the number its disk's table gives it: a Boot#### entry, first in BootOrder. An install's entry
+// already there - a machine installed again - is replaced rather than added to. It answers the
 // entry's number: what efibootmgr writes, without needing it.
 func bootEntry(vars Vars, esp gpt.Partition) (uint16, error) {
 	// A partition no table numbered would be partition 0, which no firmware finds.
@@ -35,7 +35,7 @@ func bootEntry(vars Vars, esp gpt.Partition) (uint16, error) {
 	if err != nil {
 		return 0, err
 	}
-	n, err := entryNumber(vars, option)
+	n, err := entryNumber(vars)
 	if err != nil {
 		return 0, err
 	}
@@ -58,8 +58,9 @@ func bootEntry(vars Vars, esp gpt.Partition) (uint16, error) {
 // bootVariable is a Boot#### variable's name.
 var bootVariable = regexp.MustCompile(`^Boot([0-9A-F]{4})-` + Global + `$`)
 
-// entryNumber is the number of the entry holding option already, or the lowest no entry has.
-func entryNumber(vars Vars, option []byte) (uint16, error) {
+// entryNumber is the number of an install's entry already there (installs), or the lowest no
+// entry has.
+func entryNumber(vars Vars) (uint16, error) {
 	entries, err := os.ReadDir(string(vars))
 	if err != nil {
 		return 0, err
@@ -76,7 +77,7 @@ func entryNumber(vars Vars, option []byte) (uint16, error) {
 		if err != nil {
 			return 0, err
 		}
-		if bytes.Equal(body, option) {
+		if installs(body) {
 			return uint16(n), nil
 		}
 		taken = append(taken, uint16(n))
@@ -87,6 +88,32 @@ func entryNumber(vars Vars, option []byte) (uint16, error) {
 		}
 	}
 	return 0, errors.New("install: the firmware has no free boot entry")
+}
+
+// installs says whether option, a Boot#### variable's value, is an install's entry: titled
+// entryTitle and starting loaderPath, on whichever ESP. A machine installed again has an ESP of a
+// new GUID (layout's), and its entry is the one to replace, not one to add another beside for an
+// ESP that is gone.
+func installs(option []byte) bool {
+	title := efiString(entryTitle)
+	// Its attributes (four bytes) and its path list's length (two), then the title, NUL-terminated,
+	// and the path's nodes, walked by their lengths.
+	if len(option) < 6+len(title) || !bytes.Equal(option[6:6+len(title)], title) {
+		return false
+	}
+	path, file := option[6+len(title):], efiString(loaderPath)
+	for len(path) >= 4 {
+		n := int(binary.LittleEndian.Uint16(path[2:]))
+		if n < 4 || n > len(path) {
+			return false
+		}
+		// A file node: type 4 (media), subtype 4, the path after the node's four bytes.
+		if path[0] == 4 && path[1] == 4 && bytes.Equal(path[4:n], file) {
+			return true
+		}
+		path = path[n:]
+	}
+	return false
 }
 
 // loadOption is an active EFI_LOAD_OPTION titled entryTitle for loaderPath on esp, partition
