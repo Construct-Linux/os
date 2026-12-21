@@ -406,9 +406,11 @@ tasks:
       # The three releases, the forged sticks and the installed disk are ~50 GB a run, of no use
       # once it ends: gone whatever its outcome, the report, screens and journal kept.
       - defer: rm -rf _output/lifecycle/*.raw _output/lifecycle/*.stick _output/lifecycle/*.release
+      # A release that fails to build shows the end of its log, as task build shows a recipe's.
       - for: [v1, v2, v3]
         cmd: >-
-          task usb SIGNING_HOME=.cache/test-keys -- -test {{if eq .ITEM "v3"}}-broken{{end}} > .cache/logs/usb-{{.ITEM}}.log 2>&1
+          { task usb SIGNING_HOME=.cache/test-keys -- -test {{if eq .ITEM "v3"}}-broken{{end}} > .cache/logs/usb-{{.ITEM}}.log 2>&1
+          || { tail -40 .cache/logs/usb-{{.ITEM}}.log; exit 1; }; }
           && cp --sparse=always _output/usb/disk.raw _output/lifecycle/{{.ITEM}}.raw
           && rel=$(ls -d _output/release/*/ | sort | tail -1)
           && basename $rel > _output/lifecycle/{{.ITEM}}.version
