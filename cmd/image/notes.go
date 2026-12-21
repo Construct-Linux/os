@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Construct-Linux/os/internal/grype"
+	"github.com/Construct-Linux/os/internal/harness"
 )
 
 // A release's notes, written from what the build already knows, so every release reads the same
@@ -34,11 +35,12 @@ type notesInput struct {
 	DLURL string
 }
 
-// testRun is one harness report: how many checks passed, and the failures by name.
+// testRun is one harness report: how many of the checks that ran passed, and the failures and
+// the checks that could not run, by name.
 type testRun struct {
-	Name          string
-	Passed, Total int
-	Failed        []string
+	Name            string
+	Passed, Total   int
+	Failed, Skipped []string
 }
 
 func releaseNotes(args []string) error {
@@ -76,8 +78,8 @@ func releaseNotes(args []string) error {
 		}
 		in.Grype = &g
 	}
-	for _, f := range []string{filepath.Join(out, "test", "report.txt"), filepath.Join(out, "lifecycle", "report.txt")} {
-		if r, err := readTestRun(f); err == nil {
+	for _, dir := range []string{filepath.Join(out, "test"), filepath.Join(out, "lifecycle")} {
+		if r, err := readTestRun(dir); err == nil {
 			in.Tests = append(in.Tests, r)
 		}
 	}
@@ -138,22 +140,23 @@ func readPackages(file string) (map[string]string, error) {
 	return pkgs, nil
 }
 
-// readTestRun reads a harness report.txt: its PASS and FAIL lines and its summary.
-func readTestRun(file string) (testRun, error) {
-	b, err := os.ReadFile(file)
+// readTestRun reads the report of the harness's run in dir as the harness wrote it (harness.Read).
+func readTestRun(dir string) (testRun, error) {
+	checks, err := harness.Read(dir)
 	if err != nil {
 		return testRun{}, err
 	}
-	r := testRun{Name: filepath.Base(filepath.Dir(file))}
-	for _, line := range strings.Split(string(b), "\n") {
-		switch {
-		case strings.HasPrefix(line, "PASS "):
+	r := testRun{Name: filepath.Base(dir)}
+	for _, c := range checks {
+		switch c.Status {
+		case harness.Pass:
 			r.Passed++
 			r.Total++
-		case strings.HasPrefix(line, "FAIL "):
+		case harness.Fail:
 			r.Total++
-			name, _, _ := strings.Cut(strings.TrimPrefix(line, "FAIL "), ":")
-			r.Failed = append(r.Failed, strings.TrimSpace(name))
+			r.Failed = append(r.Failed, c.Name)
+		case harness.Skip:
+			r.Skipped = append(r.Skipped, c.Name)
 		}
 	}
 	return r, nil
@@ -282,6 +285,9 @@ func writeNotes(w io.Writer, in notesInput) {
 			fmt.Fprintf(w, "- **%s**: %d of %d checks passed", t.Name, t.Passed, t.Total)
 			if len(t.Failed) > 0 {
 				fmt.Fprintf(w, "; failed: %s", strings.Join(t.Failed, "; "))
+			}
+			if len(t.Skipped) > 0 {
+				fmt.Fprintf(w, "; skipped: %s", strings.Join(t.Skipped, "; "))
 			}
 			fmt.Fprintln(w)
 		}
