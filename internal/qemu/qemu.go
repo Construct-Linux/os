@@ -80,6 +80,10 @@ type VM struct {
 	// did - a QEMU that refused a later argument - which would otherwise wait until the harness
 	// exits.
 	stopTPM func()
+	// done closes once QEMU has ended and its swtpm with it, and err is how QEMU ended: one
+	// goroutine waits for it, so Wait, Stop and Shutdown can each wait as long as they mean to.
+	done chan struct{}
+	err  error
 	// QMP is its QMP socket.
 	QMP string
 	// CID is its guest's vsock address.
@@ -190,7 +194,13 @@ func (m Machine) Start() (*VM, error) {
 		stopTPM()
 		return nil, err
 	}
-	return &VM{cmd: cmd, stopTPM: stopTPM, QMP: qmp, CID: cid}, nil
+	v := &VM{cmd: cmd, stopTPM: stopTPM, done: make(chan struct{}), QMP: qmp, CID: cid}
+	go func() {
+		v.err = cmd.Wait()
+		v.ended()
+		close(v.done)
+	}()
+	return v, nil
 }
 
 // gpu is QEMU's display device for the panel: virtio-vga's xres and yres are what the virtio GPU
@@ -315,45 +325,44 @@ func (v *VM) Wait() error {
 	if v.cmd == nil {
 		return errors.New("qemu: a VM found by Attach is not this process's to wait for")
 	}
-	err := v.cmd.Wait()
-	v.ended()
-	return err
+	<-v.done
+	return v.err
 }
 
-// Stop ends QEMU at once, a power cut: what the guest had not synced is lost. It waits for a QEMU
-// this process started to end; one Attach found ends on its own. The error is the quit's: a QEMU
-// that was not there.
+// quitWait is how long a QEMU that took a quit has to end before it is killed.
+const quitWait = 30 * time.Second
+
+// Stop ends QEMU at once, a power cut: what the guest had not synced is lost. A QEMU this process
+// started is asked to quit, and killed when it cannot be asked - its QMP socket gone - or has not
+// ended within quitWait, so Stop returns with it ended; one Attach found ends on its own. The error
+// is the quit's: a QEMU that was not there.
 func (v *VM) Stop() error {
 	err := qmp(v.QMP, map[string]any{"execute": "quit"})
-	if v.cmd != nil {
-		_ = v.cmd.Wait()
-		v.ended()
+	if v.cmd == nil {
+		return err
+	}
+	if err != nil {
+		_ = v.cmd.Process.Kill() // fails only when it already ended
+	}
+	select {
+	case <-v.done:
+	case <-time.After(quitWait):
+		_ = v.cmd.Process.Kill()
+		<-v.done
 	}
 	return err
 }
 
-// Shutdown waits up to d for QEMU to end - the guest asked to power off - and then ends it: a
-// quit, and a kill when even that is not taken, or the caller would wait on it for good.
+// Shutdown waits up to d for QEMU to end - the guest asked to power off - and then stops it.
 func (v *VM) Shutdown(d time.Duration) {
-	if v.cmd == nil {
-		_ = v.Stop()
-		return
-	}
-	done := make(chan struct{})
-	go func() { _ = v.cmd.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(d):
-		// The goroutine above is already in Wait; Stop would wait a second time.
-		_ = qmp(v.QMP, map[string]any{"execute": "quit"})
+	if v.cmd != nil {
 		select {
-		case <-done:
-		case <-time.After(30 * time.Second):
-			_ = v.cmd.Process.Kill()
-			<-done
+		case <-v.done:
+			return
+		case <-time.After(d):
 		}
 	}
-	v.ended()
+	_ = v.Stop()
 }
 
 // ended is what follows QEMU's end: the swtpm started for it, if it never took it, goes too.
