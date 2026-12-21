@@ -1,6 +1,9 @@
 package main
 
 import (
+	"archive/tar"
+	"compress/gzip"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -210,6 +213,108 @@ func TestLocksPinRecipesAtTheirBuild(t *testing.T) {
 	for _, want := range []string{"pins openssh-client=10.2_p1-r1", "pins gone-doc=1-r0"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("a lock that %s is not held to its recipe:\n%s", want, got)
+		}
+	}
+}
+
+// writeTree writes files, by path under dir, with their bodies.
+func writeTree(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for name, body := range files {
+		path := filepath.Join(dir, name)
+		must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		must(t, os.WriteFile(path, []byte(body), 0o644))
+	}
+}
+
+// indexOf writes an APKINDEX.tar.gz at path whose APKINDEX is db, as melange index lays it.
+func indexOf(t *testing.T, path, db string) {
+	t.Helper()
+	f, err := os.Create(path)
+	must(t, err)
+	defer f.Close()
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	must(t, tw.WriteHeader(&tar.Header{Name: "APKINDEX", Mode: 0o644, Size: int64(len(db))}))
+	_, err = tw.Write([]byte(db))
+	must(t, err)
+	must(t, tw.Close())
+	must(t, gz.Close())
+}
+
+// lockCheckout is a checkout task lock writes in: one recipe built in packages/, both roots'
+// configurations and locks, and apko's resolution of each root as resolved names, a recipe's
+// from packages/ and Wolfi's from its URL. A root missing from resolved has no resolution.
+func lockCheckout(t *testing.T, resolved map[string][]resolvedPackage) string {
+	t.Helper()
+	dir := t.TempDir()
+	lockBody := func(config string) string {
+		return "include: " + config + "\ncontents:\n  packages:\n    # recipes/' packages, at their build in packages/.\n" +
+			"    - foo=1.0-r0 # foo\n    # Wolfi's: as pinned, or at Wolfi's newest with task lock -- -all.\n    - zlib=1.3.1-r0\n"
+	}
+	writeTree(t, dir, map[string]string{
+		"recipes/foo.yaml":            "package:\n  name: foo\n  version: 1.0\n  epoch: 0\n",
+		"image/apko.yaml":             "contents:\n  packages:\n    - foo\n    - zlib\n",
+		"image/initrd/apko.yaml":      "contents:\n  packages:\n    - foo\n    - zlib\n",
+		"image/apko.lock.yaml":        lockBody("image/apko.yaml"),
+		"image/initrd/apko.lock.yaml": lockBody("image/initrd/apko.yaml"),
+	})
+	must(t, os.MkdirAll(filepath.Join(dir, "packages", "x86_64"), 0o755))
+	indexOf(t, filepath.Join(dir, "packages", "x86_64", "APKINDEX.tar.gz"), "P:foo\nV:1.0-r0\no:foo\n\n")
+	must(t, os.MkdirAll(filepath.Join(dir, out, "lock"), 0o755))
+	for root, pkgs := range resolved {
+		var doc struct {
+			Contents struct {
+				Packages []resolvedPackage `json:"packages"`
+			} `json:"contents"`
+		}
+		doc.Contents.Packages = pkgs
+		b, err := json.Marshal(doc)
+		must(t, err)
+		must(t, os.WriteFile(filepath.Join(dir, out, "lock", root+".lock.json"), b, 0o644))
+	}
+	return dir
+}
+
+// image lock write moves both locks or neither: a lock the initrd's resolution refuses leaves
+// the root's lock as it was too, so the tree never holds half a move for the next build to
+// install. With both resolutions good, both locks take theirs.
+func TestLockWriteWritesBothLocksOrNeither(t *testing.T) {
+	foo := resolvedPackage{"foo", "/work/packages/x86_64/foo-1.0-r0.apk", "1.0-r0"}
+	zlib := resolvedPackage{"zlib", "https://packages.wolfi.dev/os/x86_64/zlib-1.3.1-r0.apk", "1.3.1-r0"}
+	added := resolvedPackage{"nettle", "https://packages.wolfi.dev/os/x86_64/nettle-3.10.2-r2.apk", "3.10.2-r2"}
+	wolfisFoo := resolvedPackage{"foo", "https://packages.wolfi.dev/os/x86_64/foo-1.1-r0.apk", "1.1-r0"}
+	for _, c := range []struct {
+		why      string
+		resolved map[string][]resolvedPackage
+	}{
+		{"the initrd has no resolution", map[string][]resolvedPackage{"rootfs": {foo, zlib, added}}},
+		{"the initrd's resolution takes Wolfi's package for a recipe's", map[string][]resolvedPackage{"rootfs": {foo, zlib, added}, "initrd": {wolfisFoo, zlib, added}}},
+	} {
+		dir := lockCheckout(t, c.resolved)
+		before := map[string]string{}
+		for _, root := range lock.Roots {
+			b, err := os.ReadFile(filepath.Join(dir, root.Lock))
+			must(t, err)
+			before[root.Lock] = string(b)
+		}
+		t.Chdir(dir)
+		if err := lockCmd([]string{"write"}); err == nil {
+			t.Errorf("%s: lock write passed", c.why)
+		}
+		for path, was := range before {
+			if b, err := os.ReadFile(path); err != nil || string(b) != was {
+				t.Errorf("%s: lock write failed and left %s rewritten (%v):\n%s", c.why, path, err, b)
+			}
+		}
+	}
+	t.Chdir(lockCheckout(t, map[string][]resolvedPackage{"rootfs": {foo, zlib, added}, "initrd": {foo, zlib}}))
+	if err := lockCmd([]string{"write"}); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{"image/apko.lock.yaml": "nettle=3.10.2-r2", "image/initrd/apko.lock.yaml": "foo=1.0-r0"} {
+		if l, err := lock.Read(path); err != nil || l.Pinned()[strings.Split(want, "=")[0]] != strings.Split(want, "=")[1] {
+			t.Errorf("%s does not pin %s: %+v, %v", path, want, l, err)
 		}
 	}
 }
