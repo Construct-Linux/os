@@ -108,6 +108,22 @@ func verdictKey(task, check string) string {
 	panic("no check's verdict")
 }
 
+// A check whose issue a person closed as not planned (a known flake, a wontfix) stays closed when
+// it fails again, as a watch run's finding does; one closed as fixed that fails again opens anew.
+func TestHarnessAfterClose(t *testing.T) {
+	closed := func(n int, check string, notPlanned bool) Issue {
+		return Issue{Number: n, Body: "failed\n\n" + marker(verdictKey("test:lifecycle", check)) + "\n", NotPlanned: notPlanned}
+	}
+	gh := &fakeGitHub{issues: []Issue{closed(1, "flaky", true), closed(2, sudoKey, false)}}
+	run := lifecycleRun("end\n", harness.Check{Name: "flaky", Status: harness.Fail, Detail: "rc=1"}, harness.Check{Name: sudoKey, Status: harness.Fail, Detail: "rc=1"})
+	if err := fileHarness(t.Context(), gh, []harnessRun{run}, onBuilder("3333ccc"), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if len(gh.issues) != 3 || !strings.Contains(gh.issues[2].Title, sudoKey) || !gh.issues[2].Open || gh.issues[0].Open {
+		t.Errorf("issues %+v", gh.issues)
+	}
+}
+
 // A task that stopped before its report is a failure of its own, quoting the end of its log; the
 // next run that writes its report closes it.
 func TestHarnessStoppedBeforeItsReport(t *testing.T) {
