@@ -21,6 +21,11 @@ vars:
     --build-arg "KBUILD_BUILD_TIMESTAMP=$(TZ=UTC git log -1 --date=format-local:'%a %b %e %H:%M:%S UTC %Y' --format=%cd)"
   UID:
     sh: id -u
+  GID:
+    sh: id -g
+  # Gives the person back, with all they hold, the paths that follow it, which a container wrote
+  # as root: in build/versions.env's wolfi-base, to their uid and gid.
+  HANDBACK: docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.WOLFI_BASE_IMAGE}} chown -R {{.UID}}:{{.GID}}
   # The signing keys as files, outside the repository and never in a container (task usb): a
   # person's own builds and the harness's throwaway keys.
   SIGNING_HOME: '{{.SIGNING_HOME | default (print .HOME "/.local/share/construct/keys")}}'
@@ -50,7 +55,7 @@ tasks:
       # apk in it goes into packages/, so a build left there from before (a branch's, a recipe
       # moved back) would return after packages:prune took it out. By root, as melange writes:
       # a build that failed left its files unowned by the person.
-      - docker run --rm -v {{.ROOT_DIR}}:/work -w /work cgr.dev/chainguard/wolfi-base rm -rf .cache/out/{{.NAME}}/x86_64
+      - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.WOLFI_BASE_IMAGE}} rm -rf .cache/out/{{.NAME}}/x86_64
       - mkdir -p packages/x86_64 .cache/apk .cache/logs .cache/out/{{.NAME}}
       # Each build writes its own out-dir, so builds run side by side; only the merge into
       # packages/ takes the lock.
@@ -61,13 +66,14 @@ tasks:
         --out-dir .cache/out/{{.NAME}} --apk-cache-dir .cache/apk
         > .cache/logs/{{.NAME}}.log 2>&1
         || { echo {{.NAME}} >> .cache/failed; tail -40 .cache/logs/{{.NAME}}.log; exit 1; }
+      # The new index is the person's before it replaces the old one, so the move is theirs.
       - >-
         flock .cache/packages.lock sh -c '
         cp .cache/out/{{.NAME}}/x86_64/*.apk packages/x86_64/
         && docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.MELANGE}}
         index --signing-key melange.rsa -o packages/x86_64/APKINDEX.new.tar.gz packages/x86_64/*.apk
-        && docker run --rm -v {{.ROOT_DIR}}:/work -w /work cgr.dev/chainguard/wolfi-base sh -c
-        "mv packages/x86_64/APKINDEX.new.tar.gz packages/x86_64/APKINDEX.tar.gz && chown -R {{.UID}}:{{.UID}} packages .cache/out/{{.NAME}} .cache/logs"'
+        && {{.HANDBACK}} packages .cache/out/{{.NAME}} .cache/logs
+        && mv packages/x86_64/APKINDEX.new.tar.gz packages/x86_64/APKINDEX.tar.gz'
 
   check:
     desc: "What a pull request must pass, with no Docker and no keys: gofmt, go vet, the Go tests, which compare the recipes with their base (CONSTRUCT_BASE_REF, or the merge-base with origin/main), and every recipe's git-checkout on its remote."
@@ -126,7 +132,7 @@ tasks:
       # The lock, which includes image/apko.yaml and pins every package at the version task lock
       # resolved: the same root on every machine, and Wolfi's bumps only through a commit.
       - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} build-minirootfs --build-arch amd64 image/apko.lock.yaml _output/rootfs.tar
-      - docker run --rm -v {{.ROOT_DIR}}:/work cgr.dev/chainguard/wolfi-base chown {{.UID}}:{{.UID}} /work/_output/rootfs.tar
+      - '{{.HANDBACK}} _output/rootfs.tar'
       - go run ./cmd/image check-lock rootfs.tar
       # Every package's translations and every command's manual are in the root (its -lang and
       # -doc packages, which apko installs only when named), at the versions the lock pins.
@@ -138,7 +144,7 @@ tasks:
     cmds:
       - mkdir -p _output
       - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} build-minirootfs --build-arch amd64 image/initrd/apko.lock.yaml _output/initrd.tar
-      - docker run --rm -v {{.ROOT_DIR}}:/work cgr.dev/chainguard/wolfi-base chown {{.UID}}:{{.UID}} /work/_output/initrd.tar
+      - '{{.HANDBACK}} _output/initrd.tar'
       - go run ./cmd/image check-lock initrd.tar
 
   lock:
@@ -150,11 +156,11 @@ tasks:
       # (image lock world) says what the pinned versions need, which is what is pinned.
       - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} lock image/apko.yaml --arch x86_64 --output _output/lock/rootfs.newest.json
       - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} lock image/initrd/apko.yaml --arch x86_64 --output _output/lock/initrd.newest.json
-      - docker run --rm -v {{.ROOT_DIR}}:/work cgr.dev/chainguard/wolfi-base chown -R {{.UID}}:{{.UID}} /work/_output/lock
+      - '{{.HANDBACK}} _output/lock'
       - go run ./cmd/image lock world {{.CLI_ARGS}}
       - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} lock _output/lock/rootfs.world.yaml --arch x86_64 --output _output/lock/rootfs.lock.json
       - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} lock _output/lock/initrd.world.yaml --arch x86_64 --output _output/lock/initrd.lock.json
-      - docker run --rm -v {{.ROOT_DIR}}:/work cgr.dev/chainguard/wolfi-base chown -R {{.UID}}:{{.UID}} /work/_output/lock
+      - '{{.HANDBACK}} _output/lock'
       - go run ./cmd/image lock write {{.CLI_ARGS}}
       # A lock is written only to be built: apko installs it and check-lock finds every package it
       # installs pinned, or the lock is no lock to commit.
@@ -201,7 +207,7 @@ tasks:
       - >-
         docker run --rm {{.RUN}} -v {{.ROOT_DIR}}:/work -w /work construct-tools -c
         '_output/bin/image {{.CMD}}; rc=$?;
-        {{if .OWN_DIR}}chown {{.UID}}:{{.UID}} {{.OWN_DIR}};{{end}} chown -R {{.UID}}:{{.UID}} {{.OWN}}; exit $rc'
+        {{if .OWN_DIR}}chown {{.UID}}:{{.GID}} {{.OWN_DIR}};{{end}} chown -R {{.UID}}:{{.GID}} {{.OWN}}; exit $rc'
 
   harness-qemu:
     desc: The harness's QEMU, built with CanoKey (build/qemu), which cmd/image runs its machines in when it is there.
@@ -583,7 +589,7 @@ tasks:
       - >-
         docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.MELANGE}}
         index --signing-key melange.rsa -o packages/x86_64/APKINDEX.tar.gz packages/x86_64/*.apk
-      - docker run --rm -v {{.ROOT_DIR}}:/work cgr.dev/chainguard/wolfi-base chown {{.UID}}:{{.UID}} /work/packages/x86_64/APKINDEX.tar.gz
+      - '{{.HANDBACK}} packages/x86_64/APKINDEX.tar.gz'
 
   release:inputs:
     desc: "What the cache lacked, side by side: the packages, the kernel, the firmware and the harness's QEMU, none of which needs another. On the builder, after cache pull."
