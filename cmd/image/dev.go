@@ -114,8 +114,15 @@ func devDown([]string) error {
 	return qemu.Attach(d.QMP, d.CID).Stop()
 }
 
+// readDevVM is where dev-up's machine answers. A vm.json in a directory no dev-up holds is a
+// killed one's, whose lock ended with it and whose machine with that (Pdeathsig): it is cleared.
 func readDevVM() (devVM, error) {
 	var d devVM
+	if free, err := qemu.LockDir(devDir); err == nil {
+		_ = os.Remove(devState)
+		_ = free.Unlock()
+		return d, errors.New("no machine up: task dev:up first")
+	}
 	b, err := os.ReadFile(devState)
 	if errors.Is(err, fs.ErrNotExist) {
 		return d, errors.New("no machine up: task dev:up first")
