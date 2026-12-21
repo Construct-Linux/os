@@ -67,7 +67,7 @@ func gatherReport(ctx context.Context, root string, run runner) ([]fact, []strin
 		fact{"/var encrypted", varEncrypted(root)},
 		fact{"gpu", strings.Join(gpus(root), ", ")},
 		fact{"own firmware", ownFirmware(root)},
-		fact{"firewall", firewallFact(ctx, run)},
+		fact{"firewall", firewallFact(ctx, run, os.Geteuid() == 0)},
 		fact{"failed units", failedUnits(ctx, run)},
 	)
 	return facts, journalErrors(ctx, run)
@@ -269,7 +269,7 @@ func gpus(root string) []string {
 
 // firewallFact is what the firewall dropped and who scanned this boot, from its counters and
 // the kernel's journal (internal/firewall): unknown where nft or the journal cannot be read.
-func firewallFact(ctx context.Context, run runner) string {
+func firewallFact(ctx context.Context, run runner, admin bool) string {
 	table, err := run(ctx, "nft", "-j", "list", "table", "inet", "construct")
 	if err != nil {
 		return ""

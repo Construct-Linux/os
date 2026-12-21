@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -165,6 +166,56 @@ func TestReportOfNothing(t *testing.T) {
 	for _, want := range []string{"failed units:    none\n", "journal errors:  0 this boot\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+}
+
+// fakeFirewall makes PATH hold nothing but the nft and journalctl of a machine whose firewall is
+// loaded: nft lists the table's counters, or refuses as it refuses a person (it needs
+// CAP_NET_ADMIN), and the kernel's journal holds two scans from one source and a packet dropped.
+func fakeFirewall(t *testing.T, nftRefuses bool) {
+	t.Helper()
+	dir := t.TempDir()
+	nft := `printf '%s\n' '{"nftables": [{"rule": {"comment": "dropped", "expr": [{"counter": {"packets": 40, "bytes": 4000}}]}}, {"rule": {"comment": "invalid", "expr": [{"counter": {"packets": 2, "bytes": 80}}]}}]}'`
+	if nftRefuses {
+		nft = "echo 'Error: Operation not permitted (perhaps you must be root?)' >&2; exit 1"
+	}
+	journal := "printf '%s\\n' " +
+		"'2026-10-04T10:00:01-03:00 construct kernel: construct-fw scan: IN=wlan0 OUT= SRC=10.99.0.2 DST=10.0.0.5 PROTO=TCP SPT=40000 DPT=22' " +
+		"'2026-10-04T10:00:02-03:00 construct kernel: construct-fw scan: IN=wlan0 OUT= SRC=10.99.0.2 DST=10.0.0.5 PROTO=TCP SPT=40001 DPT=23' " +
+		"'2026-10-04T10:00:03-03:00 construct kernel: construct-fw drop: IN=wlan0 OUT= SRC=10.0.0.9 DST=10.0.0.5 PROTO=UDP SPT=5000 DPT=5001'"
+	for name, body := range map[string]string{"nft": nft, "journalctl": journal} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+}
+
+// The firewall's line is true for whoever runs the report, which the issue forms and the Construct
+// app run as the person: root reads what the firewall dropped from its counters; a person, whom
+// nft refuses, learns from nftables.service that it is on and from the kernel's journal, which
+// wheel reads, who scanned this boot. A firewall nftables.service did not load is off for either.
+func TestReportFirewall(t *testing.T) {
+	unit := func(state string) runner {
+		return func(_ context.Context, name string, args ...string) ([]byte, error) {
+			if name == "systemctl" && slices.Contains(args, "nftables.service") {
+				return []byte(state + "\n"), nil
+			}
+			return nil, errors.New("not here")
+		}
+	}
+	fakeFirewall(t, false)
+	if got := firewallFact(t.Context(), unit("active"), true); got != "42 packets dropped, 1 scans this boot" {
+		t.Errorf("root's report: %q", got)
+	}
+	fakeFirewall(t, true)
+	if got := firewallFact(t.Context(), unit("active"), false); got != "on, 1 scans this boot (what it dropped is root's to read: sudo construct report)" {
+		t.Errorf("a person's report: %q", got)
+	}
+	for _, admin := range []bool{true, false} {
+		if got := firewallFact(t.Context(), unit("failed"), admin); got != "off: nftables.service is failed" {
+			t.Errorf("a firewall not loaded, root %v: %q", admin, got)
 		}
 	}
 }
