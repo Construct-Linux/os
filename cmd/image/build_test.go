@@ -103,6 +103,32 @@ func TestTransfersFollowTesting(t *testing.T) {
 	}
 }
 
+// The transfers are this build's alone: a component or a transfer an earlier build wrote and this
+// one does not - a channel since dropped, a stick's definitions since moved - is not laid into the
+// root, where construct channel would offer it and systemd-sysupdate run it.
+func TestTransfersAreThisBuilds(t *testing.T) {
+	defer func(d string) { transfersDir = d }(transfersDir)
+	transfersDir = t.TempDir()
+	stale := []string{"usr/lib/sysupdate.beta.d/20-root.transfer", "usr/lib/sysupdate.stick.d/20-root.transfer", "usr/lib/sysupdate.d/30-old.transfer"}
+	for _, f := range stale {
+		p := filepath.Join(transfersDir, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("[Source]\nType=regular-file\nPath=/\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writeTransfers(noUpdates); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range stale {
+		if _, err := os.Lstat(filepath.Join(transfersDir, f)); err == nil {
+			t.Errorf("%s, which this build does not write, is laid into the root", f)
+		}
+	}
+}
+
 // A later layer's file replaces an earlier one's; a directory keeps the first layer's header and
 // comes before its files; a symlink stays a symlink.
 func TestMergeLaysLaterLayersOver(t *testing.T) {
