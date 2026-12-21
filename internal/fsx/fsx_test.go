@@ -28,3 +28,18 @@ func TestWriteFile(t *testing.T) {
 		t.Errorf("left beside it: %v", entries)
 	}
 }
+
+// A kernel's file holds one value and a newline: the value is read alone, from the path's
+// elements joined, and one the kernel does not give reads as none.
+func TestReadValue(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "product_name"), []byte(" 21VVCTO1WW \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ReadValue(dir, "product_name"); got != "21VVCTO1WW" {
+		t.Errorf("ReadValue = %q", got)
+	}
+	if got := ReadValue(dir, "product_sku"); got != "" {
+		t.Errorf("a file that is not there reads %q", got)
+	}
+}
