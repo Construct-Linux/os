@@ -338,7 +338,7 @@ func runIn(args []string) error {
 	outs, err := g.run(strings.Join(fl.Args(), " "), "")
 	fmt.Print(outs)
 	if *poweroff {
-		powerOff(v, g)
+		err = errors.Join(err, powerOff(v, g))
 	} else {
 		_ = v.Stop()
 	}

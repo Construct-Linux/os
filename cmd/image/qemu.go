@@ -83,10 +83,10 @@ func withStick(m qemu.Machine, dir string) (qemu.Machine, error) {
 }
 
 // powerOff shuts the guest down as a person does, and waits for QEMU to end: a machine killed
-// mid-write is not the life being tested.
-func powerOff(v *qemu.VM, g *guest) {
+// mid-write is not the life being tested. Its error says the guest did not power off.
+func powerOff(v *qemu.VM, g *guest) error {
 	g.shutdown("poweroff")
-	v.Shutdown(3 * time.Minute)
+	return v.Shutdown(3 * time.Minute)
 }
 
 // play boots a stick in a window on the host's desktop, with an empty disk to install on: the

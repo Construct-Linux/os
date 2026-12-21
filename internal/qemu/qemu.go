@@ -444,16 +444,24 @@ func (v *VM) kill() {
 	_ = v.cmd.Process.Kill() // fails only when it already ended
 }
 
-// Shutdown waits up to d for QEMU to end - the guest asked to power off - and then stops it.
-func (v *VM) Shutdown(d time.Duration) {
-	if v.cmd != nil {
-		select {
-		case <-v.done:
-			return
-		case <-time.After(d):
+// Shutdown waits up to d for QEMU to end - the guest asked to power off - and then stops it. Its
+// error says the guest did not power off: QEMU was stopped, a power cut, or ended otherwise than a
+// guest's power-off ends it, with status 0. One Attach found is another process's to see end.
+func (v *VM) Shutdown(d time.Duration) error {
+	if v.cmd == nil {
+		_ = v.Stop()
+		return errors.New("qemu: a VM found by Attach is stopped, not seen to power off")
+	}
+	select {
+	case <-v.done:
+		if v.err != nil {
+			return fmt.Errorf("qemu ended, but not by a power-off: %w", v.err)
 		}
+		return nil
+	case <-time.After(d):
 	}
 	_ = v.Stop()
+	return fmt.Errorf("the guest had not powered off after %v, and its power was cut", d)
 }
 
 // ended is what follows QEMU's end: the swtpm started for it, if it never took it, goes too.
