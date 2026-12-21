@@ -637,13 +637,20 @@ tasks:
       - task: harness-qemu
 
   release:publish:
-    desc: "Publish the release task usb just built (VERSION): its files - the root, its verity tree and the kernel image - at updates.<domain>/releases/<VERSION>/; its notes, SHA256SUMS, packages.txt, the SBOM and Grype's report as GitHub Release v<VERSION>; the USB stick at dl.<domain> with the sticks' signed SHA256SUMS; the public keys at keys.<domain>; and the release in the testing channel's index at updates.<domain>. On the builder; NEW=true for the first release, when dl and testing have no index yet."
+    desc: "Publish the release task usb just built (VERSION): its files - the root, its verity tree and the kernel image - at updates.<domain>/releases/<VERSION>/; its notes, SHA256SUMS, packages.txt, the SBOM and Grype's report as GitHub Release v<VERSION>; the USB stick at dl.<domain> with the sticks' signed SHA256SUMS; the public keys at keys.<domain>; and the release in the testing channel's index at updates.<domain>. A VERSION whose tag exists is refused before anything is uploaded. On the builder; NEW=true for the first release, when dl and testing have no index yet."
     requires: {vars: [VERSION]}
     vars:
       REL: _output/release/{{.VERSION}}
       PUB: _output/publish
       DIST: s3://{{.CONSTRUCT_DIST_BUCKET}}
     cmds:
+      # The version's tag first, before anything is uploaded: GitHub refuses a ref that exists, so
+      # a second builder that took the same version - release-version reads the tags hours before
+      # this - stops here instead of overwriting the files the first one's signed index names. The
+      # version is spent even if a later step fails: some of its files may be up.
+      - >-
+        GH_TOKEN=$(construct-github-token) gh api --silent --method POST repos/{owner}/{repo}/git/refs
+        -f ref=refs/tags/v{{.VERSION}} -f sha=$(git rev-parse HEAD)
       - rm -rf {{.PUB}} && mkdir -p {{.PUB}}
       - cp {{.REL}}/* keys/release.pgp {{.PUB}}/
       - go run ./cmd/image packages-list -o {{.PUB}}/packages.txt
@@ -664,7 +671,7 @@ tasks:
         if [ -n "$prev" ]; then GH_TOKEN=$(construct-github-token) gh release download "$prev" -p packages.txt -D _output/prev --clobber && prevpkgs=_output/prev/packages.txt; fi;
         go run ./cmd/image release-notes -version {{.VERSION}} -prev "$prev" -packages {{.PUB}}/packages.txt -prev-packages "$prevpkgs" -dl-url "$CONSTRUCT_DL_URL" -o {{.PUB}}/notes.md
       - >-
-        GH_TOKEN=$(construct-github-token) gh release create v{{.VERSION}} --target $(git rev-parse HEAD)
+        GH_TOKEN=$(construct-github-token) gh release create v{{.VERSION}} --verify-tag
         --title "CONSTRUCT {{.VERSION}}" --notes-file {{.PUB}}/notes.md
         $(find {{.PUB}} -maxdepth 1 -type f ! -name notes.md ! -name '*.raw.xz' ! -name '*.efi' | sort)
       # The stick, compressed, for a new machine at dl.<domain>: larger than a GitHub asset may
