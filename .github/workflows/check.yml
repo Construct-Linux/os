@@ -19,7 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      # The whole history: the recipes' check compares the branch with its merge-base on origin/main.
+      # The whole history: the recipes' check compares a pull request with its merge-base on
+      # origin/main, and a push with the commit main was at before it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -55,5 +56,10 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
 
+      # On a push the checkout's origin/main is the commit pushed, and a merge-base with it
+      # compares nothing: the recipes' check takes the commit before the push (all zeros for one
+      # that made the branch).
       - name: Check
+        env:
+          CONSTRUCT_BASE_REF: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: task check

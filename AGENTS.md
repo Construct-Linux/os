@@ -165,10 +165,12 @@ falling back from a release that does not come up.
   "packages, their versions" row below, and the lock's diff in the commit body when it is long.
 - **A recipe whose produced package can change takes a new version or epoch**: the builder's cache
   knows a package by its apk's name. `go test ./cmd/image` fails a changed recipe that can make the
-  same apk as origin/main; comments outside build blocks are not a change. An **override of a
-  Wolfi package** keeps Wolfi's package and subpackage names, starts from
-  Wolfi's recipe and takes an epoch above Wolfi's; Wolfi's index can carry a version whose recipe
-  is not on GitHub yet, so start from the newest published recipe and upstream's tag.
+  same apk as its base: the commit before a push, which check.yml gives as `CONSTRUCT_BASE_REF`
+  (on a push, origin/main is the commit pushed), else the merge-base with origin/main; comments
+  outside build blocks are not a change. An **override of a Wolfi package** keeps Wolfi's package
+  and subpackage names, starts from Wolfi's recipe and takes an epoch above Wolfi's; Wolfi's index
+  can carry a version whose recipe is not on GitHub yet, so start from the newest published recipe
+  and upstream's tag.
 - melange derives **no dependency from an unversioned soname** and **no provides for libraries in
   private directories**; declare both by hand. Wolfi ships some pkg-config names it does not
   provide; rewrite the `.pc` or write the dependencies out. Bake refuses a root with an ELF whose

@@ -125,7 +125,7 @@ func must(t *testing.T, err error) {
 	}
 }
 
-// A recipe changed since the branch left origin/main makes a new package only with a new version
+// A recipe changed since its base (unbumpedRecipes) makes a new package only with a new version
 // or epoch: the builder's cache (cache pull, packages missing) knows a package by its apk's
 // name alone, so a changed recipe under the same name is a hit on the old build, and the release
 // ships it. Without git or origin/main there is nothing to compare, and the test says so.
@@ -139,19 +139,36 @@ func TestChangedRecipesBumpVersionOrEpoch(t *testing.T) {
 	}
 }
 
-// unbumpedRecipes says of each recipe under root changed since the branch left origin/main that
-// still makes the apk it made.
+// unbumpedRecipes says of each recipe under root changed since its base that still makes the apk
+// it made. The base is CONSTRUCT_BASE_REF when it is set: on a push, check.yml gives the commit
+// the branch was at before it (origin/main is then the commit pushed, and its merge-base would
+// compare nothing), all zeros for a push that made the branch, whose last commit is then
+// compared with its parent. Otherwise it is where the branch left origin/main, as a pull
+// request's is.
 func unbumpedRecipes(t *testing.T, root string) []string {
 	t.Helper()
 	git := func(args ...string) (string, error) {
 		out, err := exec.Command("git", append([]string{"-C", root}, args...)...).Output()
 		return string(out), err
 	}
-	base, err := git("merge-base", "HEAD", "origin/main")
-	if err != nil {
-		t.Skipf("no merge-base with origin/main to compare recipes with: %v", err)
+	ref := os.Getenv("CONSTRUCT_BASE_REF")
+	if ref != "" && strings.Trim(ref, "0") == "" {
+		ref = "HEAD~1"
 	}
-	base = strings.TrimSpace(base)
+	var base string
+	if ref == "" {
+		b, err := git("merge-base", "HEAD", "origin/main")
+		if err != nil {
+			t.Skipf("no merge-base with origin/main to compare recipes with: %v", err)
+		}
+		base = strings.TrimSpace(b)
+	} else {
+		b, err := git("rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+		if err != nil {
+			t.Fatalf("CONSTRUCT_BASE_REF=%s is no commit of this checkout to compare recipes with: %v", ref, err)
+		}
+		base = strings.TrimSpace(b)
+	}
 	// The working tree against the base: what is committed on the branch and what is not yet.
 	changed, err := git("diff", "--name-only", base, "--", "recipes")
 	if err != nil {
@@ -197,14 +214,16 @@ func unbumpedRecipes(t *testing.T, root string) []string {
 
 // A recipe changed in a commit pushed to main, without a new version or epoch, fails: on a push,
 // check.yml's checkout has origin/main at the commit pushed, and gives the commit before the push
-// as CONSTRUCT_BASE_REF.
+// as CONSTRUCT_BASE_REF, or all zeros for the push that made the branch.
 func TestARecipeChangedOnAPushToMainNeedsABump(t *testing.T) {
 	const was = "package:\n  name: x\n  version: 1.0\n  epoch: 0\npipeline:\n  - runs: make\n"
 	clone, before := pushedRepo(t, map[string][]byte{"recipes/x.yaml": []byte(was)},
 		map[string][]byte{"recipes/x.yaml": []byte(was + "  - runs: make install\n")})
-	t.Setenv("CONSTRUCT_BASE_REF", before)
-	if got := unbumpedRecipes(t, clone); len(got) != 1 || !strings.HasPrefix(got[0], "recipes/x changed since") {
-		t.Errorf("unbumped = %q; want recipes/x", got)
+	for _, ref := range []string{before, strings.Repeat("0", 40)} {
+		t.Setenv("CONSTRUCT_BASE_REF", ref)
+		if got := unbumpedRecipes(t, clone); len(got) != 1 || !strings.HasPrefix(got[0], "recipes/x changed since") {
+			t.Errorf("CONSTRUCT_BASE_REF=%s: unbumped = %q; want recipes/x", ref, got)
+		}
 	}
 }
 
