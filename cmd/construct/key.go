@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/user"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -28,7 +29,7 @@ func keyCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 	}
 	switch args[0] {
 	case "list":
-		return keyList(ctx, args[1:], stdout)
+		return keyList(ctx, args[1:], stdout, "/")
 	case "add":
 		return keyAdd(ctx, args[1:], stdin, stdout)
 	case "remove":
@@ -41,19 +42,19 @@ func keyCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 	return fmt.Errorf("key: %q is none of list, add, remove, lock-on-removal, removed", args[0])
 }
 
-func keyList(ctx context.Context, args []string, stdout io.Writer) error {
+func keyList(ctx context.Context, args []string, stdout io.Writer, root string) error {
 	fl := flag.NewFlagSet("key list", flag.ContinueOnError)
 	asJSON := fl.Bool("json", false, "the keys as JSON")
 	if err := fl.Parse(args); err != nil {
 		return err
 	}
-	keys, err := securitykey.Read("/etc")
+	keys, err := securitykey.Read(filepath.Join(root, "etc"))
 	if err != nil {
 		return err
 	}
 	if *asJSON {
 		// Encrypted says whether adding a key asks for the password: it unlocks the disk's header.
-		partition, err := securitykey.VarPartition(ctx)
+		partition, err := securitykey.VarPartition(ctx, filepath.Join(root, "dev"))
 		if err != nil {
 			return err
 		}
@@ -104,7 +105,7 @@ func keyAdd(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 	if slices.ContainsFunc(keys, func(k securitykey.Key) bool { return k.Name == *name }) {
 		return fmt.Errorf("key add: a key is called %q already", *name)
 	}
-	partition, err := securitykey.VarPartition(ctx)
+	partition, err := securitykey.VarPartition(ctx, "/dev")
 	if err != nil {
 		return err
 	}
@@ -175,7 +176,7 @@ func keyRemove(ctx context.Context, args []string, stdin io.Reader, stdout io.Wr
 	}
 	k := keys[i]
 	if k.Slot >= 0 {
-		partition, err := securitykey.VarPartition(ctx)
+		partition, err := securitykey.VarPartition(ctx, "/dev")
 		if err != nil {
 			return err
 		}

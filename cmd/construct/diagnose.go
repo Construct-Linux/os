@@ -110,7 +110,7 @@ func diagnoseProbes(person string, measure time.Duration) []diagnose.Probe {
 		cmd("network/resolved.txt", "resolvectl", "status", "--no-pager"),
 		{File: "auth/keys.txt", Run: func(ctx context.Context) ([]byte, error) {
 			var b bytes.Buffer
-			err := keyList(ctx, nil, &b)
+			err := keyList(ctx, nil, &b, "/")
 			return b.Bytes(), err
 		}},
 		{File: "auth/luks.txt", Run: luksKinds},
@@ -133,7 +133,7 @@ func diagnoseProbes(person string, measure time.Duration) []diagnose.Probe {
 // luksKinds is /var's LUKS2 header as kinds: which keyslots there are and which token opens which
 // - the password's, the TPM's, each security key's.
 func luksKinds(ctx context.Context) ([]byte, error) {
-	part, err := securitykey.VarPartition(ctx)
+	part, err := securitykey.VarPartition(ctx, "/dev")
 	if err != nil {
 		return nil, err
 	}

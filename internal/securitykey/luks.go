@@ -16,9 +16,9 @@ import (
 )
 
 // VarPartition is the encrypted partition the running /var is opened from, or "" when /var is not
-// encrypted (a stick).
-func VarPartition(ctx context.Context) (string, error) {
-	if _, err := os.Stat("/dev/mapper/var"); errors.Is(err, os.ErrNotExist) {
+// encrypted (a stick). dev is /dev.
+func VarPartition(ctx context.Context, dev string) (string, error) {
+	if _, err := os.Stat(filepath.Join(dev, "mapper", "var")); errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
 	var out bytes.Buffer
