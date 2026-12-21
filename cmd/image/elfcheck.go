@@ -7,6 +7,7 @@ import (
 	"debug/elf"
 	"io"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -19,6 +20,8 @@ import (
 func checkELF(root layer) ([]string, error) {
 	type obj struct {
 		needed, runpath []string
+		// program is whether the loader starts it, by the interpreter it names.
+		program bool
 	}
 	files := map[string]bool{}
 	links := map[string]string{}
@@ -58,8 +61,9 @@ func checkELF(root layer) ([]string, error) {
 				runpath = append(runpath, strings.ReplaceAll(d, "$ORIGIN", "/"+path.Dir(h.Name)))
 			}
 		}
+		program := slices.ContainsFunc(f.Progs, func(p *elf.Prog) bool { return p.Type == elf.PT_INTERP })
 		if len(needed) > 0 {
-			objs[h.Name] = obj{needed, runpath}
+			objs[h.Name] = obj{needed, runpath, program}
 		}
 		return nil
 	})
@@ -82,16 +86,20 @@ func checkELF(root layer) ([]string, error) {
 		}
 		return false
 	}
-	// The directories some program in the root searches by its RUNPATH: a plugin it dlopens
+	// The directories the root's objects search by their RUNPATH: a plugin its host dlopens
 	// (GNOME Software's) NEEDs a library from there without a RUNPATH of its own, and finds it
-	// already loaded by its host.
+	// already loaded by its host. A program has no host: the loader starts it with what its own
+	// RUNPATH and the system's directories hold.
 	var hosts []string
 	for _, o := range objs {
 		hosts = append(hosts, o.runpath...)
 	}
 	var problems []string
 	for name, o := range objs {
-		dirs := append(append(o.runpath, "/usr/lib", "/lib", "/usr/lib64", "/lib64"), hosts...)
+		dirs := append(o.runpath, "/usr/lib", "/lib", "/usr/lib64", "/lib64")
+		if !o.program {
+			dirs = append(dirs, hosts...)
+		}
 		// Mozilla's applications load their own directory's libraries first, in the order its
 		// dependentlibs.list gives, before anything that NEEDs them.
 		if files[path.Join(path.Dir(name), "dependentlibs.list")] {
