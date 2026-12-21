@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -42,5 +44,15 @@ func TestPercents(t *testing.T) {
 	}
 	if !strings.Contains(b.String(), `{"level":"INFO","msg":"progress","file":"root","percent":100}`) {
 		t.Errorf("no 100%%:\n%s", b.String())
+	}
+}
+
+// construct's usage gives the firewall's subcommands as construct firewall's own usage does: the
+// Construct app runs firewall log --json.
+func TestUsageGivesTheFirewallsSubcommands(t *testing.T) {
+	err := firewallCmd(t.Context(), nil, io.Discard)
+	sub, ok := strings.CutPrefix(fmt.Sprint(err), "usage: construct firewall ")
+	if !ok || !strings.Contains(usage, "construct firewall   "+sub+"\n") {
+		t.Errorf("construct firewall says %q; construct's usage:\n%s", err, usage)
 	}
 }
