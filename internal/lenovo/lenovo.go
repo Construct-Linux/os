@@ -22,6 +22,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -58,14 +59,7 @@ func (p Package) InstallerURL() string {
 
 // For is true when the package is for one of ids, PCI vendor:device pairs.
 func (p Package) For(ids []string) bool {
-	for _, id := range ids {
-		for _, h := range p.HardwareIDs {
-			if h == id {
-				return true
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(ids, func(id string) bool { return slices.Contains(p.HardwareIDs, id) })
 }
 
 type catalogEntry struct {
@@ -131,7 +125,7 @@ func ParsePackage(b []byte, url string) (Package, error) {
 	for _, id := range d.PnPIDs {
 		if m := pnpPCI.FindStringSubmatch(strings.TrimSpace(id)); m != nil {
 			h := strings.ToLower(m[1] + ":" + m[2])
-			if !contains(p.HardwareIDs, h) {
+			if !slices.Contains(p.HardwareIDs, h) {
 				p.HardwareIDs = append(p.HardwareIDs, h)
 			}
 		}
@@ -159,15 +153,6 @@ func ParsePackage(b []byte, url string) (Package, error) {
 		return Package{}, fmt.Errorf("%s: no installer", path.Base(url))
 	}
 	return p, nil
-}
-
-func contains(s []string, v string) bool {
-	for _, x := range s {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
 
 // Catalog fetches a machine type's packages: the catalog, then every descriptor it names,
@@ -264,10 +249,10 @@ func Download(ctx context.Context, p Package, dir string) (string, error) {
 var listed = regexp.MustCompile(`^ - "(.*)"`)
 
 // ParseListing reads innoextract's listing (-l -q) of an installer: the files in it, each once.
-func ParseListing(r io.Reader) []string {
+func ParseListing(b []byte) []string {
 	var files []string
 	seen := map[string]bool{}
-	for _, line := range strings.Split(readAll(r), "\n") {
+	for _, line := range strings.Split(string(b), "\n") {
 		m := listed.FindStringSubmatch(line)
 		if m == nil || seen[m[1]] {
 			continue
@@ -278,18 +263,13 @@ func ParseListing(r io.Reader) []string {
 	return files
 }
 
-func readAll(r io.Reader) string {
-	b, _ := io.ReadAll(r)
-	return string(b)
-}
-
 // List is what the installer holds, by innoextract.
 func List(ctx context.Context, installer string) ([]string, error) {
 	var out bytes.Buffer
 	if err := (program.With{Stdout: &out}).Run(ctx, "innoextract", "--list", "--quiet", installer); err != nil {
 		return nil, err
 	}
-	return ParseListing(&out), nil
+	return ParseListing(out.Bytes()), nil
 }
 
 // Extract unpacks files, paths as List gave them, from the installer into dir, where each

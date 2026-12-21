@@ -83,12 +83,11 @@ func TestParsePackage(t *testing.T) {
 // innoextract's listing of the audio driver's installer: 525 lines name 524 files, one of them
 // twice (overwritten by a later copy).
 func TestParseListing(t *testing.T) {
-	f, err := os.Open(filepath.Join("testdata", "n4qa226w.list"))
+	b, err := os.ReadFile(filepath.Join("testdata", "n4qa226w.list"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	files := ParseListing(f)
+	files := ParseListing(b)
 	if len(files) != 524 {
 		t.Errorf("%d files", len(files))
 	}
