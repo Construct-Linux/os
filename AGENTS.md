@@ -44,7 +44,7 @@ falling back from a release that does not come up.
   a unit's `ExecStart=` is a command, not a program.
 - **Locales are the product's.** The desktop speaks every language its packages ship: build with
   NLS, split catalogs into `<name>-lang` (`split/locales`), install every `-lang` package in
-  `image/apko.yaml` (`image check-langs` fails the build when one is missing), keep
+  `image/apko.yaml` (`image check-splits` fails the build when one is missing), keep
   `glibc-locale-*`, and hard-code no language but the image's default
   (`image/rootfs/etc/locale.conf`).
 

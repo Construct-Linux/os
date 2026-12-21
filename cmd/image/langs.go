@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -15,74 +17,82 @@ import (
 // wolfiIndex is the index of the Wolfi repository image/apko.yaml builds from.
 const wolfiIndex = "https://packages.wolfi.dev/os/x86_64/APKINDEX.tar.gz"
 
-// checkLangs fails when a package in the root has translations in a -lang package that the
-// root does not install. Wolfi and recipes/ both split a package's catalogs into <name>-lang,
-// which nothing installs unless image/apko.yaml names it; without them GNOME Shell, GTK and
-// Files spoke English whatever the person chose - while AGENTS.md promises every language the
-// packages ship. It runs after apko in task rootfs, so a package added without its
-// translations fails the build that added it.
-func checkLangs(rootTar string) error {
-	installed, err := installedPackages(rootTar)
+// checkSplits (image check-splits) fails when the root installs a package and not what Wolfi or
+// recipes/ split out of it that the desktop needs: its translations, <name>-lang, and a command's
+// manual, <name>-doc. apko installs a split only when image/apko.yaml names it: without the -lang
+// packages GNOME Shell, GTK and Files spoke English whatever the person chose - while AGENTS.md
+// promises every language the packages ship - and without the -doc packages the root had
+// man-db's index and 42 pages, and `man top` found neither man nor the page. It runs after
+// check-lock in task rootfs, so a package added without them fails the build that added it.
+func checkSplits(rootTar string) error {
+	db, err := installedDB(rootTar)
 	if err != nil {
 		return err
 	}
-	available, err := availablePackages()
-	if err != nil {
-		return err
+	var index []apkPackage
+	for _, src := range []string{wolfiIndex, filepath.Join("packages", "x86_64", "APKINDEX.tar.gz")} {
+		pkgs, err := readIndex(src)
+		if err != nil {
+			return fmt.Errorf("%s: %w", src, err)
+		}
+		index = append(index, pkgs...)
 	}
-	if missing := missingLangs(installed, available); len(missing) > 0 {
-		return fmt.Errorf("the root lacks the translations of what it installs; add to image/apko.yaml:\n    - %s", strings.Join(missing, "\n    - "))
+	if missing := missingSplits(db, index); len(missing) > 0 {
+		return fmt.Errorf("the root lacks the translations or manuals of what it installs; add to image/apko.yaml (or a manual to docsLeftOut, with the reason):\n    - %s", strings.Join(missing, "\n    - "))
 	}
 	return nil
 }
 
-// availablePackages are the names image/apko.yaml can install: Wolfi's and what recipes/ built.
-func availablePackages() (map[string]bool, error) {
-	available := map[string]bool{}
-	for _, idx := range []string{wolfiIndex, "packages/x86_64/APKINDEX.tar.gz"} {
-		if err := indexPackages(idx, available); err != nil {
-			return nil, fmt.Errorf("%s: %w", idx, err)
-		}
-	}
-	return available, nil
+// docsLeftOut are the -doc packages of commands the root leaves out, each with the reason.
+var docsLeftOut = map[string]string{
+	"gtk-4-doc": "GTK's API reference in HTML, 93 MB, and no manual page in it",
 }
 
-// missingLangs are the <name>-lang packages available for an installed package and not
-// installed themselves, sorted.
-func missingLangs(installed, available map[string]bool) []string {
-	var out []string
-	for p := range installed {
-		if l := p + "-lang"; available[l] && !installed[l] {
-			out = append(out, l)
-		}
-	}
-	sort.Strings(out)
-	return out
+// splits are what checkSplits asks of each installed package: the suffix of a split, and whether
+// the package needs it. Every package its translations; a package with a command its manual,
+// unless docsLeftOut leaves it out - a library's -doc is an API reference, not a manual.
+var splits = []struct {
+	suffix string
+	needs  func(apkPackage) bool
+}{
+	{"-lang", func(apkPackage) bool { return true }},
+	{"-doc", func(p apkPackage) bool { return hasCommand(p.Files) && docsLeftOut[p.Name+"-doc"] == "" }},
 }
 
-// missingSplits are the -lang and -doc packages index has for what db installs, which db does not
-// install, sorted: missingLangs's and missingDocs's together.
+// missingSplits are the splits index has at the version db installs their package at, which db
+// does not install, sorted. The version is what check-lock holds to the lock's pin, and Wolfi
+// splits a package's translations or manuals out with a new version: a root built at its pins is
+// judged by what those versions have, never by what Wolfi published since.
 func missingSplits(db, index []apkPackage) []string {
-	installed, available := map[string]bool{}, map[string]bool{}
+	available := make(map[string]bool, len(index))
+	for _, p := range index {
+		available[p.Name+"="+p.Version] = true
+	}
+	installed := make(map[string]bool, len(db))
 	for _, p := range db {
 		installed[p.Name] = true
 	}
-	for _, p := range index {
-		available[p.Name] = true
+	var out []string
+	for _, p := range db {
+		for _, s := range splits {
+			if n := p.Name + s.suffix; available[n+"="+p.Version] && !installed[n] && s.needs(p) {
+				out = append(out, n)
+			}
+		}
 	}
-	out := append(missingLangs(installed, available), missingDocs(db, available)...)
 	sort.Strings(out)
 	return out
 }
 
-// installedPackages are the names in the root's apk database.
-func installedPackages(rootTar string) (map[string]bool, error) {
-	db, err := installedDB(rootTar)
-	names := map[string]bool{}
-	for _, p := range db {
-		names[p.Name] = true
+// hasCommand reports whether any of a package's files is in a directory the PATH names.
+func hasCommand(files []string) bool {
+	for _, f := range files {
+		switch path.Dir(f) {
+		case "bin", "sbin", "usr/bin", "usr/sbin":
+			return true
+		}
 	}
-	return names, err
+	return false
 }
 
 // installedDB is the root's apk database: its packages and the files each installed.
@@ -102,11 +112,6 @@ func installedDB(rootTar string) ([]apkPackage, error) {
 		err = fmt.Errorf("%s has no lib/apk/db/installed", rootTar)
 	}
 	return db, err
-}
-
-// indexPackages adds the names in an APKINDEX.tar.gz, a path or an https URL, to names.
-func indexPackages(src string, names map[string]bool) error {
-	return withIndex(src, func(r io.Reader) error { return packageNames(r, names) })
 }
 
 // withIndex calls read with the APKINDEX of an APKINDEX.tar.gz, a path or an https URL.
@@ -148,13 +153,4 @@ func withIndex(src string, read func(io.Reader) error) error {
 			return read(tr)
 		}
 	}
-}
-
-// packageNames adds the packages of an apk database or index to names.
-func packageNames(r io.Reader, names map[string]bool) error {
-	db, err := readAPKDB(r)
-	for _, p := range db {
-		names[p.Name] = true
-	}
-	return err
 }

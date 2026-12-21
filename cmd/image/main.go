@@ -37,8 +37,7 @@
 //	image forge                                 the forged sticks the lifecycle must refuse
 //	image check-key <keyring>                   the release keyring holds Ed25519 signing keys only
 //	image check-lock rootfs.tar|initrd.tar      the root installs what its lock pins, and the recipes' packages, not Wolfi's
-//	image check-langs                           every package in the root comes with its translations
-//	image check-docs                            every command in the root comes with its manual
+//	image check-splits                          every package in the root comes with its translations, every command with its manual
 //
 // A key is a reference (internal/sign): a PEM file, or kms:<key> for one in AWS KMS.
 package main
@@ -125,8 +124,8 @@ func main() {
 		err = cacheCmd(os.Args[2:])
 	case "play":
 		err = play(os.Args[2:])
-	case "check-langs":
-		err = checkLangs(filepath.Join(out, "rootfs.tar"))
+	case "check-splits":
+		err = checkSplits(filepath.Join(out, "rootfs.tar"))
 	case "lock":
 		err = lockCmd(os.Args[2:])
 	case "check-lock":
@@ -135,8 +134,6 @@ func main() {
 		} else {
 			err = checkLock(os.Args[2])
 		}
-	case "check-docs":
-		err = checkDocs(filepath.Join(out, "rootfs.tar"))
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
