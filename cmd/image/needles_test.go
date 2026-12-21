@@ -350,6 +350,79 @@ func TestNeedlesProposeSameBuildAgain(t *testing.T) {
 	}
 }
 
+// A view that could not be compared with its needle differed by no share: the needle that
+// replaces it says it was approved without one, and is a needle the next run compares with.
+func TestNeedlesProposeNoShareWithoutComparison(t *testing.T) {
+	n := newNeedles(t)
+	from := t.TempDir()
+	unreadable, ignored, screen := "shell-unreadable", "shell-ignored", "shell-screen"
+	r := &report{dir: from, views: map[string]*needle.Spec{}}
+	for _, name := range []string{unreadable, ignored, screen} {
+		tRunView(t, from, name, needle.GroupShell)
+		s, err := needle.ReadSpec(filepath.Join(from, name+".json"), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.views[name] = &s
+		if err := pixels.WritePNG(filepath.Join(n.checkout, name+".png"), solid(100, 100, tG)); err != nil {
+			t.Fatal(err)
+		}
+		writeSpec(t, filepath.Join(n.checkout, name+".json"), tSpec(true, nil, nil))
+	}
+	if err := os.WriteFile(filepath.Join(n.checkout, unreadable+".png"), []byte("\x89PNG cut short"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeSpec(t, filepath.Join(n.checkout, ignored+".json"), tSpec(true, []needle.Rect{{X: 0, Y: 0, W: 100, H: 100, Why: "all of it"}}, nil))
+	other := tSpec(true, nil, nil)
+	other.Screen.Scale, other.Screen.StageW, other.Screen.StageH = 2, 50, 50
+	writeSpec(t, filepath.Join(n.checkout, screen+".json"), other)
+	n.approve(t)
+
+	r.compareNeedles(n.checkout)
+	// The build the harness booted, which a test has none of.
+	p := filepath.Join(from, "look.json")
+	var l map[string]any
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &l); err != nil {
+		t.Fatal(err)
+	}
+	l["version"], l["os_commit"] = "20261221.1", "abc"
+	if raw, err = json.Marshal(l); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := needlesPropose([]string{"-from", from, "-needles", n.checkout}); err != nil {
+		t.Fatal(err)
+	}
+	heads := n.proposals(t)
+	if len(heads) != 1 {
+		t.Fatalf("proposals %v", heads)
+	}
+	for _, name := range []string{unreadable, ignored, screen} {
+		p := filepath.Join(t.TempDir(), name+".json")
+		if err := os.WriteFile(p, []byte(tGit(t, n.origin, "show", "refs/heads/"+heads[0]+":"+name+".json")), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := needle.ReadSpec(p, true)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if a := got.Approved; a.New || a.Share != nil {
+			share := "none"
+			if a.Share != nil {
+				share = fmt.Sprint(*a.Share)
+			}
+			t.Errorf("%s approved new %v, share %s", name, a.New, share)
+		}
+	}
+}
+
 // Only the run's views are compared: a picture the report keeps beside them (an installer's page)
 // is no view, and listing it as a new one would stop needles-propose on its missing group.
 func TestCompareNeedlesViewsOnly(t *testing.T) {
