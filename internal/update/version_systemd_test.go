@@ -4,8 +4,10 @@ import (
 	"errors"
 	"math/rand/v2"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -30,6 +32,35 @@ func systemdCompare(t testing.TB, a, b string) (int, bool) {
 		return -1, true
 	}
 	return 0, false
+}
+
+// systemdCompareAll is systemdCompare of every pair, asked from one process per CPU at a time:
+// one after another, the agreement tests spent seconds waiting on systemd-analyze's start. A pair
+// systemd-analyze cannot answer fails the test.
+func systemdCompareAll(t *testing.T, pairs [][2]string) []int {
+	t.Helper()
+	want := make([]int, len(pairs))
+	ok := make([]bool, len(pairs))
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for range runtime.GOMAXPROCS(0) {
+		wg.Go(func() {
+			for i := range next {
+				want[i], ok[i] = systemdCompare(t, pairs[i][0], pairs[i][1])
+			}
+		})
+	}
+	for i := range pairs {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+	for i, p := range pairs {
+		if !ok[i] {
+			t.Fatalf("systemd-analyze compare-versions %q %q failed", p[0], p[1])
+		}
+	}
+	return want
 }
 
 // requireSystemd skips a test on a machine whose systemd-analyze is missing or too old to have
@@ -94,12 +125,12 @@ func agreesWithSystemd(t *testing.T, versions []string) {
 			}
 		}
 	}
+	steps := make([][2]string, 0, len(sorted))
 	for i := 1; i < len(sorted); i++ {
-		a, b := sorted[i-1], sorted[i]
-		want, ok := systemdCompare(t, a, b)
-		if !ok {
-			t.Fatalf("systemd-analyze compare-versions %q %q failed", a, b)
-		}
+		steps = append(steps, [2]string{sorted[i-1], sorted[i]})
+	}
+	for i, want := range systemdCompareAll(t, steps) {
+		a, b := steps[i][0], steps[i][1]
 		if got := Compare(a, b); got != want {
 			t.Errorf("Compare(%q, %q) = %d, systemd says %d", a, b, got, want)
 		}
@@ -125,15 +156,16 @@ func TestCompareAgreesWithSystemdPastATilde(t *testing.T) {
 		"", "~", "~~", "~a", "~1", "~_", "~\x80", "~\xff", "~\x80a", "~\x80\x80",
 		"1", "1~", "1~\x80", "1~\x80a", "1~_", "1~a", "1~1", "1~\x80~", "1~\x80~\x80",
 	}
+	var pairs [][2]string
 	for i, a := range versions {
 		for _, b := range versions[i+1:] {
-			want, ok := systemdCompare(t, a, b)
-			if !ok {
-				t.Fatalf("systemd-analyze compare-versions %q %q failed", a, b)
-			}
-			if got := Compare(a, b); got != want {
-				t.Errorf("Compare(%q, %q) = %d, systemd says %d", a, b, got, want)
-			}
+			pairs = append(pairs, [2]string{a, b})
+		}
+	}
+	for i, want := range systemdCompareAll(t, pairs) {
+		a, b := pairs[i][0], pairs[i][1]
+		if got := Compare(a, b); got != want {
+			t.Errorf("Compare(%q, %q) = %d, systemd says %d", a, b, got, want)
 		}
 	}
 }
@@ -186,6 +218,9 @@ func FuzzCompare(f *testing.F) {
 		}
 	}
 	f.Fuzz(func(t *testing.T, a, b string) {
+		// The seed corpus side by side, each input waiting on its systemd-analyze; while fuzzing,
+		// Parallel does nothing and inputs run one at a time as ever.
+		t.Parallel()
 		ab, ba := Compare(a, b), Compare(b, a)
 		if ab != -ba {
 			t.Fatalf("Compare(%q, %q) = %d but Compare(%q, %q) = %d", a, b, ab, b, a, ba)
