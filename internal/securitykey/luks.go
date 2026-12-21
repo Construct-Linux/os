@@ -47,7 +47,8 @@ func VarPartition(ctx context.Context, dev string) (string, error) {
 // Enroll adds a slot to partition's LUKS2 header that the key at device opens with pin and a touch
 // (systemd-cryptenroll's FIDO2 token, which the initrd's var-key reads), unlocked for it by the
 // person's password, and answers the slot. A new key is given pin first. It asks to be touched.
-func Enroll(ctx context.Context, partition, password, device, pin string) (int, error) {
+// run is /run, where the PIN is held for systemd-cryptenroll.
+func Enroll(ctx context.Context, run, partition, password, device, pin string) (int, error) {
 	if err := ensurePIN(ctx, device, pin); err != nil {
 		return 0, err
 	}
@@ -58,7 +59,7 @@ func Enroll(ctx context.Context, partition, password, device, pin string) (int, 
 	// systemd-cryptenroll takes the password from $PASSWORD but a FIDO2 PIN only as the credential
 	// cryptenroll.fido2-pin (it asks a terminal otherwise): a credentials directory of the one
 	// file, root's alone and gone once enrolled.
-	creds, err := os.MkdirTemp("/run", "construct-key-")
+	creds, err := os.MkdirTemp(run, "construct-key-")
 	if err != nil {
 		return 0, err
 	}

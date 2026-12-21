@@ -31,7 +31,7 @@ func keyCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 	case "list":
 		return keyList(args[1:], stdout, "/")
 	case "add":
-		return keyAdd(ctx, args[1:], stdin, stdout)
+		return keyAdd(ctx, args[1:], stdin, stdout, "/")
 	case "remove":
 		return keyRemove(ctx, args[1:], stdin, stdout)
 	case "lock-on-removal":
@@ -76,7 +76,7 @@ func keyList(args []string, stdout io.Writer, root string) error {
 	return nil
 }
 
-func keyAdd(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
+func keyAdd(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer, root string) error {
 	fl := flag.NewFlagSet("key add", flag.ContinueOnError)
 	device := fl.String("device", "", "the key's hidraw node; the one key plugged in when unset")
 	name := fl.String("name", "", "what to call it: \"YubiKey\", \"Backup\"")
@@ -98,14 +98,15 @@ func keyAdd(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 			return err
 		}
 	}
-	keys, err := securitykey.Read("/etc")
+	etc, run := filepath.Join(root, "etc"), filepath.Join(root, "run")
+	keys, err := securitykey.Read(etc)
 	if err != nil {
 		return err
 	}
 	if slices.ContainsFunc(keys, func(k securitykey.Key) bool { return k.Name == *name }) {
 		return fmt.Errorf("key add: a key is called %q already", *name)
 	}
-	partition, err := securitykey.VarPartition(ctx, "/dev")
+	partition, err := securitykey.VarPartition(ctx, filepath.Join(root, "dev"))
 	if err != nil {
 		return err
 	}
@@ -128,7 +129,7 @@ func keyAdd(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 		}
 		err = untilTouched(func(try int) (err error) {
 			fmt.Fprintln(stdout, touchPrompt(try, "touch the key: it will open the disk"))
-			k.Slot, err = securitykey.Enroll(ctx, partition, password, dev, pin)
+			k.Slot, err = securitykey.Enroll(ctx, run, partition, password, dev, pin)
 			return err
 		})
 		if err != nil {
@@ -147,13 +148,13 @@ func keyAdd(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 	}
 	err = untilTouched(func(try int) (err error) {
 		fmt.Fprintln(stdout, touchPrompt(try, "touch the key again: it will sign you in"))
-		k.U2F, err = securitykey.Credential(ctx, dev, owner, pin)
+		k.U2F, err = securitykey.Credential(ctx, run, dev, owner, pin)
 		return err
 	})
 	if err != nil {
 		return fail(err)
 	}
-	if err := securitykey.Write("/etc", append(keys, k)); err != nil {
+	if err := securitykey.Write(etc, append(keys, k)); err != nil {
 		return fail(err)
 	}
 	fmt.Fprintf(stdout, "added %s\n", k.Name)

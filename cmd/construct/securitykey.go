@@ -78,7 +78,7 @@ func enrollSecurityKeys(ctx context.Context, log *slog.Logger, partition, passwo
 		var slot int
 		err := untilTouched(func(try int) (err error) {
 			log.Info("touch the security key", "key", i+1, "of", len(keys), "device", k.device, "try", try)
-			slot, err = securitykey.Enroll(ctx, partition, password, k.device, k.pin)
+			slot, err = securitykey.Enroll(ctx, "/run", partition, password, k.device, k.pin)
 			return err
 		})
 		if err != nil {
@@ -87,7 +87,7 @@ func enrollSecurityKeys(ctx context.Context, log *slog.Logger, partition, passwo
 		var u2f string
 		err = untilTouched(func(try int) (err error) {
 			log.Info("touch the security key again", "key", i+1, "of", len(keys), "device", k.device, "try", try)
-			u2f, err = securitykey.Credential(ctx, k.device, owner, k.pin)
+			u2f, err = securitykey.Credential(ctx, "/run", k.device, owner, k.pin)
 			return err
 		})
 		if err != nil {

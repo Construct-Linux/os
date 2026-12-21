@@ -2,24 +2,148 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Construct-Linux/os/internal/securitykey"
 )
 
-// fakePrograms puts first on PATH a shell script for each name, its body the script's.
-func fakePrograms(t *testing.T, scripts map[string]string) {
+// fakePrograms puts first on PATH a shell script for each name, its body the script's, and
+// answers their directory, where a script finds its state as "$d".
+func fakePrograms(t *testing.T, scripts map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
 	for name, body := range scripts {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nd=$(dirname \"$0\")\n"+body+"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return dir
+}
+
+// cancelAt cancels once what is written to it says say: an interrupt that lands as a command tells
+// the person what comes next.
+type cancelAt struct {
+	say    string
+	cancel context.CancelFunc
+}
+
+func (c cancelAt) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte(c.say)) {
+		c.cancel()
+	}
+	return len(p), nil
+}
+
+// cancelOnceWritten cancels once file is there: what a fake program writes where the interrupt is
+// to land.
+func cancelOnceWritten(ctx context.Context, cancel context.CancelFunc, file string) {
+	for ctx.Err() == nil {
+		if _, err := os.Stat(file); err == nil {
+			cancel()
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+const (
+	unenrolled = `{"keyslots":{"0":{"type":"luks2"}},"tokens":{}}`
+	enrolled   = `{"keyslots":{"0":{"type":"luks2"},"3":{"type":"luks2"}},"tokens":{"0":{"type":"systemd-fido2","keyslots":["3"]}}}`
+)
+
+// keyAddOnAFakeDisk puts on PATH what construct key add runs, over a LUKS2 header held in a file:
+// cryptsetup says /var is opened from /dev/fake-var and dumps the header; systemd-cryptenroll,
+// given the person's password, writes slot 3 with a security key's token - given the key's PIN
+// too - and then runs then, or wipes slot 3; fido2-token says the key has its PIN. It answers the
+// root key add is to run under, and the header's file.
+func keyAddOnAFakeDisk(t *testing.T, then string) (root, header string) {
+	t.Helper()
+	dir := fakePrograms(t, map[string]string{
+		"cryptsetup": `case "$1" in
+status) printf '/dev/mapper/var is active and is in use.\n  type:    LUKS2\n  device:  /dev/fake-var\n' ;;
+luksDump) cat "$d/header" ;;
+*) exit 1 ;;
+esac`,
+		"systemd-cryptenroll": `[ "$PASSWORD" = "correct horse" ] || { echo "not the password" >&2; exit 1; }
+case "$1" in
+--wipe-slot=3) echo '` + unenrolled + `' > "$d/header" ;;
+--fido2-device=*)
+	[ "$(cat "$CREDENTIALS_DIRECTORY/cryptenroll.fido2-pin")" = 482913 ] || { echo "not the PIN" >&2; exit 1; }
+	echo '` + enrolled + `' > "$d/header"
+	` + then + ` ;;
+*) exit 1 ;;
+esac`,
+		"fido2-token": `[ "$1" = -I ] && echo 'options: rk, up, clientPin'`,
+	})
+	header = filepath.Join(dir, "header")
+	if err := os.WriteFile(header, []byte(unenrolled+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root = t.TempDir()
+	for _, d := range []string{"dev/mapper", "etc", "run"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "dev/mapper/var"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root, header
+}
+
+// An interrupt - Ctrl-C, SIGTERM, a dropped session: main's NotifyContext - once construct key
+// add has written the key's slot in /var's header takes the slot back: a slot nothing records opens
+// the disk with a key construct key list does not show and construct key remove cannot reach.
+func TestAnInterruptedKeyAddLeavesNoSlot(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What the Settings app sends once /var is encrypted: the password's line, then the PIN's.
+	add := func(ctx context.Context, root string, stdout io.Writer) error {
+		return keyAdd(ctx, []string{"--name", "YubiKey", "--device", "/dev/hidraw-fake", "--user", me.Username, "--pin-file", "-"},
+			strings.NewReader("correct horse\n482913\n"), stdout, root)
+	}
+	leftNoSlot := func(t *testing.T, err error, root, header string) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("an interrupted key add added its key")
+		}
+		b, rerr := os.ReadFile(header)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if strings.TrimSpace(string(b)) != unenrolled {
+			t.Errorf("slot 3 stays in the header (key add: %v)", err)
+		}
+		if keys, rerr := securitykey.Read(filepath.Join(root, "etc")); rerr != nil || len(keys) != 0 {
+			t.Errorf("recorded %+v %v", keys, rerr)
+		}
+	}
+	t.Run("at the second touch", func(t *testing.T) {
+		root, header := keyAddOnAFakeDisk(t, "")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		err := add(ctx, root, cancelAt{"touch the key again", cancel})
+		leftNoSlot(t, err, root, header)
+	})
+	t.Run("as systemd-cryptenroll writes the slot", func(t *testing.T) {
+		root, header := keyAddOnAFakeDisk(t, `touch "$d/written"; exec sleep 60`)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go cancelOnceWritten(ctx, cancel, filepath.Join(filepath.Dir(header), "written"))
+		err := add(ctx, root, io.Discard)
+		leftNoSlot(t, err, root, header)
+	})
 }
 
 // The Settings app runs construct key list --json as its person, whom device-mapper refuses

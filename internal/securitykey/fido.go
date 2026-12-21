@@ -41,9 +41,10 @@ func Devices(ctx context.Context) ([]string, error) {
 // Credential makes a pam_u2f credential for user on the key at device: fido2-cred makes it, on
 // that key and no other - pamu2fcfg takes the first key it finds, and a person adding a backup may
 // have both plugged in - and verifies it, and the line is pamu2fcfg's. The key asks for a touch,
-// and for its PIN when it makes no credential without one.
-func Credential(ctx context.Context, device, user, pin string) (string, error) {
-	dir, err := os.MkdirTemp("/run", "construct-u2f-")
+// and for its PIN when it makes no credential without one. run is /run, where fido2-cred's files
+// are made.
+func Credential(ctx context.Context, run, device, user, pin string) (string, error) {
+	dir, err := os.MkdirTemp(run, "construct-u2f-")
 	if err != nil {
 		return "", err
 	}
