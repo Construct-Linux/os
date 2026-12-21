@@ -68,6 +68,35 @@ func TestLockResolution(t *testing.T) {
 	}
 }
 
+// apko resolves the newest build packages/ holds, and a recipe's own version is not always it: an
+// uncommitted build above it, put back from task build's out-dir after packages:prune, or the
+// package of a recipe that is gone. The lock pins none of them, a subpackage neither.
+func TestLockResolutionPinsOnlyTheRecipesBuild(t *testing.T) {
+	recipes := []recipe{{File: "foo", Name: "foo", Version: "1.0", Epoch: 2}}
+	ours := []apkPackage{
+		{Name: "foo", Version: "1.0-r2", Origin: "foo"}, {Name: "foo", Version: "1.0-r3", Origin: "foo"},
+		{Name: "foo-doc", Version: "1.0-r2", Origin: "foo"}, {Name: "foo-doc", Version: "1.0-r3", Origin: "foo"},
+		{Name: "bar", Version: "1-r0", Origin: "bar"},
+	}
+	for _, c := range []struct {
+		why      string
+		resolved resolvedPackage
+		want     string
+	}{
+		{"a build above the recipe's", resolvedPackage{"foo", "/work/packages/x86_64/foo-1.0-r3.apk", "1.0-r3"}, "packages/ holds foo=1.0-r3, not recipes/foo.yaml's 1.0-r2"},
+		{"a subpackage of it", resolvedPackage{"foo-doc", "/work/packages/x86_64/foo-doc-1.0-r3.apk", "1.0-r3"}, "packages/ holds foo-doc=1.0-r3, not recipes/foo.yaml's 1.0-r2"},
+		{"a recipe that is gone", resolvedPackage{"bar", "/work/packages/x86_64/bar-1-r0.apk", "1-r0"}, "packages/ holds bar=1-r0, which no recipe makes now"},
+	} {
+		l, err := lockResolution([]resolvedPackage{c.resolved}, lockFile{}, false, recipes, ours)
+		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "task packages:prune") {
+			t.Errorf("%s: pinned %+v, %v; want %q", c.why, l.Ours, err, c.want)
+		}
+	}
+	if _, err := lockResolution([]resolvedPackage{{"foo", "/work/packages/x86_64/foo-1.0-r2.apk", "1.0-r2"}}, lockFile{}, false, recipes, ours); err != nil {
+		t.Errorf("the recipe's build: %v", err)
+	}
+}
+
 // What Wolfi has newer, as apk orders versions: a Wolfi pin below its newest, a recipe below
 // Wolfi's own package of it (by origin, a subpackage too); a recipe's pin is the recipe's, and a
 // line the index no longer has is no news.
