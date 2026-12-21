@@ -80,10 +80,7 @@ func TestKMSEd25519(t *testing.T) {
 // An RSA key signs a SHA-256 digest in PKCS #1 v1.5 and nothing else: a PSS or SHA-1 request is
 // refused before it reaches KMS.
 func TestKMSRSA(t *testing.T) {
-	priv, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
+	priv, _ := pcrKey(t, 0)
 	f := &fakeKMS{key: priv}
 	s, err := newKMSSigner(context.Background(), f, "alias/construct-pcr")
 	if err != nil {

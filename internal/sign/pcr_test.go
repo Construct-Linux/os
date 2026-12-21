@@ -2,7 +2,6 @@ package sign
 
 import (
 	"crypto"
-	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
@@ -45,12 +44,11 @@ func TestSystemdSignsThePolicysDigest(t *testing.T) {
 	}
 }
 
-func pcrKey(t *testing.T) (*rsa.PrivateKey, []byte) {
+// pcrKey is a throwaway RSA-2048 key and its public key's PEM: key 0 is a test's own, key 1
+// another.
+func pcrKey(t *testing.T, n int) (*rsa.PrivateKey, []byte) {
 	t.Helper()
-	k, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
+	k := rsaKey(t, 6+n)
 	der, err := x509.MarshalPKIXPublicKey(&k.PublicKey)
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +67,7 @@ func digests(phases int) []byte {
 
 // Every phase's policy is signed, each with its own signature.
 func TestEveryPhaseIsSigned(t *testing.T) {
-	key, pub := pcrKey(t)
+	key, pub := pcrKey(t, 0)
 	b, err := PCRPolicy(digests(4), key, pub)
 	if err != nil {
 		t.Fatal(err)
@@ -95,8 +93,8 @@ func TestEveryPhaseIsSigned(t *testing.T) {
 }
 
 func TestAKeyTheKernelImageDoesNotCarryIsRefused(t *testing.T) {
-	key, _ := pcrKey(t)
-	_, other := pcrKey(t)
+	key, _ := pcrKey(t, 0)
+	_, other := pcrKey(t, 1)
 	if _, err := PCRPolicy(digests(4), key, other); err == nil {
 		t.Error("signed with a key the kernel image does not carry")
 	}

@@ -97,7 +97,7 @@ func TestAnEd25519KeyIsNoRSAKey(t *testing.T) {
 	if _, err := OpenRSA(context.Background(), ref); err == nil {
 		t.Error("OpenRSA took an Ed25519 key")
 	}
-	_, _, cert := testKeySet(t)
+	_, _, cert := testKeySet(t, 0)
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
 	if _, _, err := DBKey(context.Background(), ref, certPEM); err == nil {
 		t.Error("DBKey took an Ed25519 key")
@@ -106,7 +106,7 @@ func TestAnEd25519KeyIsNoRSAKey(t *testing.T) {
 
 // db's certificate is a certificate, or db's key is refused with it: no PEM, or a PEM that is none.
 func TestDBKeyRefusesWhatIsNoCertificate(t *testing.T) {
-	_, key, _ := testKeySet(t)
+	_, key, _ := testKeySet(t, 0)
 	ref := pemFile(t, "PRIVATE KEY", pkcs8(t, key))
 	for name, certPEM := range map[string][]byte{
 		"no PEM":         []byte("not a certificate"),
@@ -120,7 +120,7 @@ func TestDBKeyRefusesWhatIsNoCertificate(t *testing.T) {
 
 // What is not an EFI binary is not signed for Secure Boot.
 func TestWhatIsNotPEIsNotSigned(t *testing.T) {
-	_, key, cert := testKeySet(t)
+	_, key, cert := testKeySet(t, 0)
 	if _, err := EFI([]byte("MZ, and nothing a PE image has"), key, cert); err == nil {
 		t.Error("signed what is not a PE image")
 	}
@@ -129,7 +129,7 @@ func TestWhatIsNotPEIsNotSigned(t *testing.T) {
 // A PCR policy is signed only as systemd-measure writes one, with the RSA key the kernel image
 // carries; anything else is refused and nothing signed.
 func TestAPCRPolicyThatIsNotOneIsNotSigned(t *testing.T) {
-	key, pub := pcrKey(t)
+	key, pub := pcrKey(t, 0)
 	edPub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +164,7 @@ func TestAPCRPolicyThatIsNotOneIsNotSigned(t *testing.T) {
 // A release's OpenPGP key is Ed25519: an RSA key is refused as one, made anew or found in a
 // keyring, and a keyring that is none is refused.
 func TestAnOpenPGPReleaseKeyIsEd25519(t *testing.T) {
-	rsaKey, _ := pcrKey(t)
+	rsaKey, _ := pcrKey(t, 0)
 	if _, err := NewKey(rsaKey, time.Now()); err == nil {
 		t.Error("NewKey took an RSA key")
 	}

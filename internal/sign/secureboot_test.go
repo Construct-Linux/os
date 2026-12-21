@@ -8,9 +8,11 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,15 +20,37 @@ import (
 	"github.com/foxboron/go-uefi/pkcs7"
 )
 
-// testKeys are three throwaway RSA-2048 keys with their certificates: PK, KEK and db.
-func testKeys(t *testing.T) (pk, kek, db SecureBootKey) {
+// rsaKeys are eight throwaway RSA-2048 keys, made once and side by side for the package's tests:
+// one takes ~75 ms to make, and the tests asked for some thirty. 0-2 are one Secure Boot key set's,
+// 3-5 another's, 6 and 7 PCR keys. No two are one key, so a test that needs a key other than the
+// one it holds has one.
+var rsaKeys = sync.OnceValues(func() ([8]*rsa.PrivateKey, error) {
+	var keys [8]*rsa.PrivateKey
+	var errs [8]error
+	var wg sync.WaitGroup
+	for i := range keys {
+		wg.Go(func() { keys[i], errs[i] = rsa.GenerateKey(rand.Reader, 2048) })
+	}
+	wg.Wait()
+	return keys, errors.Join(errs[:]...)
+})
+
+func rsaKey(t *testing.T, i int) *rsa.PrivateKey {
+	t.Helper()
+	keys, err := rsaKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return keys[i]
+}
+
+// testKeys are three throwaway RSA-2048 keys with their certificates: PK, KEK and db. Set 0 is a
+// test's own; set 1 is another's, none of whose keys is set 0's.
+func testKeys(t *testing.T, set int) (pk, kek, db SecureBootKey) {
 	t.Helper()
 	keys := []*SecureBootKey{&pk, &kek, &db}
 	for i, name := range []string{"Construct PK", "Construct KEK", "Construct db"} {
-		k, err := rsa.GenerateKey(rand.Reader, 2048)
-		if err != nil {
-			t.Fatal(err)
-		}
+		k := rsaKey(t, 3*set+i)
 		c, err := SecureBootCertificate(name, k)
 		if err != nil {
 			t.Fatal(err)
@@ -36,10 +60,10 @@ func testKeys(t *testing.T) (pk, kek, db SecureBootKey) {
 	return pk, kek, db
 }
 
-// testKeySet is a key set from three throwaway keys, and db's key with its certificate.
-func testKeySet(t *testing.T) (map[string][]byte, *rsa.PrivateKey, *x509.Certificate) {
+// testKeySet is a key set from testKeys' set, and db's key with its certificate.
+func testKeySet(t *testing.T, set int) (map[string][]byte, *rsa.PrivateKey, *x509.Certificate) {
 	t.Helper()
-	pk, kek, db := testKeys(t)
+	pk, kek, db := testKeys(t, set)
 	vars, err := SecureBootKeySet(pk, kek, db)
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +77,7 @@ func testKeySet(t *testing.T) (map[string][]byte, *rsa.PrivateKey, *x509.Certifi
 // certificates machines hold, so a machine that enrolled one enrolls the next. Under another
 // key's certificate nothing is signed.
 func TestTheKeySetEnrollsAsTheFirmwareChecksIt(t *testing.T) {
-	pk, kek, db := testKeys(t)
+	pk, kek, db := testKeys(t, 0)
 	vars, err := SecureBootKeySet(pk, kek, db)
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +118,7 @@ func TestTheKeySetEnrollsAsTheFirmwareChecksIt(t *testing.T) {
 	if err := VerifySecureBootKeySet(again, pk.Cert, kek.Cert, db.Cert); err != nil {
 		t.Errorf("signed again: %v", err)
 	}
-	_, _, other := testKeys(t)
+	_, _, other := testKeys(t, 1)
 	if err := VerifySecureBootKeySet(vars, pk.Cert, kek.Cert, other.Cert); err == nil {
 		t.Error("a db of another certificate verified")
 	}
@@ -109,7 +133,7 @@ func TestTheKeySetEnrollsAsTheFirmwareChecksIt(t *testing.T) {
 // and firmware reads no dates. The signature itself is over the variable's name, GUID,
 // attributes, time and data, which only the firmware has together.
 func TestMicrosoftsDBXUpdateIsSignedUnderTheKEK(t *testing.T) {
-	vars, _, _ := testKeySet(t)
+	vars, _, _ := testKeySet(t, 0)
 	b := bytes.NewBuffer(vars["KEK.auth"])
 	if _, err := signature.ReadEFIVariableAuthencation2(b); err != nil {
 		t.Fatal(err)
@@ -161,7 +185,7 @@ func TestMicrosoftsDBXUpdateIsSignedUnderTheKEK(t *testing.T) {
 // A binary db's key signs verifies against db's certificate, and against no other, nor unsigned;
 // signing it twice is refused.
 func TestABinaryIsSignedByDBsKey(t *testing.T) {
-	_, key, cert := testKeySet(t)
+	_, key, cert := testKeySet(t, 0)
 	raw, err := os.ReadFile("testdata/HelloWorld.efi")
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +197,7 @@ func TestABinaryIsSignedByDBsKey(t *testing.T) {
 	if err := VerifyEFI(signed, cert); err != nil {
 		t.Errorf("the signature does not verify: %v", err)
 	}
-	_, _, other := testKeySet(t)
+	_, _, other := testKeySet(t, 1)
 	if err := VerifyEFI(signed, other); err == nil {
 		t.Error("verified under another db certificate")
 	}
@@ -188,7 +212,7 @@ func TestABinaryIsSignedByDBsKey(t *testing.T) {
 // db's key and its certificate come as a pair: a key the certificate is not for is refused, since
 // what it signed would boot nowhere.
 func TestDBKeyRefusesAnotherKeysCertificate(t *testing.T) {
-	_, key, cert := testKeySet(t)
+	_, key, cert := testKeySet(t, 0)
 	dir := t.TempDir()
 	keyFile, certFile := filepath.Join(dir, "db.pem"), filepath.Join(dir, "db.crt")
 	der, err := x509.MarshalPKCS8PrivateKey(key)
@@ -204,7 +228,7 @@ func TestDBKeyRefusesAnotherKeysCertificate(t *testing.T) {
 	if _, _, err := dbKeyFiles(t, keyFile, certFile); err != nil {
 		t.Fatalf("db's own certificate: %v", err)
 	}
-	_, _, other := testKeySet(t)
+	_, _, other := testKeySet(t, 1)
 	if err := os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: other.Raw}), 0o644); err != nil {
 		t.Fatal(err)
 	}
