@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +166,29 @@ func TestKeyAddRefusesAPINTheKeyWould(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(header); strings.TrimSpace(string(b)) != unenrolled {
 		t.Errorf("the header is %s", b)
+	}
+}
+
+// construct key devices --json lists the FIDO2 keys plugged in as fido2-token -L does, each by
+// its node and its name - what the installer offers to enroll - one without a name by its node.
+func TestKeyDevicesListsTheKeysPluggedIn(t *testing.T) {
+	fakePrograms(t, map[string]string{
+		"fido2-token": `[ "$1" = -L ] || exit 1
+echo '/dev/hidraw4: vendor=0x1050, product=0x0407 (Yubico YubiKey OTP+FIDO+CCID)'
+echo 'a line that is no key'
+echo '/dev/hidraw7: vendor=0x20a0, product=0x42b1'`,
+	})
+	var out bytes.Buffer
+	if err := keyCmd(t.Context(), []string{"devices", "--json"}, nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	var got []struct{ Device, Name string }
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("%v: %s", err, out.String())
+	}
+	want := []struct{ Device, Name string }{{"/dev/hidraw4", "Yubico YubiKey OTP+FIDO+CCID"}, {"/dev/hidraw7", "/dev/hidraw7"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("the keys are %+v, want %+v", got, want)
 	}
 }
 
