@@ -335,16 +335,17 @@ func git2(dir string, args ...string) (string, error) {
 }
 
 // check tries every patch of a patch step's list, as melange applies them: the second one no
-// longer applying fails it.
+// longer applying fails it. A build script's text that reads as a patch step's is the script's.
 func TestCheckEveryPatch(t *testing.T) {
 	w := setup(t)
 	write(t, w.recipes, "one.patch", "diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+new\n")
 	write(t, w.recipes, "two.patch", "--- a/gone.txt\n+++ b/gone.txt\n@@ -1 +1 @@\n-x\n+y\n")
 	recipe, _ := os.ReadFile(filepath.Join(w.recipes, "thefork.yaml"))
-	write(t, w.recipes, "thefork.yaml", string(recipe)+"  - uses: patch\n    with:\n      patches: one.patch two.patch\n")
+	write(t, w.recipes, "thefork.yaml", string(recipe)+"  - uses: patch\n    with:\n      patches: one.patch two.patch\n"+
+		"  - runs: |\n      cat > schema.yaml <<EOF\n        patches: none.patch\n      EOF\n")
 	var out bytes.Buffer
 	err := checkCmd(context.Background(), w.checks("thefork"), &out)
-	if err == nil || !strings.Contains(out.String(), "two.patch no longer applies") || strings.Contains(out.String(), "one.patch") {
+	if err == nil || !strings.Contains(out.String(), "two.patch no longer applies") || strings.Contains(out.String(), "one.patch") || strings.Contains(out.String(), "none.patch") {
 		t.Errorf("%v\n%s", err, out.String())
 	}
 }
