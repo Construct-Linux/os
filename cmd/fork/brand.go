@@ -39,7 +39,8 @@ const brandRef = "brand.ref"
 type fetcher func(ctx context.Context, repo, commit, path string) ([]byte, error)
 
 // rawGitHub reads it from raw.githubusercontent.com: brand is public, and a commit's file there
-// is that commit's, whatever has been pushed since.
+// is that commit's, whatever has been pushed since. Not through GitHub's API (internal/github),
+// which answers a person's fork check, made with no token, 60 times an hour.
 func rawGitHub(ctx context.Context, repo, commit, path string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

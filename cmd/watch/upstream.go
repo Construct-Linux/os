@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Construct-Linux/os/internal/github"
 	"github.com/Construct-Linux/os/internal/melange"
 	"github.com/Construct-Linux/os/internal/update"
 )
@@ -22,33 +23,25 @@ import (
 const (
 	kernelReleases  = "https://www.kernel.org/releases.json"
 	gnomeShellCache = "https://download.gnome.org/sources/gnome-shell/cache.json"
-	githubAPI       = "https://api.github.com"
 	microcodeRepo   = "intel/Intel-Linux-Processor-Microcode-Data-Files"
 )
 
 // sources are the upstream endpoints the checks read: the real ones, or a test's servers.
 type sources struct {
 	client *http.Client
-	// token is GITHUB_TOKEN, for GitHub's API: anonymous calls share a runner's address's 60 an hour.
-	token  string
+	// gh is GitHub's API, with GITHUB_TOKEN: anonymous calls share a runner's address's 60 an hour.
+	gh     *github.Client
 	kernel string
 	gnome  string
-	github string
 	goDL   string
 	gitlab string
 }
 
-// getJSON decodes the JSON at url into out.
+// getJSON decodes the JSON at url, outside GitHub's API, into out.
 func (s sources) getJSON(ctx context.Context, url string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
-	}
-	if strings.HasPrefix(url, s.github+"/") {
-		req.Header.Set("Accept", "application/vnd.github+json")
-		if s.token != "" {
-			req.Header.Set("Authorization", "Bearer "+s.token)
-		}
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -242,7 +235,7 @@ func (s sources) microcodeCheck(pinned string) check {
 				Tag string `json:"tag_name"`
 				URL string `json:"html_url"`
 			}
-			if err := s.getJSON(ctx, s.github+"/repos/"+microcodeRepo+"/releases/latest", &rel); err != nil {
+			if err := s.gh.Do(ctx, http.MethodGet, "/repos/"+microcodeRepo+"/releases/latest", nil, &rel); err != nil {
 				return nil, err
 			}
 			if rel.Tag == "" || update.Compare(rel.Tag, pinned) <= 0 {

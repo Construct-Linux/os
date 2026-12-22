@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Construct-Linux/os/internal/github"
 )
 
 // fakeGitHub is a repository in memory: its labels and issues, and the comments left on them.
@@ -123,7 +125,7 @@ func TestRESTClient(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	r := &rest{base: srv.URL, repo: "o/r", token: "tok", client: srv.Client()}
+	r := &rest{gh: &github.Client{Base: srv.URL, Token: "tok", HTTP: srv.Client()}, repo: "o/r"}
 	issues, err := r.Issues(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +145,7 @@ func TestRESTClient(t *testing.T) {
 	if err := r.Comment(t.Context(), 5, "fails again"); err != nil || commented != "fails again" {
 		t.Errorf("commented %q: %v", commented, err)
 	}
-	if err := (&rest{base: srv.URL, repo: "o/r", token: "bad", client: srv.Client()}).CreateLabel(t.Context(), Label{}); err == nil {
+	if err := (&rest{gh: &github.Client{Base: srv.URL, Token: "bad", HTTP: srv.Client()}, repo: "o/r"}).CreateLabel(t.Context(), Label{}); err == nil {
 		t.Error("a refused request was no error")
 	}
 }
@@ -172,14 +174,15 @@ func TestEveryGitHubRequestAsksOneVersion(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(recipes, "gnome-shell-extension-vitals.yaml"), []byte(vitalsRecipe), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	src := sources{client: srv.Client(), token: "tok", github: srv.URL}
+	gh := &github.Client{Base: srv.URL, Token: "tok", HTTP: srv.Client()}
+	src := sources{client: srv.Client(), gh: gh}
 	if _, err := src.microcodeCheck("microcode-20261111").find(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := src.forksCheck(recipes).find(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (&rest{base: srv.URL, repo: "o/r", token: "tok", client: srv.Client()}).Issues(t.Context()); err != nil {
+	if _, err := (&rest{gh: gh, repo: "o/r"}).Issues(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if len(heard) != 4 {

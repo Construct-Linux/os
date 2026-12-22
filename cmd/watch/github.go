@@ -1,9 +1,7 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +9,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"time"
+
+	"github.com/Construct-Linux/os/internal/github"
 )
 
 // Label is one of the repository's issue labels.
@@ -47,10 +46,8 @@ type GitHub interface {
 
 // rest is GitHub's REST API for one repository.
 type rest struct {
-	base   string // https://api.github.com
-	repo   string // owner/name
-	token  string
-	client *http.Client
+	gh   *github.Client
+	repo string // owner/name
 }
 
 // fromEnv is the repository GITHUB_REPOSITORY names, with GITHUB_TOKEN: what a workflow's job has.
@@ -59,43 +56,12 @@ func fromEnv() (*rest, error) {
 	if repo == "" || token == "" {
 		return nil, errors.New("GITHUB_REPOSITORY (owner/name) and GITHUB_TOKEN must be set")
 	}
-	return &rest{base: "https://api.github.com", repo: repo, token: token, client: &http.Client{Timeout: 30 * time.Second}}, nil
+	return &rest{gh: github.New(token), repo: repo}, nil
 }
 
-// do sends a request to path, under the repository, with in as its JSON body when not nil, and
-// decodes the answer into out when not nil.
+// do is a request of path under the repository.
 func (r *rest) do(ctx context.Context, method, path string, in, out any) error {
-	var body io.Reader
-	if in != nil {
-		b, err := json.Marshal(in)
-		if err != nil {
-			return err
-		}
-		body = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, r.base+"/repos/"+r.repo+path, body)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("Authorization", "Bearer "+r.token)
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := r.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }() // read to its end or given up on
-	if resp.StatusCode/100 != 2 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		return fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(msg)))
-	}
-	if out == nil {
-		return nil
-	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return r.gh.Do(ctx, method, "/repos/"+r.repo+path, in, out)
 }
 
 // pages is every item of a listing at path, a page of 100 at a time until a short one.

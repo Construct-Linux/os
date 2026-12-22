@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
@@ -83,8 +84,8 @@ func (s sources) forkFinding(ctx context.Context, f forks.Pin) (*finding, error)
 			DefaultBranch string `json:"default_branch"`
 		} `json:"parent"`
 	}
-	ours := s.github + "/repos/Construct-Linux/" + f.Name
-	if err := s.getJSON(ctx, ours, &repo); err != nil {
+	ours := "/repos/Construct-Linux/" + f.Name
+	if err := s.gh.Do(ctx, http.MethodGet, ours, nil, &repo); err != nil {
 		return nil, err
 	}
 	if repo.Parent == nil {
@@ -93,7 +94,7 @@ func (s sources) forkFinding(ctx context.Context, f forks.Pin) (*finding, error)
 	owner, _, _ := strings.Cut(repo.Parent.FullName, "/")
 	// Without a page parameter the compare lists up to 250 commits; ahead_by counts them all.
 	var c compared
-	if err := s.getJSON(ctx, ours+"/compare/"+f.Commit+"..."+owner+":"+repo.Parent.DefaultBranch, &c); err != nil {
+	if err := s.gh.Do(ctx, http.MethodGet, ours+"/compare/"+f.Commit+"..."+owner+":"+repo.Parent.DefaultBranch, nil, &c); err != nil {
 		return nil, err
 	}
 	if c.AheadBy == 0 {

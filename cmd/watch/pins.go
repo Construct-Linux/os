@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -58,7 +59,7 @@ func githubLatest(repo string) func(context.Context, sources) (string, error) {
 		var rel struct {
 			Tag string `json:"tag_name"`
 		}
-		if err := s.getJSON(ctx, s.github+"/repos/"+repo+"/releases/latest", &rel); err != nil {
+		if err := s.gh.Do(ctx, http.MethodGet, "/repos/"+repo+"/releases/latest", nil, &rel); err != nil {
 			return "", err
 		}
 		return strings.TrimPrefix(rel.Tag, "v"), nil

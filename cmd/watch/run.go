@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Construct-Linux/os/internal/github"
 )
 
 // finding is something worth an issue: a security fix, a big upstream change, or a newer version
@@ -182,7 +184,7 @@ func runCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	src := sources{client: &http.Client{Timeout: time.Minute}, token: os.Getenv("GITHUB_TOKEN"), kernel: kernelReleases, gnome: gnomeShellCache, github: githubAPI,
+	src := sources{client: &http.Client{Timeout: time.Minute}, gh: github.New(os.Getenv("GITHUB_TOKEN")), kernel: kernelReleases, gnome: gnomeShellCache,
 		goDL: goReleases, gitlab: gitlabAPI}
 	checks := []check{
 		src.kernelCheck(pinned["KERNEL_VERSION"]),

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Construct-Linux/os/internal/github"
 	"github.com/Construct-Linux/os/internal/grype"
 )
 
@@ -25,7 +26,7 @@ func serve(t *testing.T, bodies map[string]string) sources {
 		_, _ = w.Write([]byte(b))
 	}))
 	t.Cleanup(srv.Close)
-	return sources{client: srv.Client(), kernel: srv.URL + "/releases.json", gnome: srv.URL + "/cache.json", github: srv.URL,
+	return sources{client: srv.Client(), gh: &github.Client{Base: srv.URL, HTTP: srv.Client()}, kernel: srv.URL + "/releases.json", gnome: srv.URL + "/cache.json",
 		goDL: srv.URL + "/dl/?mode=json", gitlab: srv.URL}
 }
 
