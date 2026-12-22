@@ -42,7 +42,7 @@ func TestALifecycleReleaseThatFailsToBuildShowsItsLog(t *testing.T) {
 // public keys in SIGNING_HOME, keys here, and cmd/image itself, which task tools builds: a
 // stand-in that writes what each of its commands writes and fails as IMAGE_FAIL says.
 func (w *world) stick() {
-	for _, f := range []string{"melange.rsa.pub", "build/dbx.auth", "keys/release.pgp", "keys/secureboot/PK.crt", "keys/secureboot/KEK.crt", "keys/secureboot/db.crt", "keys/secureboot/PK.auth", "keys/secureboot/KEK.auth", "keys/secureboot/db.auth"} {
+	for _, f := range []string{"melange.rsa.pub", "build/dbx.auth", "keys/release.pgp", "keys/pcr-public.pem", "keys/secureboot/PK.crt", "keys/secureboot/KEK.crt", "keys/secureboot/db.crt", "keys/secureboot/PK.auth", "keys/secureboot/KEK.auth", "keys/secureboot/db.auth"} {
 		w.file(f, "")
 	}
 	w.file("_output/bin/image", standIn+`case "$1" in
@@ -55,6 +55,38 @@ forge) touch _output/lifecycle/forged.stick ;;
 esac
 if [ "$1" = "$IMAGE_FAIL" ]; then exit 3; fi
 `)
+}
+
+// A stick's kernel image carries the PCR key's public half as it is kept - keys/, pinned, for a
+// release's key in KMS; beside the key in SIGNING_HOME otherwise - never one derived from the key
+// it is then signed with: sign-pcr holds the key to the half, so a key that is not the one
+// installed machines' TPMs hold /var's key to stops the build instead of shipping in it.
+func TestAStickCarriesThePCRKeysPublicHalfAsItIsKept(t *testing.T) {
+	for name, c := range map[string]struct {
+		args []string
+		from string
+	}{
+		"in files": {[]string{"usb", "SIGNING_HOME=home", "--", "-test"}, "home/pcr-public.pem"},
+		"in KMS":   {[]string{"usb", "KMS=true", "--", "-version", "20261004.1"}, "keys/pcr-public.pem"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.stick()
+			for _, f := range []string{"release.pgp", "pcr.pem", "secureboot/PK.crt", "secureboot/KEK.crt", "secureboot/db.crt", "secureboot/PK.auth", "secureboot/KEK.auth", "secureboot/db.auth"} {
+				w.file("home/"+f, "")
+			}
+			w.file("keys/pcr-public.pem", "the half keys/ pins")
+			w.file("home/pcr-public.pem", "the half beside the person's key")
+			if out, err := w.task(c.args...); err != nil {
+				t.Fatalf("task %s: %v\n%s", strings.Join(c.args, " "), err, out)
+			}
+			got, err := os.ReadFile(filepath.Join(w.dir, "_output/release-key/pcr-public.pem"))
+			if want, _ := os.ReadFile(filepath.Join(w.dir, c.from)); err != nil || string(got) != string(want) {
+				t.Errorf("the stick's PCR public half is %q (%v), want %s's %q", got, err, c.from, want)
+			}
+		})
+	}
 }
 
 // What a container writes as root is the person's again, their uid's and their gid's, once it

@@ -486,6 +486,45 @@ func writeReleaseDir(t *testing.T, dir, version, rh string) []byte {
 	return sums
 }
 
+// A release's PCR key (KMS) signs a kernel image's policy only when the image carries the public
+// half the repository pins, keys/pcr-public.pem: under another - an alias pointed at another key,
+// a hand-run usb-seal's -pcr-public - it is a policy no installed machine's TPM opens /var for. It
+// is refused before KMS is asked, and nothing is written.
+func TestAReleasesPCRKeySignsOnlyUnderThePinnedHalf(t *testing.T) {
+	pinned := publicPEM(t, newRSA(t))
+	for name, c := range map[string]struct {
+		carried []byte
+		refused bool
+	}{
+		"another key's half": {publicPEM(t, newRSA(t)), true},
+		"the pinned half":    {pinned, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inOutput(t, built{Version: "20261004.1", Release: true, RootHash: testRootHash})
+			writeFile(t, filepath.Join("keys", "pcr-public.pem"), pinned)
+			writeFile(t, filepath.Join(out, "usb", pcrPublic), c.carried)
+			was := filesUnder(t, out)
+			err := signPCR([]string{"-key", "kms:alias/construct-pcr"})
+			if refusedFor(err, "keys/pcr-public.pem") != c.refused {
+				t.Errorf("refused %v: %v", c.refused, err)
+			}
+			if got := filesUnder(t, out); !slices.Equal(got, was) {
+				t.Errorf("wrote %q", got)
+			}
+		})
+	}
+}
+
+// publicPEM is key's public half as a PEM file holds it, the PCR key's as systemd reads it.
+func publicPEM(t *testing.T, key *rsa.PrivateKey) []byte {
+	t.Helper()
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
+}
+
 // sign-pcr takes the PCR key as RSA alone: an Ed25519 key is refused before anything is signed.
 func TestSignPCRTakesAnRSAKeyOnly(t *testing.T) {
 	inOutput(t, built{Version: "20261004.1", Release: true})
@@ -559,8 +598,9 @@ func dirContents(t *testing.T, dir string) map[string][]byte {
 }
 
 // The committed key set, keys/secureboot, is the one machines hold: its certificates (and
-// release.pgp) never change from what heldKeys pins - a certificate made again for the same key
-// is a stranger to every machine that enrolled the first, as release 20261014.1 was - and its
+// release.pgp, and the PCR key's public half, which installed machines' TPMs hold /var's key to)
+// never change from what heldKeys pins - a certificate made again for the same key is a stranger
+// to every machine that enrolled the first, as release 20261014.1 was - and its
 // variables hold what internal/sign puts in them, signed under those certificates, so a machine
 // that enrolled the set enrolls them again when they change (task keys:kms --force).
 func TestTheCommittedKeySetIsTheOneMachinesHold(t *testing.T) {
@@ -587,16 +627,17 @@ func TestTheCommittedKeySetIsTheOneMachinesHold(t *testing.T) {
 // of, which no machine trusts until it is given the new one.
 var heldKeys = map[string]string{
 	"keys/release.pgp":        "eac3d9e169db1a3af1f119419cecedbb6492cfdb511ae0d2b3b96694f31fe0ac",
+	"keys/pcr-public.pem":     "f7e55c418477dd36f94b280dd2d7f144fedccee174c7113500968567d4193ef1",
 	"keys/secureboot/PK.crt":  "a2c30af1ad6a3e68bd4849d617cde01cbe1f4b5a7bab5427af2e06d858c87879",
 	"keys/secureboot/KEK.crt": "a779fec50cb4b57c15890cc546915e4ef7b7e09146b16e195533712d5e585c7e",
 	"keys/secureboot/db.crt":  "6f2e618456fc31ecaa3f125cecebdcb90237100f6faf636da5cdafa597123ff1",
 }
 
-// changedKeys are the files of root's key set that machines hold - release.pgp and each
-// certificate the image ships (secureBootCerts) - that are not as heldKeys pins them, sorted: a
-// certificate with no pin is one.
+// changedKeys are the files of root's key set that machines hold - release.pgp, the PCR key's
+// public half and each certificate the image ships (secureBootCerts) - that are not as heldKeys
+// pins them, sorted: a certificate with no pin is one.
 func changedKeys(root string) ([]string, error) {
-	held := []string{"keys/release.pgp"}
+	held := []string{"keys/release.pgp", "keys/pcr-public.pem"}
 	for _, c := range secureBootCerts {
 		held = append(held, "keys/secureboot/"+c)
 	}
@@ -679,7 +720,9 @@ func TestTheReleaseKeyIsMadeOnceOfAnEd25519Key(t *testing.T) {
 // task keygen:pcr makes the PCR key once: every machine installed from a person's builds has
 // /var sealed in its TPM to policies that key signed, and under another key the next update opens
 // it only with the recovery key. --force refuses to replace a pcr.pem that is there, and says
-// what does; REPLACE_PCR_KEY=true makes another.
+// what does; REPLACE_PCR_KEY=true makes another. Beside it is its public half, pcr-public.pem,
+// which task usb gives the kernel image and sign-pcr holds the key to; made of a pcr.pem that is
+// there alone, and again with the key that replaces it.
 func TestKeygenPCRKeepsThePCRKey(t *testing.T) {
 	for _, p := range []string{"task", "openssl"} {
 		if _, err := exec.LookPath(p); err != nil {
@@ -701,6 +744,23 @@ func TestKeygenPCRKeepsThePCRKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	halfOf := func(what string) {
+		t.Helper()
+		if !publicHalfOf(t, filepath.Join(home, "pcr-public.pem"), key) {
+			t.Errorf("pcr-public.pem is not pcr.pem's public half, %s", what)
+		}
+	}
+	halfOf("made with it")
+	if err := os.Remove(filepath.Join(home, "pcr-public.pem")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := keygen(); err != nil {
+		t.Fatalf("a PCR key without its public half: %v\n%s", err, out)
+	}
+	if b, _ := os.ReadFile(key); !bytes.Equal(b, first) {
+		t.Error("the public half made again replaced the PCR key")
+	}
+	halfOf("made again of it")
 	if out, err := keygen("--force"); err == nil || !strings.Contains(out, "REPLACE_PCR_KEY=true") {
 		t.Errorf("--force over a PCR key: %v\n%s", err, out)
 	}
@@ -713,6 +773,38 @@ func TestKeygenPCRKeepsThePCRKey(t *testing.T) {
 	if b, _ := os.ReadFile(key); bytes.Equal(b, first) {
 		t.Error("REPLACE_PCR_KEY=true kept the PCR key")
 	}
+	halfOf("once replaced")
+}
+
+// publicHalfOf is whether the PEM public key in pub is the one of the PEM private key in key.
+func publicHalfOf(t *testing.T, pub, key string) bool {
+	t.Helper()
+	raw, err := os.ReadFile(pub)
+	if err != nil {
+		t.Log(err)
+		return false
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil || block.Type != "PUBLIC KEY" {
+		return false
+	}
+	half, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return false
+	}
+	raw, err = os.ReadFile(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ = pem.Decode(raw)
+	if block == nil {
+		t.Fatalf("%s: no PEM", key)
+	}
+	k, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k.(*rsa.PrivateKey).PublicKey.Equal(half)
 }
 
 // task keygen is done only when both halves of the packages' key are there: melange.rsa, which
