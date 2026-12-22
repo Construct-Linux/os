@@ -86,6 +86,10 @@ const (
 	// at least this many changed at all (a 2 px ring around a toggle is ~800).
 	lfFocusAccentShare = 0.5
 	lfFocusMinChanged  = 100
+	// A pixel focus changed moved a channel by more than this between the two shots: the
+	// renderer's rounding stays under it. The needles' tolerance today, chosen for the same
+	// rounding, and free to move apart from it.
+	lfFocusChanged = 24
 	// An expanded submenu is a well, not a slab: no lighter area than this many pixels.
 	lfSlabLightness = 0.85
 	lfSlabMaxArea   = 400
@@ -948,11 +952,19 @@ func (l *lf) focus(img image.Image, s focusSeen) {
 		return
 	}
 	r := l.px(s.Toggle.rect()).Inset(-2*l.k, -2*l.k)
-	drawn, share := pixels.FocusDiff(before, img, r, needle.ChannelTolerance, accent, lfFocusRingTol)
+	ok, detail = l.focusChange(before, img, r, accent)
+	l.check("focus", "quick toggle drawn", ok, fmt.Sprintf("in %v against shell-quick-settings: %s", r, detail))
+}
+
+// focusChange is S8's ring on the screen: of the pixels that changed in r from before to img, at
+// least lfFocusMinChanged at the screen's scale are the accent drawn, and the ring, drawn or
+// left, is at least lfFocusAccentShare of the change.
+func (l *lf) focusChange(before, img image.Image, r pixels.Rect, accent color.NRGBA) (bool, string) {
+	drawn, share := pixels.FocusDiff(before, img, r, lfFocusChanged, accent, lfFocusRingTol)
 	least := lfFocusMinChanged * l.k * l.k
-	l.check("focus", "quick toggle drawn", drawn >= least && share >= lfFocusAccentShare,
-		fmt.Sprintf("%d px of the accent drawn in %v against shell-quick-settings, %.0f%% of the change the accent; want >= %d and >= %.0f%%",
-			drawn, r, share*100, least, lfFocusAccentShare*100))
+	return drawn >= least && share >= lfFocusAccentShare,
+		fmt.Sprintf("%d px of %s drawn, %.0f%% of the change the ring; want >= %d and >= %.0f%%",
+			drawn, pixels.Hex(accent), share*100, least, lfFocusAccentShare*100)
 }
 
 // submenuSeen is quick settings' box and the open toggle menu's.
@@ -1442,12 +1454,8 @@ func (l *lf) gtkFocus(name string, img image.Image) {
 	if strings.HasSuffix(name, "-light") {
 		accent = l.c("light-accent")
 	}
-	all := pixels.Rect{X: 0, Y: 0, W: img.Bounds().Dx(), H: img.Bounds().Dy()}
-	drawn, share := pixels.FocusDiff(before, img, all, needle.ChannelTolerance, accent, lfFocusRingTol)
-	least := lfFocusMinChanged * l.k * l.k
-	l.check("focus", name, drawn >= least && share >= lfFocusAccentShare,
-		fmt.Sprintf("%d px of %s drawn against %s, %.0f%% of the change the ring, drawn or left; want >= %d and >= %.0f%%",
-			drawn, pixels.Hex(accent), ref, share*100, least, lfFocusAccentShare*100))
+	ok, detail := l.focusChange(before, img, pixels.Rect{X: 0, Y: 0, W: img.Bounds().Dx(), H: img.Bounds().Dy()}, accent)
+	l.check("focus", name, ok, "against "+ref+": "+detail)
 }
 
 // buttonState is S2 on a GTK button at btn, a stage rectangle, in view name against ref, the same

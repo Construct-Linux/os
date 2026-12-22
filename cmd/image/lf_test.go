@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -864,5 +865,95 @@ func TestSquareView(t *testing.T) {
 	l.square(img, win)
 	if res := lastResult(t, l.r); res.ok {
 		t.Errorf("a rounded corner passed: %+v", res)
+	}
+}
+
+// A focus ring is drawn when, of what changed, at least lfFocusMinChanged pixels at the screen's
+// scale are the accent drawn and the ring is half the change or more; it says how much.
+func TestFocusChange(t *testing.T) {
+	l := testLF(t, 2)
+	before := solid(100, 100, tG)
+	changed := func(accent, other int) *image.NRGBA {
+		img := solid(100, 100, tG)
+		for i := range accent + other {
+			c := tAccent
+			if i >= accent {
+				c = tBlack
+			}
+			img.SetNRGBA(i%100, i/100, c)
+		}
+		return img
+	}
+	all := pixels.Rect{X: 0, Y: 0, W: 100, H: 100}
+	for _, c := range []struct {
+		accent, other int
+		ok            bool
+		detail        string
+	}{
+		{400, 400, true, "400 px of #00E5FF drawn, 50% of the change the ring; want >= 400 and >= 50%"},
+		{399, 399, false, "399 px of #00E5FF drawn, 50% of the change the ring; want >= 400 and >= 50%"},
+		{400, 401, false, "400 px of #00E5FF drawn, 50% of the change the ring; want >= 400 and >= 50%"},
+		{600, 200, true, "600 px of #00E5FF drawn, 75% of the change the ring; want >= 400 and >= 50%"},
+	} {
+		ok, detail := l.focusChange(before, changed(c.accent, c.other), all, tAccent)
+		if ok != c.ok || detail != c.detail {
+			t.Errorf("%d accent, %d other: %v, %q; want %v, %q", c.accent, c.other, ok, detail, c.ok, c.detail)
+		}
+	}
+}
+
+// S8 on the first quick toggle: it has the key focus, its St ring is the accent's inset, and the
+// ring drawn around it - up to two stage pixels outside its box - is what focus changed against
+// shell-quick-settings.
+func TestQuickToggleFocus(t *testing.T) {
+	l := testLF(t, 2)
+	ring := &lfShadow{Color: "#00E5FF", Spread: 2, Inset: true}
+	toggle := &lfLook{X: 50, Y: 50, W: 100, H: 40, Shadow: ring}
+	verdicts := func(s focusSeen, img image.Image) map[string]result {
+		l.r.results = nil
+		l.focus(img, s)
+		out := map[string]result{}
+		for _, x := range l.r.results {
+			out[x.name] = x
+		}
+		return out
+	}
+	// A 2 px ring 3 and 4 px outside the toggle's box: what focus changed, and found only that far out.
+	ringed := func(t *lfLook) *image.NRGBA {
+		img := solid(1280, 800, tG)
+		box := l.px(t.rect())
+		fill(img, pixels.Rect{X: box.X - 4, Y: box.Y - 4, W: box.W + 8, H: 2}, tAccent)
+		fill(img, pixels.Rect{X: box.X - 4, Y: box.Y + box.H + 2, W: box.W + 8, H: 2}, tAccent)
+		fill(img, pixels.Rect{X: box.X - 4, Y: box.Y - 4, W: 2, H: box.H + 8}, tAccent)
+		fill(img, pixels.Rect{X: box.X + box.W + 2, Y: box.Y - 4, W: 2, H: box.H + 8}, tAccent)
+		return img
+	}
+	drawn := ringed(toggle)
+
+	for _, s := range []focusSeen{{Toggle: toggle}, {Focused: true}} {
+		v := verdicts(s, drawn)
+		want := fmt.Sprintf("(found: %v)", s.Toggle != nil)
+		if x := v["lf: focus quick toggle"]; len(v) != 1 || x.ok || !strings.Contains(x.detail, want) {
+			t.Errorf("%+v: %+v", s, v)
+		}
+	}
+	// No screenshot to compare with: the style alone is judged.
+	if v := verdicts(focusSeen{Toggle: toggle, Focused: true}, drawn); len(v) != 2 || !v["lf: focus quick toggle style"].ok {
+		t.Errorf("without shell-quick-settings: %+v", v)
+	}
+	if err := pixels.WritePNG(filepath.Join(l.r.dir, "shell-quick-settings.png"), solid(1280, 800, tG)); err != nil {
+		t.Fatal(err)
+	}
+	// A wide toggle's ring is mostly above and below it, a tall one's beside it.
+	tall := &lfLook{X: 50, Y: 50, W: 40, H: 100, Shadow: ring}
+	for _, tg := range []*lfLook{toggle, tall} {
+		v := verdicts(focusSeen{Toggle: tg, Focused: true}, ringed(tg))
+		if !v["lf: focus quick toggle style"].ok || !v["lf: focus quick toggle drawn"].ok {
+			t.Errorf("a ring drawn around %v: %+v", tg.rect(), v)
+		}
+	}
+	flat := &lfLook{X: 50, Y: 50, W: 100, H: 40, Shadow: &lfShadow{Color: "#00E5FF", Spread: 2}}
+	if v := verdicts(focusSeen{Toggle: flat, Focused: true}, solid(1280, 800, tG)); v["lf: focus quick toggle style"].ok || v["lf: focus quick toggle drawn"].ok {
+		t.Errorf("no inset ring, none drawn: %+v", v)
 	}
 }
