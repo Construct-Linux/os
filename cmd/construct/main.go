@@ -153,7 +153,7 @@ func mountStick(ctx context.Context, medium string) (string, func() error, error
 	if err != nil {
 		return "", nil, fmt.Errorf("%s: %w", medium, err)
 	}
-	p, err := table.Named("construct-update")
+	p, err := table.Named(update.StickPartition)
 	if err != nil {
 		return "", nil, fmt.Errorf("%s carries no release: %w", medium, err)
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Construct-Linux/os/internal/gpt"
+	"github.com/Construct-Linux/os/internal/update"
 )
 
 // forge makes, from a release's stick, the sticks an update must refuse: its signature gone, its
@@ -20,7 +21,7 @@ func forge(args []string) error {
 	src := fl.String("stick", filepath.Join(out, "lifecycle", "v2.raw"), "the release's stick")
 	_ = fl.Parse(args)
 
-	offset, err := partitionOffset(*src, "construct-update")
+	offset, err := partitionOffset(*src, update.StickPartition)
 	if err != nil {
 		return err
 	}

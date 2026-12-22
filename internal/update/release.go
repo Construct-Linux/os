@@ -24,6 +24,11 @@ import (
 // images' names and a release's files start with: what a version of it is matched by.
 const ImageID = "construct"
 
+// StickPartition is the name of a stick's partition that holds a release: what construct install
+// reads, and what the udev rule (90-construct-update.rules, which spells it again) starts
+// construct-update@ for, to update the machine the stick is plugged into.
+const StickPartition = "construct-update"
+
 // What a release holds besides its files: their digests, as sha256sum(1) writes them, and a
 // detached OpenPGP signature of that list (gpg --detach-sign) by the key the machine's root trusts.
 const (

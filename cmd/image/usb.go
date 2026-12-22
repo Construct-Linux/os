@@ -1040,8 +1040,8 @@ func repart(stage, disk, label string, v verity, release string) error {
 		// construct-update finds it.
 		// The release's files at its root: systemd-sysupdate reads SHA256SUMS from the URL it is
 		// given, file:///run/construct/update, where it is mounted.
-		"30-update.conf": fmt.Sprintf("[Partition]\nType=linux-generic\nLabel=construct-update\nFormat=vfat\nCopyFiles=%s:/\nSizeMinBytes=%d\n",
-			abs(release), dirSize(release)*11/10+64<<20),
+		"30-update.conf": fmt.Sprintf("[Partition]\nType=linux-generic\nLabel=%s\nFormat=vfat\nCopyFiles=%s:/\nSizeMinBytes=%d\n",
+			update.StickPartition, abs(release), dirSize(release)*11/10+64<<20),
 	} {
 		if err := os.WriteFile(filepath.Join(defs, name), []byte(body), 0o644); err != nil {
 			return err
