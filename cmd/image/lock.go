@@ -14,6 +14,7 @@ import (
 
 	"github.com/Construct-Linux/os/internal/apkver"
 	"github.com/Construct-Linux/os/internal/lock"
+	"github.com/Construct-Linux/os/internal/melange"
 )
 
 // A build installs the versions its lock says, not the newest Wolfi has that hour: two builds of
@@ -91,7 +92,7 @@ func readResolution(path string) ([]resolvedPackage, error) {
 // Wolfi's lacks), or when apko took from packages/ what no recipe makes now: it resolves the
 // newest build there, which can be an older checkout's or an uncommitted recipe's, or a package of
 // a recipe that is gone. ours is packages/' index.
-func lockResolution(resolved []resolvedPackage, old lock.File, all bool, recipes []recipe, ours []apkPackage) (lock.File, error) {
+func lockResolution(resolved []resolvedPackage, old lock.File, all bool, recipes []melange.Recipe, ours []apkPackage) (lock.File, error) {
 	made := map[string]bool{}
 	origin := map[string]string{}
 	for _, p := range ours {
@@ -101,7 +102,7 @@ func lockResolution(resolved []resolvedPackage, old lock.File, all bool, recipes
 	makes := byOrigin(recipes)
 	var fails []string
 	for _, r := range recipes {
-		if !made[r.Name+"="+r.pkgver()] {
+		if !made[r.Name+"="+r.PkgVer()] {
 			fails = append(fails, fmt.Sprintf("packages/ lacks what recipes/%s.yaml makes: task build -- %s", r.File, r.File))
 		}
 	}
@@ -114,7 +115,7 @@ func lockResolution(resolved []resolvedPackage, old lock.File, all bool, recipes
 		case makes[origin[p.Name]].Name != "":
 			r := makes[origin[p.Name]]
 			fails = append(fails, fmt.Sprintf("%s resolved to Wolfi's %s, above the recipe's %s: give recipes/%s.yaml a version or epoch above it",
-				p.Name, p.Version, r.pkgver(), r.File))
+				p.Name, p.Version, r.PkgVer(), r.File))
 		case !all && kept[p.Name] != "":
 			l.Wolfi = append(l.Wolfi, lock.Pin{Name: p.Name, Version: kept[p.Name]})
 		default:
@@ -135,14 +136,14 @@ func lockResolution(resolved []resolvedPackage, old lock.File, all bool, recipes
 // one at another version or epoch than its recipe's (an older build, an uncommitted recipe's, a
 // recipe bumped since), and one of a recipe that is gone. A pin's origin says its recipe, so a
 // subpackage is held to it as the recipe's own package is.
-func offRecipe(pins []lock.Pin, recipes []recipe) []string {
+func offRecipe(pins []lock.Pin, recipes []melange.Recipe) []string {
 	makes := byOrigin(recipes)
 	var off []string
 	for _, p := range pins {
 		r, ok := makes[p.Origin]
 		if !ok {
 			off = append(off, fmt.Sprintf("%s=%s, which no recipe makes now", p.Name, p.Version))
-		} else if want := r.pkgver(); p.Version != want {
+		} else if want := r.PkgVer(); p.Version != want {
 			off = append(off, fmt.Sprintf("%s=%s, not recipes/%s.yaml's %s", p.Name, p.Version, r.File, want))
 		}
 	}
@@ -225,7 +226,7 @@ func outdated(l lock.File, index []apkPackage) []string {
 // passed are the recipes Wolfi's own package of has climbed above, by origin, a subpackage too:
 // "recipe ours Wolfi's", sorted. task lock refuses them until the recipe's version or epoch is
 // above Wolfi's. They are the recipes' and the index's, whichever lock pins them.
-func passed(recipes []recipe, index []apkPackage) []string {
+func passed(recipes []melange.Recipe, index []apkPackage) []string {
 	newestOf := map[string]string{}
 	for _, p := range index {
 		if cur, ok := newestOf[p.Origin]; !ok || apkver.Compare(p.Version, cur) > 0 {
@@ -234,7 +235,7 @@ func passed(recipes []recipe, index []apkPackage) []string {
 	}
 	var over []string
 	for _, r := range recipes {
-		want := r.pkgver()
+		want := r.PkgVer()
 		if v := newestOf[r.Name]; v != "" && apkver.Compare(v, want) > 0 {
 			over = append(over, r.File+" "+want+" "+v)
 		}
@@ -313,7 +314,7 @@ func lockCmd(args []string) error {
 		}
 		return nil
 	}
-	recipes, err := readRecipes("recipes")
+	recipes, err := melange.ReadDir("recipes")
 	if err != nil {
 		return err
 	}
@@ -366,7 +367,7 @@ func lockOutdated(roots []lock.Root) error {
 	if err != nil {
 		return err
 	}
-	recipes, err := readRecipes("recipes")
+	recipes, err := melange.ReadDir("recipes")
 	if err != nil {
 		return err
 	}
@@ -399,7 +400,7 @@ func lockPassed() error {
 	if err != nil {
 		return err
 	}
-	recipes, err := readRecipes("recipes")
+	recipes, err := melange.ReadDir("recipes")
 	if err != nil {
 		return err
 	}
@@ -421,7 +422,7 @@ func checkLock(tar string) error {
 	if !ok {
 		return errors.New("check-lock rootfs.tar|initrd.tar")
 	}
-	recipes, err := readRecipes("recipes")
+	recipes, err := melange.ReadDir("recipes")
 	if err != nil {
 		return err
 	}

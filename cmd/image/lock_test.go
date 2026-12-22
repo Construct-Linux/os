@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Construct-Linux/os/internal/lock"
+	"github.com/Construct-Linux/os/internal/melange"
 )
 
 // pins are name=version pins, as a lock writes them.
@@ -26,7 +27,7 @@ func pins(nv ...string) []lock.Pin {
 // Wolfi's at the old lock's versions, or as resolved with all; what changed is said. A recipe
 // whose package packages/ lacks, and one whose package resolved to Wolfi's, fail it.
 func TestLockResolution(t *testing.T) {
-	recipes := []recipe{{File: "pcsc-lite", Name: "pcsc-lite", Version: "2.5.3", Epoch: 1}}
+	recipes := []melange.Recipe{{File: "pcsc-lite", Name: "pcsc-lite", Version: "2.5.3", Epoch: 1}}
 	ours := []apkPackage{{Name: "pcsc-lite", Version: "2.5.3-r1", Origin: "pcsc-lite"}, {Name: "pcsc-lite-doc", Version: "2.5.3-r1", Origin: "pcsc-lite"}}
 	resolved := []resolvedPackage{
 		{"pcsc-lite", "/work/packages/x86_64/pcsc-lite-2.5.3-r1.apk", "2.5.3-r1"},
@@ -63,7 +64,7 @@ func TestLockResolution(t *testing.T) {
 // uncommitted build above it, put back from task build's out-dir after packages:prune, or the
 // package of a recipe that is gone. The lock pins none of them, a subpackage neither.
 func TestLockResolutionPinsOnlyTheRecipesBuild(t *testing.T) {
-	recipes := []recipe{{File: "foo", Name: "foo", Version: "1.0", Epoch: 2}}
+	recipes := []melange.Recipe{{File: "foo", Name: "foo", Version: "1.0", Epoch: 2}}
 	ours := []apkPackage{
 		{Name: "foo", Version: "1.0-r2", Origin: "foo"}, {Name: "foo", Version: "1.0-r3", Origin: "foo"},
 		{Name: "foo-doc", Version: "1.0-r2", Origin: "foo"}, {Name: "foo-doc", Version: "1.0-r3", Origin: "foo"},
@@ -112,7 +113,7 @@ func TestLockWorld(t *testing.T) {
 
 func TestOutdated(t *testing.T) {
 	l := lock.File{Ours: pins("pcsc-lite=2.5.3-r1"), Wolfi: pins("zlib=1.3.2.1_rc20260917-r0", "mesa-libs=18.0_rc20260919-r0", "gone=1-r0", "nettle=3.10.2-r2")}
-	recipes := []recipe{{File: "pcsc-lite", Name: "pcsc-lite", Version: "2.5.3", Epoch: 1}, {File: "gdm", Name: "gdm", Version: "49.1", Epoch: 2}}
+	recipes := []melange.Recipe{{File: "pcsc-lite", Name: "pcsc-lite", Version: "2.5.3", Epoch: 1}, {File: "gdm", Name: "gdm", Version: "49.1", Epoch: 2}}
 	index := []apkPackage{
 		{Name: "zlib", Version: "1.3.2.1_rc20260921-r0", Origin: "zlib"}, {Name: "zlib", Version: "1.3.2.1_rc20260917-r0", Origin: "zlib"},
 		{Name: "mesa-libs", Version: "18.0-r0", Origin: "mesa"}, {Name: "mesa-libs", Version: "18.0_rc20260919-r0", Origin: "mesa"},
@@ -173,7 +174,7 @@ func TestLocksCoverConfigs(t *testing.T) {
 // recipe that is gone. CI's check, which builds no root.
 func TestLocksPinRecipesAtTheirBuild(t *testing.T) {
 	stale := func(dir string) []string {
-		recipes, err := readRecipes(filepath.Join(dir, "recipes"))
+		recipes, err := melange.ReadDir(filepath.Join(dir, "recipes"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -212,7 +213,7 @@ func TestLocksPinRecipesAtTheirBuild(t *testing.T) {
 // packages/ is one its origin's recipe declares, a subpackage named from a range or the package's
 // name too. The builds' order is decided by the declared names, before anything is built.
 func TestRecipesDeclareWhatTheLocksPin(t *testing.T) {
-	recipes, err := readRecipes("../../recipes")
+	recipes, err := melange.ReadDir("../../recipes")
 	must(t, err)
 	makes := map[string]bool{}
 	for _, r := range recipes {

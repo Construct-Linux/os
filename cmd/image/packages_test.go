@@ -10,52 +10,14 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/Construct-Linux/os/internal/melange"
 )
 
-// A recipe's package, version and epoch come from its package block, and its needs from its
-// runtime dependencies and build environment, constraints dropped.
-func TestReadRecipe(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "gdm.yaml")
-	body := `# A header comment.
-package:
-  name: gdm
-  version: "51.0"
-  epoch: 3
-  dependencies:
-    runtime:
-      - gnome-shell
-      - glib>=2.80
-
-environment:
-  contents:
-    packages:
-      - accountsservice-dev
-      - build-base
-
-pipeline:
-  - uses: fetch
-    with:
-      uri: https://example
-subpackages:
-  - name: gdm-dev
-`
-	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	r, err := readRecipe(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.Name != "gdm" || r.Version != "51.0" || r.Epoch != 3 || r.apk() != "gdm-51.0-r3.apk" ||
-		strings.Join(r.Needs, ",") != "gnome-shell,glib,accountsservice-dev,build-base" {
-		t.Errorf("%+v", r)
-	}
-}
-
-// The recipes whose package is missing build in waves after the missing recipes they need, a subpackage
-// counting as its recipe's.
+// The recipes whose package is missing build in waves after the missing recipes that make what
+// they need, a subpackage of any name counting as its recipe's.
 func TestMissingInWaves(t *testing.T) {
-	recipes := []recipe{
+	recipes := []melange.Recipe{
 		{File: "gdm", Name: "gdm", Version: "51.0", Epoch: 3, Needs: []string{"accountsservice-dev", "gnome-shell"}, Makes: []string{"gdm"}},
 		{File: "accountsservice", Name: "accountsservice", Version: "26", Epoch: 1, Makes: []string{"accountsservice", "accountsservice-dev"}},
 		{File: "gnome-shell", Name: "gnome-shell", Version: "51.0", Epoch: 1, Needs: []string{"mutter-dev"}, Makes: []string{"gnome-shell"}},
@@ -69,34 +31,18 @@ func TestMissingInWaves(t *testing.T) {
 	if got := fmt.Sprint(missingInWaves(recipes, nil)); got != "[[accountsservice mutter] [gnome-shell] [gdm]]" {
 		t.Errorf("waves without mutter %s", got)
 	}
+	// systemd makes libudev-dev, whose name does not start with systemd's.
+	udev := []melange.Recipe{
+		{File: "systemd", Name: "systemd", Makes: []string{"systemd", "libudev-dev"}},
+		{File: "gnome-bluetooth", Name: "gnome-bluetooth", Needs: []string{"libudev-dev"}, Makes: []string{"gnome-bluetooth"}},
+	}
+	if got := fmt.Sprint(missingInWaves(udev, nil)); got != "[[systemd] [gnome-bluetooth]]" {
+		t.Errorf("waves of a subpackage named otherwise %s", got)
+	}
 	// A cycle builds, one side first.
-	cycle := []recipe{{File: "a", Name: "a", Needs: []string{"b-dev"}, Makes: []string{"a"}}, {File: "b", Name: "b", Needs: []string{"a"}, Makes: []string{"b", "b-dev"}}}
+	cycle := []melange.Recipe{{File: "a", Name: "a", Needs: []string{"b-dev"}, Makes: []string{"a"}}, {File: "b", Name: "b", Needs: []string{"a"}, Makes: []string{"b", "b-dev"}}}
 	if got := fmt.Sprint(missingInWaves(cycle, nil)); got != "[[b] [a]]" {
 		t.Errorf("a cycle %s", got)
-	}
-}
-
-// A recipe that needs another's subpackage builds in the wave after it, whatever the
-// subpackage is called: systemd's libudev-dev and NetworkManager's libnm start with neither
-// recipe's name. A subpackage named from the package's name or from a range of the recipe's
-// data counts too.
-func TestMissingInWavesAfterTheRecipeThatDeclaresANeed(t *testing.T) {
-	dir := t.TempDir()
-	writeTree(t, dir, map[string]string{
-		"systemd.yaml": "package:\n  name: systemd\n  version: 263\n  epoch: 0\n\ndata:\n  - name: standalone\n    items:\n      \"tmpfiles\": \"tmpfiles.standalone\"\n" +
-			"  - name: filesystems\n    items:\n      ext4: ext4\n\npipeline:\n  - name: build it\n    runs: make\n\nsubpackages:\n  - name: \"libudev-dev\"\n    pipeline:\n      - uses: split/dev\n" +
-			"  - range: standalone\n    name: ${{range.key}}-standalone\n  - name: rootfs-${{range.key}}\n    range: filesystems\n",
-		"installer.yaml": "package:\n  name: installer\n  version: 1\n  epoch: 0\n  dependencies:\n    runtime:\n      - rootfs-ext4\n",
-		"networkmanager.yaml": "package:\n  name: networkmanager\n  version: 1.56\n  epoch: 0\nenvironment:\n  contents:\n    packages:\n      - libudev-dev\n" +
-			"subpackages:\n  - name: libnm\n  - name: ${{package.name}}-tui\n",
-		"gnome-bluetooth.yaml": "package:\n  name: gnome-bluetooth\n  version: 48\n  epoch: 0\nenvironment:\n  contents:\n    packages:\n      - libudev-dev\n",
-		"vitals.yaml":          "package:\n  name: gnome-shell-extension-vitals\n  version: 72\n  epoch: 0\nenvironment:\n  contents:\n    packages:\n      - libnm\n      - tmpfiles-standalone\n",
-		"nmtui-theme.yaml":     "package:\n  name: nmtui-theme\n  version: 1\n  epoch: 0\nenvironment:\n  contents:\n    packages:\n      - networkmanager-tui\n",
-	})
-	recipes, err := readRecipes(dir)
-	must(t, err)
-	if got := fmt.Sprint(missingInWaves(recipes, nil)); got != "[[systemd] [gnome-bluetooth installer networkmanager] [nmtui-theme vitals]]" {
-		t.Errorf("waves %s", got)
 	}
 }
 
@@ -112,7 +58,7 @@ func TestUnmade(t *testing.T) {
 		apkOf(t, filepath.Join(dir, a.name+".apk"), "origin = "+a.origin+"\npkgver = "+a.pkgver+"\n")
 	}
 	must(t, os.WriteFile(filepath.Join(dir, "APKINDEX.tar.gz"), nil, 0o644))
-	recipes := []recipe{{Name: "gdm", Version: "51.0", Epoch: 3}, {Name: "systemd", Version: "261.3", Epoch: 6}}
+	recipes := []melange.Recipe{{Name: "gdm", Version: "51.0", Epoch: 3}, {Name: "systemd", Version: "261.3", Epoch: 6}}
 	got, err := unmade(dir, recipes)
 	if err != nil || strings.Join(got, " ") != "gdm-51.0-r2.apk mesa-26.2.9-r4.apk udev-261.3-r7.apk" {
 		t.Errorf("unmade %v %v", got, err)
@@ -217,11 +163,11 @@ func unbumpedRecipes(t *testing.T, root string) []string {
 		if err := os.WriteFile(oldFile, []byte(old), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		was, err := readRecipe(oldFile)
+		was, err := melange.Read(oldFile)
 		if err != nil {
 			t.Fatal(err)
 		}
-		now, err := readRecipe(file)
+		now, err := melange.Read(file)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -229,8 +175,8 @@ func unbumpedRecipes(t *testing.T, root string) []string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if was.apk() == now.apk() && withoutComments(old) != withoutComments(string(text)) {
-			unbumped = append(unbumped, fmt.Sprintf("recipes/%s changed since %.12s but still makes %s: raise its epoch", name, base, now.apk()))
+		if was.APK() == now.APK() && withoutComments(old) != withoutComments(string(text)) {
+			unbumped = append(unbumped, fmt.Sprintf("recipes/%s changed since %.12s but still makes %s: raise its epoch", name, base, now.APK()))
 		}
 	}
 	return unbumped
@@ -293,7 +239,7 @@ func TestWithoutComments(t *testing.T) {
 // version, which apko takes without a word. The subpackages of an overtaken recipe fail too;
 // what no recipe makes, and a recipe's package at its own version, pass.
 func TestOvertaken(t *testing.T) {
-	recipes := []recipe{
+	recipes := []melange.Recipe{
 		{File: "pcsc-lite", Name: "pcsc-lite", Version: "2.5.2", Epoch: 1},
 		{File: "mesa", Name: "mesa", Version: "26.2.5", Epoch: 1},
 	}

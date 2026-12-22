@@ -10,8 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
+
+	"github.com/Construct-Linux/os/internal/melange"
 )
 
 // packages/ between builds. The release builder starts from the cache (infra's packages bucket)
@@ -19,138 +20,25 @@ import (
 // need each other; before the cache goes back, every apk no recipe makes goes, so the cache holds
 // what the recipes make and no history.
 
-// recipe is what packages/ needs to know of a recipe: the packages it makes, and the packages
-// its build and its package need, some of which other recipes make.
-type recipe struct {
-	// File is the recipe's name, as task build takes it; Name its package's, which may differ.
-	File, Name, Version string
-	Epoch               int
-	Needs               []string
-	// Makes are its package and each subpackage it declares, named as melange names them: from
-	// the package's name, and once for each item of a range of the recipe's data.
-	Makes []string
-}
-
-// pkgver is the version every package of the recipe is built at, as apk and the apk's .PKGINFO
-// say it: version-r<epoch>.
-func (r recipe) pkgver() string { return fmt.Sprintf("%s-r%d", r.Version, r.Epoch) }
-
-// apk is the file a recipe's own package is: name-version-r<epoch>.apk.
-func (r recipe) apk() string { return r.Name + "-" + r.pkgver() + ".apk" }
-
 // byOrigin are the recipes by their package's name, which is what the origin of every apk a
 // recipe makes names: how a package built from recipes/, a subpackage too, is known as its
 // recipe's.
-func byOrigin(recipes []recipe) map[string]recipe {
-	m := make(map[string]recipe, len(recipes))
+func byOrigin(recipes []melange.Recipe) map[string]melange.Recipe {
+	m := make(map[string]melange.Recipe, len(recipes))
 	for _, r := range recipes {
 		m[r.Name] = r
 	}
 	return m
 }
 
-// readRecipe reads a melange recipe's package block (name, version, epoch, runtime dependencies),
-// its build environment's packages and its subpackages' names, line by line: no YAML library,
-// and the recipes' layout is melange's own, two spaces a level.
-func readRecipe(file string) (recipe, error) {
-	f, err := os.Open(file)
-	if err != nil {
-		return recipe{}, err
-	}
-	defer f.Close()
-	var r recipe
-	var top, list, dataRange string
-	// subs are the subpackages as declared, their name and range unsubstituted; data are the
-	// keys of each of the recipe's data ranges, by its name.
-	var subs []struct{ name, rng string }
-	data := map[string][]string{}
-	s := bufio.NewScanner(f)
-	for s.Scan() {
-		line := s.Text()
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		indent := len(line) - len(strings.TrimLeft(line, " "))
-		if indent == 0 {
-			top, list = strings.TrimSuffix(trimmed, ":"), ""
-			continue
-		}
-		item := strings.HasPrefix(trimmed, "- ")
-		key, value, isKey := strings.Cut(strings.TrimPrefix(trimmed, "- "), ":")
-		key, value = strings.Trim(key, `"'`), strings.Trim(strings.TrimSpace(value), `"'`)
-		if top == "subpackages" && indent == 2 && item {
-			subs = append(subs, struct{ name, rng string }{})
-		}
-		switch {
-		case top == "subpackages" && len(subs) > 0 && ((indent == 2 && item) || indent == 4) && isKey && key == "name":
-			subs[len(subs)-1].name = value
-		case top == "subpackages" && len(subs) > 0 && ((indent == 2 && item) || indent == 4) && isKey && key == "range":
-			subs[len(subs)-1].rng = value
-		case top == "data" && indent == 2 && item && isKey && key == "name":
-			dataRange = value
-		case top == "data" && indent == 6 && isKey && dataRange != "":
-			data[dataRange] = append(data[dataRange], key)
-		case top == "package" && indent == 2 && isKey && key == "name" && r.Name == "":
-			r.Name = value
-		case top == "package" && indent == 2 && isKey && key == "version" && r.Version == "":
-			r.Version = value
-		case top == "package" && indent == 2 && isKey && key == "epoch":
-			r.Epoch, err = strconv.Atoi(value)
-			if err != nil {
-				return recipe{}, fmt.Errorf("%s: epoch %q", file, value)
-			}
-		case (top == "package" && indent == 4 && trimmed == "runtime:") || (top == "environment" && indent == 4 && trimmed == "packages:"):
-			list = top
-		case list != "" && indent == 6 && strings.HasPrefix(trimmed, "- "):
-			// A constraint (name=version, name>=version) names the same package.
-			name := strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
-			if i := strings.IndexAny(name, "=<>~"); i > 0 {
-				name = name[:i]
-			}
-			r.Needs = append(r.Needs, strings.Trim(name, `"'`))
-		case indent <= 4:
-			list = ""
-		}
-	}
-	if err := s.Err(); err != nil {
-		return recipe{}, err
-	}
-	if r.Name == "" || r.Version == "" {
-		return recipe{}, fmt.Errorf("%s: no package name or version", file)
-	}
-	r.Makes = []string{r.Name}
-	for _, sub := range subs {
-		names := []string{sub.name}
-		if sub.rng != "" {
-			names = nil
-			for _, k := range data[sub.rng] {
-				names = append(names, strings.ReplaceAll(sub.name, "${{range.key}}", k))
-			}
-			if len(names) == 0 {
-				return recipe{}, fmt.Errorf("%s: subpackage %s ranges over %s, which the recipe's data does not hold", file, sub.name, sub.rng)
-			}
-		}
-		for _, name := range names {
-			name = strings.ReplaceAll(name, "${{package.name}}", r.Name)
-			// A name made otherwise is refused, not guessed: what a recipe makes orders the builds.
-			if name == "" || strings.Contains(name, "${{") {
-				return recipe{}, fmt.Errorf("%s: subpackage %q is not a name this reader makes", file, sub.name)
-			}
-			r.Makes = append(r.Makes, name)
-		}
-	}
-	return r, nil
-}
-
 // missingInWaves are the recipes whose package is not in have, in waves: each recipe in the wave
 // after the last of the missing recipes its build or package needs, so a wave's recipes build side
 // by side. A need is another recipe's when that recipe makes it.
-func missingInWaves(recipes []recipe, have map[string]bool) [][]string {
-	missing := map[string]recipe{}
+func missingInWaves(recipes []melange.Recipe, have map[string]bool) [][]string {
+	missing := map[string]melange.Recipe{}
 	maker := map[string]string{}
 	for _, r := range recipes {
-		if !have[r.apk()] {
+		if !have[r.APK()] {
 			missing[r.File] = r
 			for _, p := range r.Makes {
 				maker[p] = r.File
@@ -237,7 +125,7 @@ func pkgInfo(path string) (origin, pkgver string, err error) {
 // epoch but its recipe's, and the packages of recipes that are gone. The recipes say what the
 // cache holds, so no version is ordered: a version taken back is the recipe's again, not the
 // newest build's. An apk that does not say what made it stops it: nothing is deleted on a guess.
-func unmade(dir string, recipes []recipe) ([]string, error) {
+func unmade(dir string, recipes []melange.Recipe) ([]string, error) {
 	makes := byOrigin(recipes)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -252,7 +140,7 @@ func unmade(dir string, recipes []recipe) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if r, ok := makes[origin]; !ok || r.pkgver() != pkgver {
+		if r, ok := makes[origin]; !ok || r.PkgVer() != pkgver {
 			old = append(old, e.Name())
 		}
 	}
@@ -269,7 +157,7 @@ func packagesCmd(args []string) error {
 	if args[0] == "sources" {
 		return packagesSources("recipes")
 	}
-	recipes, err := readRecipes("recipes")
+	recipes, err := melange.ReadDir("recipes")
 	if err != nil {
 		return err
 	}
@@ -299,24 +187,6 @@ func packagesCmd(args []string) error {
 		fmt.Println(strings.Join(w, " "))
 	}
 	return nil
-}
-
-// readRecipes reads every recipe in dir, each named as task build takes it.
-func readRecipes(dir string) ([]recipe, error) {
-	paths, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
-	if err != nil {
-		return nil, err
-	}
-	var recipes []recipe
-	for _, p := range paths {
-		r, err := readRecipe(p)
-		if err != nil {
-			return nil, err
-		}
-		r.File = strings.TrimSuffix(filepath.Base(p), ".yaml")
-		recipes = append(recipes, r)
-	}
-	return recipes, nil
 }
 
 // apkPackage is one package of an apk database or index: its name, its version, its origin (the
@@ -363,7 +233,7 @@ func readAPKDB(r io.Reader) ([]apkPackage, error) {
 // package - installed at a version other than the recipe's: Wolfi's, taken because apko installs
 // the newest version across its repositories and Wolfi's climbed above the recipe's, and an
 // override's whole point is what Wolfi's lacks. One line per package, sorted.
-func overtaken(recipes []recipe, db []apkPackage) []string {
+func overtaken(recipes []melange.Recipe, db []apkPackage) []string {
 	makes := byOrigin(recipes)
 	var out []string
 	for _, p := range db {
@@ -371,7 +241,7 @@ func overtaken(recipes []recipe, db []apkPackage) []string {
 		if !ok {
 			continue
 		}
-		if want := r.pkgver(); p.Version != want {
+		if want := r.PkgVer(); p.Version != want {
 			out = append(out, fmt.Sprintf("%s is %s in the root, not the recipe's %s: give recipes/%s.yaml a version or epoch above Wolfi's, then task lock",
 				p.Name, p.Version, want, r.File))
 		}
