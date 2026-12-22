@@ -218,6 +218,9 @@ type built struct {
 	// every file of it and the root hash's halves: what makes a directory this build's release,
 	// wherever it is (releaseOf).
 	Sums string `json:"sums,omitempty"`
+	// Stick is the SHA-256 of the SHA256SUMS usb-xz wrote for the build's stick, compressed as
+	// dl.<domain> serves it: what makes a directory this build's stick (stickOf).
+	Stick string `json:"stick,omitempty"`
 }
 
 const builtFile = "built.json"
@@ -311,10 +314,10 @@ func readBuilt(stage string) (built, error) {
 // buildToSign is the build image usb staged last, for ref to sign: every step that signs for a
 // build takes it here. A release's key (KMS) is refused for a build with the test layer, one
 // without a release's version (image usb without -version), or one with -append's options on its
-// signed command line, and, when release is not "", for any directory but the release usb-sign
-// wrote for the build, wherever it is: signed with it, any of these would be a release to every
-// machine.
-func buildToSign(ref, release string) (built, error) {
+// signed command line, and, when dir is not "", for any directory but the release usb-sign wrote
+// for the build or the stick usb-xz compressed of it, wherever it is: signed with it, any of these
+// would be a release, or a stick, to every machine.
+func buildToSign(ref, dir string) (built, error) {
 	b, err := readBuilt(filepath.Join(out, "usb"))
 	if err != nil || !sign.IsKMS(ref) {
 		return b, err
@@ -331,12 +334,19 @@ func buildToSign(ref, release string) (built, error) {
 	if b.Append != "" {
 		return b, fmt.Errorf("%s carries -append's %q on its signed command line: it is never signed with a release's key (%s)", b.Version, b.Append, ref)
 	}
-	if release != "" {
-		if err := releaseOf(b, release); err != nil {
-			return b, fmt.Errorf("%w: it is never signed with a release's key (%s)", err, ref)
+	if dir != "" && !stickOf(b, dir) {
+		if err := releaseOf(b, dir); err != nil {
+			return b, fmt.Errorf("%w, nor its stick: it is never signed with a release's key (%s)", err, ref)
 		}
 	}
 	return b, nil
+}
+
+// stickOf is whether dir holds the stick usb-xz compressed of b: its SHA256SUMS is the one b
+// recorded.
+func stickOf(b built, dir string) bool {
+	sum, err := sumsDigest(dir)
+	return err == nil && b.Stick != "" && sum == b.Stick
 }
 
 // releaseOf is nil when dir holds the release usb-sign wrote for b: its SHA256SUMS is the one b
@@ -434,6 +444,38 @@ func usbDisk(args []string) error {
 	}
 	fmt.Printf("%s: %s\n", disk, label)
 	return nil
+}
+
+// usbXZ compresses the stick the last usb-disk laid, for dl.<domain>, into _output/stick with the
+// SHA256SUMS that lists it, and records that SHA256SUMS in built.json: a release's key signs it as
+// the build's stick, and no other (buildToSign).
+func usbXZ(args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("usb-xz takes no arguments")
+	}
+	stage := filepath.Join(out, "usb")
+	b, err := readBuilt(stage)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(out, "stick")
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	stick := filepath.Join(dir, stickName(b.Version))
+	if err := pipeline("", stick, nil, []string{"xz", "-T0", "-6", "-c", filepath.Join(stage, "disk.raw")}); err != nil {
+		return err
+	}
+	if err := update.WriteSums(dir); err != nil {
+		return err
+	}
+	if b.Stick, err = sumsDigest(dir); err != nil {
+		return err
+	}
+	return writeBuilt(stage, b)
 }
 
 // bakedRoot lays the root a disk is made of in root, under a fresh stage: the layers merged,

@@ -133,7 +133,8 @@ func newRSA(t *testing.T) *rsa.PrivateKey {
 // sign-efi, sign-pcr, usb-sign and sign-release refuse a release's key (KMS) for a test build, for
 // a build without a release's version, or for one whose signed command line carries -append's
 // options, before they open the key: nothing is asked of KMS and nothing is written. The release
-// usb-sign wrote for the build is there, so that is all they refuse it for.
+// usb-sign wrote for the build is there, and the stick usb-xz compressed of it, so that is all
+// they refuse it for.
 func TestATestBuildIsNotSignedWithAReleasesKey(t *testing.T) {
 	const kms = "kms:alias/construct-db"
 	for name, b := range map[string]built{
@@ -149,9 +150,13 @@ func TestATestBuildIsNotSignedWithAReleasesKey(t *testing.T) {
 			"sign-release": func() error {
 				return signRelease([]string{"-key", kms, "-pubring", "release.pgp", "-dir", releaseDir(b.Version)})
 			},
+			"sign-release, the stick": func() error {
+				return signRelease([]string{"-key", kms, "-pubring", "release.pgp", "-dir", filepath.Join(out, "stick")})
+			},
 		} {
 			t.Run(name+"/"+cmd, func(t *testing.T) {
 				stageRelease(t, b)
+				stageStick(t)
 				was := filesUnder(t, out)
 				if err := run(); !refusedFor(err, "signed with a release's key") {
 					t.Errorf("not refused: %v", err)
@@ -210,9 +215,11 @@ func TestAReleasesKeySignsOnlyTheReleaseLastBuilt(t *testing.T) {
 	}
 	other := filepath.Join(out, "lifecycle", "v1.release")
 	writeReleaseDir(t, other, "20261004.1", otherRootHash)
+	stick := stageStick(t)
 	for name, args := range map[string][]string{
 		"the release usb-sign wrote": {"-key", kms},
 		"a copy of it":               {"-key", kms, "-dir", copied},
+		"the stick usb-xz made":      {"-key", kms, "-dir", stick},
 		"a channel's index":          {"-key", kms, "-dir", channel, "-index"},
 		"another's, with a file key": {"-key", "release.pem", "-dir", other},
 	} {
@@ -220,12 +227,16 @@ func TestAReleasesKeySignsOnlyTheReleaseLastBuilt(t *testing.T) {
 			t.Errorf("%s: not let by to be signed: %v", name, err)
 		}
 	}
-	// Another build's release, and a release passed as an index, are refused all the same.
+	// Another build's release, a stick usb-xz did not compress of the build, and a release passed
+	// as an index, are refused all the same.
+	forged := filepath.Join(out, "forged")
+	writeFile(t, filepath.Join(forged, update.SumsFile), []byte(strings.Repeat("0", 64)+"  construct_20261004.1.raw.xz\n"))
 	for name, c := range map[string]struct {
 		args []string
 		why  string
 	}{
 		"another build's":     {[]string{"-key", kms, "-dir", other}, "is not the release"},
+		"another stick":       {[]string{"-key", kms, "-dir", forged}, "nor its stick"},
 		"a release, as index": {[]string{"-key", kms, "-dir", other, "-index"}, "it is a release, not an index"},
 	} {
 		if err := signRelease(append(c.args, "-pubring", "release.pgp")); !refusedFor(err, c.why) {
@@ -419,6 +430,17 @@ func stageRelease(t *testing.T, b built) string {
 	}
 	writeFile(t, filepath.Join(out, "usb", builtFile), raw)
 	return dir
+}
+
+// stageStick lays the stick usb-disk lays in the stage and compresses it as usb-xz does,
+// recorded in built.json, and answers the stick's directory.
+func stageStick(t *testing.T) string {
+	t.Helper()
+	writeFile(t, filepath.Join(out, "usb", "disk.raw"), []byte("the stick's disk"))
+	if err := usbXZ(nil); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(out, "stick")
 }
 
 // writeReleaseDir lays a release of version and root hash rh in dir as usb-sign does, its files

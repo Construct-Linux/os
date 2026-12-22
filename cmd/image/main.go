@@ -26,6 +26,7 @@
 //	image lock write [-all] | index             the locks from apko's resolution, or Wolfi's lines bumped to its index (cmd/image/lock.go)
 //	image cache pull|push                       the release builder's packages/, kernel, firmware and QEMU in S3 (cmd/image/cache.go)
 //	image usb-disk                              the stick's disk from the signed release (cmd/image/usb.go)
+//	image usb-xz                                the stick compressed for dl.<domain>, and its SHA256SUMS, for sign-release
 //	image lifecycle -keys dir                   install, update and roll back in QEMU (cmd/image/lifecycle.go)
 //	image lifecycle-release v1|v2|v3            the stick and the release usb last made, kept for the lifecycle
 //	image run   [-usb] [-wait 30s] [-poweroff] -- <script>   boot, run script as root over vsock, stop (or power off)
@@ -85,6 +86,8 @@ func main() {
 		err = secureBootKeys(os.Args[2:])
 	case "usb-disk":
 		err = usbDisk(os.Args[2:])
+	case "usb-xz":
+		err = usbXZ(os.Args[2:])
 	case "lifecycle":
 		err = lifecycle(os.Args[2:])
 	case "lifecycle-release":

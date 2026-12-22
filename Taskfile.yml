@@ -650,13 +650,14 @@ tasks:
       - task: harness-qemu
 
   release:publish:
-    desc: "Publish the release task usb just built (VERSION): its files - the root, its verity tree and the kernel image - at updates.<domain>/releases/<VERSION>/; its notes, SHA256SUMS, packages.txt, the SBOM and Grype's report as GitHub Release v<VERSION>; the USB stick at dl.<domain> with the sticks' signed SHA256SUMS; the public keys at keys.<domain>; and the release in the testing channel's index at updates.<domain>. A VERSION whose tag exists is refused before anything is uploaded. On the builder; NEW=true for the first release, when dl and testing have no index yet."
+    desc: "Publish the release task usb just built (VERSION): its files - the root, its verity tree and the kernel image - at updates.<domain>/releases/<VERSION>/; its notes, SHA256SUMS, packages.txt, the SBOM and Grype's report as GitHub Release v<VERSION>; the USB stick at dl.<domain> with the sticks' signed SHA256SUMS; the public keys at keys.<domain>; and the release in the testing channel's index at updates.<domain>. A VERSION whose tag exists is refused before anything is uploaded, and every signature is made before anything is published. On the builder; NEW=true for the first release, when dl and testing have no index yet."
     requires: {vars: [VERSION]}
     vars:
       REL: _output/release/{{.VERSION}}
       PUB: _output/publish
       DIST: s3://{{.CONSTRUCT_DIST_BUCKET}}
-      # The stick's name at dl.<domain>, as channel-index reads it (cmd/image stickName).
+      # The stick's name at dl.<domain>, as usb-xz writes it and channel-index reads it (cmd/image
+      # stickName).
       STICK: construct_{{.VERSION}}.raw.xz
     cmds:
       # The version's tag first, before anything is uploaded: GitHub refuses a ref that exists, so
@@ -674,6 +675,25 @@ tasks:
         {{.SYFT_IMAGE}} -q dir:/root -o spdx-json=/out/sbom.spdx.json
       - cp _output/scan/grype.json {{.PUB}}/grype.json
       - cp _output/scan/report.md {{.PUB}}/grype.md
+      - >-
+        prev=$(GH_TOKEN=$(construct-github-token) gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""');
+        prevpkgs="";
+        if [ -n "$prev" ]; then GH_TOKEN=$(construct-github-token) gh release download "$prev" -p packages.txt -D _output/prev --clobber && prevpkgs=_output/prev/packages.txt; fi;
+        go run ./cmd/image release-notes -version {{.VERSION}} -prev "$prev" -packages {{.PUB}}/packages.txt -prev-packages "$prevpkgs" -dl-url "$CONSTRUCT_DL_URL" -o {{.PUB}}/notes.md
+      # Every signature before anything is published: a signing step refused, or KMS out of reach,
+      # leaves nothing half out - a GitHub Release, a stick at dl, files no index lists.
+      # The stick, compressed, for a new machine at dl.<domain>: larger than a GitHub asset may
+      # be. The three newest are kept, and dl's SHA256SUMS - signed with the release key, as a
+      # release's, and kept by channel-index as a channel's index - lists them. NEW=true, on the
+      # first release, starts it as it starts the testing channel. channel-index adds only what
+      # the release key signed: the stick's digest is signed as a release's SHA256SUMS is, as its
+      # build's own (usb-xz records it in built.json).
+      - go run ./cmd/image usb-xz
+      - go run ./cmd/image sign-release -key kms:{{.CONSTRUCT_KMS_RELEASE}} -pubring keys/release.pgp -dir _output/stick
+      - task: release:index
+        vars: {VERSION: '{{.VERSION}}', CHANNEL: dl, ADD: _output/stick/SHA256SUMS, NEW: '{{.NEW}}'}
+      - task: release:index
+        vars: {VERSION: '{{.VERSION}}', CHANNEL: '{{.FIRST_CHANNEL}}', ADD: '{{.REL}}/SHA256SUMS', NEW: '{{.NEW}}'}
       # The files machines download, on the update CDN, before any index names them: the root is
       # past a GitHub asset's 2 GiB, and the repository is private. The CDN redirects a channel's
       # file to them (infra updates/redirect.js).
@@ -681,34 +701,21 @@ tasks:
         aws s3 cp --only-show-errors --recursive {{.REL}}/ {{.DIST}}/updates/releases/{{.VERSION}}/
         --exclude '*' --include '*.raw.xz' --include '*.efi'
       - >-
-        prev=$(GH_TOKEN=$(construct-github-token) gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""');
-        prevpkgs="";
-        if [ -n "$prev" ]; then GH_TOKEN=$(construct-github-token) gh release download "$prev" -p packages.txt -D _output/prev --clobber && prevpkgs=_output/prev/packages.txt; fi;
-        go run ./cmd/image release-notes -version {{.VERSION}} -prev "$prev" -packages {{.PUB}}/packages.txt -prev-packages "$prevpkgs" -dl-url "$CONSTRUCT_DL_URL" -o {{.PUB}}/notes.md
-      - >-
         GH_TOKEN=$(construct-github-token) gh release create v{{.VERSION}} --verify-tag
         --title "CONSTRUCT {{.VERSION}}" --notes-file {{.PUB}}/notes.md
         $(find {{.PUB}} -maxdepth 1 -type f ! -name notes.md ! -name '*.raw.xz' ! -name '*.efi' | sort)
-      # The stick, compressed, for a new machine at dl.<domain>: larger than a GitHub asset may
-      # be. The three newest are kept, and dl's SHA256SUMS - signed with the release key, as a
-      # release's, and kept by channel-index as a channel's index - lists them. NEW=true, on the
-      # first release, starts it as it starts the testing channel. channel-index adds only what
-      # the release key signed: the stick's digest is signed as a release's SHA256SUMS is.
-      - xz -T0 -6 -c _output/usb/disk.raw > _output/{{.STICK}}
-      - aws s3 cp --only-show-errors _output/{{.STICK}} {{.DIST}}/dl/
-      - rm -rf _output/stick && mkdir -p _output/stick && (cd _output && sha256sum {{.STICK}}) > _output/stick/SHA256SUMS
-      - go run ./cmd/image sign-release -key kms:{{.CONSTRUCT_KMS_RELEASE}} -pubring keys/release.pgp -dir _output/stick
-      - task: release:index
-        vars: {VERSION: '{{.VERSION}}', CHANNEL: dl, ADD: _output/stick/SHA256SUMS, NEW: '{{.NEW}}'}
+      - aws s3 cp --only-show-errors _output/stick/{{.STICK}} {{.DIST}}/dl/
+      - task: release:upload-index
+        vars: {CHANNEL: dl}
       # The public keys at keys.<domain>, whose addresses do not move: the same files every release.
       - aws s3 sync --only-show-errors keys/ {{.DIST}}/keys/
       - aws s3 cp --only-show-errors _output/release-key/pcr-public.pem {{.DIST}}/keys/pcr-public.pem
-      - task: release:index
-        vars: {VERSION: '{{.VERSION}}', CHANNEL: '{{.FIRST_CHANNEL}}', ADD: '{{.REL}}/SHA256SUMS', NEW: '{{.NEW}}'}
+      - task: release:upload-index
+        vars: {CHANNEL: '{{.FIRST_CHANNEL}}'}
 
   release:index:
     internal: true
-    desc: "CHANNEL's signed index with VERSION added from the SHA256SUMS ADD, or taken out (WITHDRAW=true): the current index fetched with its signature, the new one made from it and ADD once the release key's signature over each checks (ADD's beside it, ADD.gpg), signed with the release key and uploaded. CHANNEL is a channel under updates/, or dl, the sticks'. NEW=true starts an index that is not there yet; otherwise one that cannot be fetched stops it."
+    desc: "CHANNEL's signed index with VERSION added from the SHA256SUMS ADD, or taken out (WITHDRAW=true), in _output/channel/CHANNEL for release:upload-index: the current index fetched with its signature, the new one made from it and ADD once the release key's signature over each checks against keys/release.pgp (ADD's beside it, ADD.gpg), and signed with the release key. CHANNEL is a channel under updates/, or dl, the sticks'. NEW=true starts an index that is not there yet; otherwise one that cannot be fetched stops it."
     requires: {vars: [VERSION, CHANNEL]}
     vars:
       OUT: _output/channel/{{.CHANNEL}}
@@ -724,6 +731,16 @@ tasks:
         go run ./cmd/image channel-index -pubring keys/release.pgp {{if eq .CHANNEL "dl"}}-kind dl {{end}}{{if eq .NEW "true"}}-new{{else}}-current {{.OUT}}/current{{end}}
         {{if eq .WITHDRAW "true"}}-withdraw{{else}}-add {{.ADD}}{{end}} -version {{.VERSION}} -o {{.OUT}}
       - go run ./cmd/image sign-release -key kms:{{.CONSTRUCT_KMS_RELEASE}} -pubring keys/release.pgp -index -dir {{.OUT}}
+
+  release:upload-index:
+    internal: true
+    desc: "Put up CHANNEL's index as release:index made and signed it: at updates/CHANNEL, or at dl for the sticks', whose sticks the index no longer names then go."
+    requires: {vars: [CHANNEL]}
+    vars:
+      OUT: _output/channel/{{.CHANNEL}}
+      DIST: s3://{{.CONSTRUCT_DIST_BUCKET}}
+      AT: '{{if eq .CHANNEL "dl"}}dl{{else}}updates/{{.CHANNEL}}{{end}}'
+    cmds:
       - aws s3 cp --only-show-errors {{.OUT}}/SHA256SUMS {{.DIST}}/{{.AT}}/SHA256SUMS
       - aws s3 cp --only-show-errors {{.OUT}}/SHA256SUMS.gpg {{.DIST}}/{{.AT}}/SHA256SUMS.gpg
       # The sticks dl's index no longer names, kept out or withdrawn, are in no other index: they
@@ -744,17 +761,26 @@ tasks:
       - aws s3 cp --only-show-errors s3://{{.CONSTRUCT_DIST_BUCKET}}/updates/{{.FROM}}/SHA256SUMS.gpg _output/channel/{{.FROM}}.from.gpg
       - task: release:index
         vars: {VERSION: '{{.VERSION}}', CHANNEL: '{{.TO}}', ADD: '_output/channel/{{.FROM}}.from', NEW: '{{.NEW}}'}
+      - task: release:upload-index
+        vars: {CHANNEL: '{{.TO}}'}
 
   release:withdraw:
     desc: "Take a release out of a channel, so machines that have not taken it never will, and its stick out of dl's index and the bucket, so no new machine installs it: task release:withdraw VERSION=20261004.1 CHANNEL=testing. CHANNEL=dl takes the stick alone. Signs with the KMS release key; CONSTRUCT_DIST_BUCKET."
     requires: {vars: [VERSION, CHANNEL, CONSTRUCT_DIST_BUCKET]}
     cmds:
-      # The machines' channel first: if dl's step fails, the release is already offered to none.
+      # The machines' channel first, and up before dl's index is made: if dl's step fails - it
+      # keeps three sticks, and may no longer list this one - the release is already offered to
+      # none. Unlike a release's publishing, each index a withdrawal puts up offers it to fewer.
       - task: release:index
         vars: {VERSION: '{{.VERSION}}', CHANNEL: '{{.CHANNEL}}', WITHDRAW: 'true'}
+      - task: release:upload-index
+        vars: {CHANNEL: '{{.CHANNEL}}'}
       - task: release:index
         if: '[ "{{.CHANNEL}}" != dl ]'
         vars: {VERSION: '{{.VERSION}}', CHANNEL: dl, WITHDRAW: 'true'}
+      - task: release:upload-index
+        if: '[ "{{.CHANNEL}}" != dl ]'
+        vars: {CHANNEL: dl}
 
   cache:pull:
     desc: "The builder's cache into this checkout: packages/ as the bucket holds it for this checkout's build/x86-64-v3.env, melange and Wolfi repository (what is here and not there goes), the kernel, firmware and QEMU when their inputs' key is there, and the key the packages are signed with, melange.rsa, which replaces this checkout's own. CONSTRUCT_PACKAGES_BUCKET (infra output buckets.packages) and AWS credentials that may read it and construct/melange-key."
