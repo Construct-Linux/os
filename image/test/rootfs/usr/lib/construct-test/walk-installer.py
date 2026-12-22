@@ -14,6 +14,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import time
 import traceback
@@ -180,7 +181,8 @@ w.keys = [("/dev/hidraw4", KeyRow("Yubico YubiKey OTP+FIDO+CCID"), KeyRow("")),
 # the journal's - slot A written whole, then the first key's touch, missed once and asked again.
 class NoCLI:
     @staticmethod
-    def new(*args):
+    def new(argv, flags):
+        ran.append(argv)
         w.on_record(json.dumps({"msg": "", "step": "table"}))
         assert w.step.get_label() != m._("Starting"), "the partition table's step is not shown"
         w.on_record(json.dumps({"msg": "", "step": "slot-a", "file": "x", "percent": 100}))
@@ -204,9 +206,18 @@ class NoCLI:
         raise GLib.Error("not in a test")
 
 
+ran = []
 m.Gio.Subprocess = NoCLI
 w.install()
 assert w.nav.get_visible_page().get_tag() == "error", w.nav.get_visible_page().get_tag()
+# What install() ran is what construct-installer --install-argv prints for the same person, disk and
+# keys, from the same session: the command test:lifecycle installs with.
+printed = subprocess.run(["/usr/bin/construct-installer", "--install-argv", "--disk", w.disk["path"],
+                          "--user", w.login.get_text(), "--real-name", w.name.get_text(),
+                          "--hostname", w.hostname.get_text(), "--security-key", "/dev/hidraw4",
+                          "--security-key", "/dev/hidraw7"], capture_output=True, text=True, timeout=30)
+assert printed.returncode == 0 and json.loads(printed.stdout) == ran[0], \
+    "install() ran %r; --install-argv printed %r %r" % (ran, printed.stdout, printed.stderr)
 w.recovery_key = "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ12-3456"
 w.done()
 assert w.nav.get_visible_page().get_tag() == "done"
