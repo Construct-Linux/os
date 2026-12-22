@@ -583,3 +583,36 @@ func TestKeptAndCountedAcrossUpdates(t *testing.T) {
 		})
 	}
 }
+
+// A build kept for the lifecycle is its stick and the one release task usb wrote: two releases in
+// _output/release are no build's, and none is kept rather than the newest guessed.
+func TestLifecycleKeepsTheOneRelease(t *testing.T) {
+	for _, releases := range [][]string{{"20261004.1"}, {"20261004.1", "20261004.2"}} {
+		t.Chdir(t.TempDir())
+		if err := os.MkdirAll(filepath.Join(out, "usb"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(out, "usb", "disk.raw"), []byte("stick"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range releases {
+			if err := os.MkdirAll(releaseDir(v), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(releaseDir(v), "SHA256SUMS"), []byte(v), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := lifecycleRelease([]string{"v2"})
+		dir := filepath.Join(out, "lifecycle")
+		version, _ := os.ReadFile(filepath.Join(dir, "v2.version"))
+		sums, _ := os.ReadFile(filepath.Join(dir, "v2.release", "SHA256SUMS"))
+		stick, _ := os.ReadFile(filepath.Join(dir, "v2.raw"))
+		if len(releases) == 1 && (err != nil || strings.TrimSpace(string(version)) != releases[0] || string(sums) != releases[0] || string(stick) != "stick") {
+			t.Errorf("one release: %v, version %q, SHA256SUMS %q, stick %q", err, version, sums, stick)
+		}
+		if len(releases) > 1 && (err == nil || len(version)+len(sums)+len(stick) > 0) {
+			t.Errorf("two releases kept: %v, version %q", err, version)
+		}
+	}
+}
