@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -353,5 +356,57 @@ func TestShell51(t *testing.T) {
 	}
 	if err := shell51([]byte(`{"version": 3}`)); err != nil {
 		t.Error("metadata without shell-version is not an extension's:", err)
+	}
+}
+
+// Each command takes the flags its usage line names, and no other: a flag it took and never read
+// - a report directory for a command that writes none - would leave a person looking for what it
+// never made.
+func TestEachCommandTakesTheFlagsItsUsageNames(t *testing.T) {
+	commands := map[string]func(context.Context, []string, io.Writer) error{
+		"sync": syncCmd, "check": checkCmd, "pin": pinCmd, "update": updateCmd, "clone": cloneCmd, "merge": mergeCmd,
+		"propose": proposeCmd, "brand": brandCmd, "list": func(_ context.Context, args []string, out io.Writer) error { return listCmd(args, out) },
+	}
+	named := map[string]map[string]bool{}
+	takesRecipe := map[string]bool{}
+	for _, line := range strings.Split(usage, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 || f[0] != "fork" {
+			continue
+		}
+		named[f[1]], takesRecipe[f[1]] = map[string]bool{}, strings.Contains(line, "<recipe>")
+		for _, m := range regexp.MustCompile(`\[-([a-z]+)`).FindAllStringSubmatch(line, -1) {
+			named[f[1]][m[1]] = true
+		}
+	}
+	if len(named) != len(commands) {
+		t.Fatalf("the usage names %d commands, the test %d", len(named), len(commands))
+	}
+	empty := t.TempDir()
+	for name, run := range commands {
+		flags, ok := named[name]
+		if !ok {
+			t.Errorf("the usage has no line for %s", name)
+			continue
+		}
+		for _, flag := range []string{"recipes", "forks", "out", "ours"} {
+			// A recipe no directory holds stops each command that takes one before it does anything.
+			args := []string{"-recipes", empty}
+			if takesRecipe[name] {
+				args = append([]string{"nosuch"}, args...)
+			}
+			if flags["out"] {
+				args = append(args, "-out", t.TempDir())
+			}
+			args = append(args, "-"+flag)
+			if flag != "ours" {
+				args = append(args, t.TempDir())
+			}
+			err := run(t.Context(), args, io.Discard)
+			if refused := err != nil && strings.Contains(err.Error(), "flag provided but not defined"); refused == flags[flag] {
+				said, _, _ := strings.Cut(fmt.Sprint(err), "\n")
+				t.Errorf("fork %s -%s: %s; its usage names it: %v", name, flag, said, flags[flag])
+			}
+		}
 	}
 }
