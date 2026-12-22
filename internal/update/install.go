@@ -80,7 +80,7 @@ func layout(r Release, size int64, varUUID string, uuid func() string) (installD
 	}
 	last := gpt.LastUsable(size)
 	if (last-at+1)*gpt.Sector < minVar {
-		return installDisk{}, fmt.Errorf("install: the disk is %s, and the desktop needs %s at least",
+		return installDisk{}, fmt.Errorf("the disk is %s, and the desktop needs %s at least",
 			humanSize(size), humanSize((at+int64(minVar/gpt.Sector)+40)*gpt.Sector))
 	}
 	add(&d.varPart, gpt.Partition{Type: typeVar, UUID: varUUID, First: at, Last: last, Name: varName})
@@ -137,7 +137,7 @@ func Install(ctx context.Context, o InstallOptions) error {
 	}
 	lay, err := layout(r, o.Disk.Size, o.VarUUID, o.UUID)
 	if err != nil {
-		return err
+		return fmt.Errorf("install: %w", err)
 	}
 	table := lay.table
 	log := o.Log.With("disk", o.Disk.Path(), "version", r.Version)

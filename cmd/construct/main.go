@@ -219,13 +219,6 @@ func installCmd(ctx context.Context, args []string, in io.Reader, out io.Writer)
 	if err != nil {
 		return err
 	}
-	size, err := os.ReadFile(filepath.Join("/sys/block", disk.Name, "queue", "logical_block_size"))
-	if err != nil {
-		return err
-	}
-	if s := strings.TrimSpace(string(size)); s != fmt.Sprint(gpt.Sector) {
-		return fmt.Errorf("%s has sectors of %s bytes; its table is written in %d", disk.Path(), s, gpt.Sector)
-	}
 	if !*yes {
 		if err := confirm(ask, out, disk); err != nil {
 			return err
@@ -345,11 +338,11 @@ func percents(log *slog.Logger) func(file string, done, total int64) {
 	}
 }
 
-// disksCmd lists the disks construct install can install on - never the stick it runs from - and
-// the one it picks by itself, as text or, for the graphical installer, JSON.
+// disksCmd lists the machine's disks - never the stick it runs from - with why construct install
+// refuses one, and the one it picks by itself, as text or, for the graphical installer, JSON.
 func disksCmd(args []string, out io.Writer) error {
 	fl := flag.NewFlagSet("disks", flag.ContinueOnError)
-	jsonOut := fl.Bool("json", false, "JSON: a list of {path, model, size, serial, removable, usb, default}")
+	jsonOut := fl.Bool("json", false, "JSON: a list of {path, model, size, serial, removable, usb, refused, default}, refused saying why install refuses the disk, empty when it takes it")
 	if err := fl.Parse(args); err != nil {
 		return err
 	}
@@ -369,16 +362,21 @@ func disksCmd(args []string, out io.Writer) error {
 		Serial    string `json:"serial"`
 		Removable bool   `json:"removable"`
 		USB       bool   `json:"usb"`
+		Refused   string `json:"refused"`
 		Default   bool   `json:"default"`
 	}
 	rows := []row{}
 	for _, d := range disks {
-		rows = append(rows, row{d.Path(), d.Model, d.Size, d.Serial, d.Removable, d.USB, d.Name == def.Name})
+		rows = append(rows, row{d.Path(), d.Model, d.Size, d.Serial, d.Removable, d.USB, d.Refused, d.Name == def.Name})
 	}
 	if *jsonOut {
 		return json.NewEncoder(out).Encode(rows)
 	}
 	for _, d := range disks {
+		if d.Refused != "" {
+			fmt.Fprintf(out, "%s  - %s\n", d, d.Refused)
+			continue
+		}
 		fmt.Fprintln(out, d)
 	}
 	return nil

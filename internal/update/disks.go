@@ -7,9 +7,12 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Construct-Linux/os/internal/gpt"
 )
 
 // BlockDisk is one of the machine's disks, as the kernel describes it under /sys/block.
@@ -49,6 +52,10 @@ func (d BlockDisk) String() string {
 // devices, RAM disks, device-mapper's, CD drives, zram, network block devices, MD arrays.
 var notDisks = []string{"loop", "ram", "dm-", "sr", "zram", "nbd", "md"}
 
+// emmcAreas are an eMMC's boot areas and its replay-protected one, which the kernel lists as
+// disks beside the eMMC itself.
+var emmcAreas = regexp.MustCompile(`^mmcblk[0-9]+(boot[0-9]+|rpmb)$`)
+
 // Disks are the disks under sys (/sys) the desktop could be installed on, by name, but for the one
 // it runs from, medium. proc is /proc.
 func Disks(sys, proc, medium string) ([]BlockDisk, error) {
@@ -68,7 +75,7 @@ func Disks(sys, proc, medium string) ([]BlockDisk, error) {
 	var disks []BlockDisk
 	for _, e := range entries {
 		name := e.Name()
-		if name == medium || slices.ContainsFunc(notDisks, func(p string) bool { return strings.HasPrefix(name, p) }) {
+		if name == medium || emmcAreas.MatchString(name) || slices.ContainsFunc(notDisks, func(p string) bool { return strings.HasPrefix(name, p) }) {
 			continue
 		}
 		d, err := readDisk(sys, name)
@@ -79,12 +86,29 @@ func Disks(sys, proc, medium string) ([]BlockDisk, error) {
 		if d.Size == 0 {
 			continue
 		}
-		if d.Refused, err = inUse(sys, name, string(mountinfo), string(swaps)); err != nil {
+		if d.Refused, err = refused(sys, d, string(mountinfo), string(swaps)); err != nil {
 			return nil, err
 		}
 		disks = append(disks, d)
 	}
 	return disks, nil
+}
+
+// refused is why an install refuses d, a disk under sys, or "": its table is written in 512-byte
+// sectors, layout's table must fit it, and nothing may hold it (inUse).
+func refused(sys string, d BlockDisk, mountinfo, swaps string) (string, error) {
+	sectors, err := readTrimmed(filepath.Join(sys, "block", d.Name, "queue", "logical_block_size"))
+	if err != nil {
+		return "", err
+	}
+	if sectors != strconv.Itoa(gpt.Sector) {
+		return fmt.Sprintf("its sectors are %s bytes, and its table is written in %d-byte ones", sectors, gpt.Sector), nil
+	}
+	// Before any release is read: what layout lays out is the same for every release.
+	if _, err := layout(Release{}, d.Size, "", func() string { return "" }); err != nil {
+		return err.Error(), nil
+	}
+	return inUse(sys, d.Name, mountinfo, swaps)
 }
 
 // inUse says what holds the disk called name under sys, or a partition of it, by what the kernel
@@ -185,17 +209,20 @@ func Installed(sys string) bool {
 
 // Default is the disk the installer picks when it is not told: the first of disks that is neither
 // removable nor on USB - the machine's own, never a stick plugged into it - and that an install
-// takes.
+// takes. An eMMC comes after the others: soldered on beside an NVMe or SATA disk, it is the
+// smaller and slower.
 func Default(disks []BlockDisk) (BlockDisk, error) {
 	var refused []string
-	for _, d := range disks {
-		if d.Removable || d.USB {
-			continue
+	for _, emmc := range []bool{false, true} {
+		for _, d := range disks {
+			if d.Removable || d.USB || strings.HasPrefix(d.Name, "mmcblk") != emmc {
+				continue
+			}
+			if d.Refused == "" {
+				return d, nil
+			}
+			refused = append(refused, d.Path()+": "+d.Refused)
 		}
-		if d.Refused == "" {
-			return d, nil
-		}
-		refused = append(refused, d.Path()+": "+d.Refused)
 	}
 	if len(refused) > 0 {
 		return BlockDisk{}, fmt.Errorf("install: no disk of the machine's own can be installed on: %s", strings.Join(refused, "; "))
