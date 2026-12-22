@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Construct-Linux/os/internal/qemu"
+	"github.com/Construct-Linux/os/internal/update"
 )
 
 // lifecycle is a machine's life with Construct, in QEMU: installed from a stick onto its NVMe
@@ -530,42 +531,50 @@ type updateCDN struct {
 	redirects atomic.Int32
 }
 
-// newUpdateCDN serves stable listing v1 and testing listing v1 and v2, from the releases in dir.
+// newUpdateCDN serves stable listing v1 and testing listing v1 and v2, from the releases in dir:
+// each index made as release:index makes one, by channel-index from the releases' signed
+// SHA256SUMS, and signed with the release key after.
 func newUpdateCDN(dir string, versions map[string]string, keyRef, pubring string) (*updateCDN, error) {
 	root := filepath.Join(dir, "cdn")
 	if err := os.RemoveAll(root); err != nil {
 		return nil, err
 	}
-	// What is served is what the indexes list and nothing else, each file by the name a request
-	// gives, to a path made here from the index's line: a request's text never reaches the disk.
-	slots, files := map[string]string{}, map[string]string{}
 	for ch, vs := range map[string][]string{"stable": {"v1"}, "testing": {"v1", "v2"}} {
-		idx := index{}
-		for _, v := range vs {
-			b, err := os.ReadFile(filepath.Join(dir, v+".release", "SHA256SUMS"))
-			if err != nil {
+		at := filepath.Join(root, ch)
+		for i, v := range vs {
+			from := []string{"-current", filepath.Join(at, "SHA256SUMS")}
+			if i == 0 {
+				from = []string{"-new"}
+			}
+			args := append(from, "-pubring", pubring, "-add", filepath.Join(dir, v+".release", "SHA256SUMS"), "-version", versions[v], "-o", at)
+			if err := channelIndex(args); err != nil {
+				return nil, fmt.Errorf("%s's index: %w", ch, err)
+			}
+			if err := signSums(keyRef, pubring, filepath.Join(at, "SHA256SUMS")); err != nil {
 				return nil, err
 			}
-			rel, err := parseIndex(b, channelKind)
-			if err != nil {
-				return nil, err
-			}
-			idx[versions[v]] = rel[versions[v]]
-			for _, line := range rel[versions[v]] {
-				name := strings.Fields(line)[1]
-				slots[name] = v
-				files[name] = filepath.Join(dir, v+".release", name)
-			}
 		}
-		sums := filepath.Join(root, ch, "SHA256SUMS")
-		if err := os.MkdirAll(filepath.Dir(sums), 0o755); err != nil {
+	}
+	// What is served is what the indexes list and nothing else, each file by the name a request
+	// gives, to a path made here from the release's own list: a request's text never reaches the
+	// disk.
+	slots, files := map[string]string{}, map[string]string{}
+	for _, v := range []string{"v1", "v2"} {
+		b, err := os.ReadFile(filepath.Join(dir, v+".release", "SHA256SUMS"))
+		if err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(sums, []byte(idx.String()), 0o644); err != nil {
+		sums, err := update.ParseSums(b)
+		if err != nil {
 			return nil, err
 		}
-		if err := signSums(keyRef, pubring, sums); err != nil {
+		rel, err := update.Find(sums)
+		if err != nil {
 			return nil, err
+		}
+		for _, a := range []update.Artifact{rel.Root, rel.Verity, rel.UKI} {
+			slots[a.Name] = v
+			files[a.Name] = filepath.Join(dir, v+".release", a.Name)
 		}
 	}
 	c := &updateCDN{}
