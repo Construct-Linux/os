@@ -84,8 +84,8 @@ func test(args []string) error {
 	// The boot check's seconds are the boot's.
 	start := time.Now()
 	dir := filepath.Join(out, "test")
-	_ = os.RemoveAll(dir)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	prev, err := keepLast(dir)
+	if err != nil {
 		return err
 	}
 	_, pub, err := testKey()
@@ -240,7 +240,9 @@ func test(args []string) error {
 		r.suspend(v, g)
 	}
 	r.compareNeedles(*needles)
-	return r.write(g)
+	err = r.write(g)
+	fmt.Print(compareRuns(prev, dir))
+	return err
 }
 
 // appsAndPanels opens each app and Settings panel want names (every one when it names none), shoots
