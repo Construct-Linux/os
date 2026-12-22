@@ -76,22 +76,21 @@ func filmStats(img *image.RGBA) filmFrame {
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		row := img.Pix[img.PixOffset(b.Min.X, y):][:4*b.Dx()]
 		run, runC := 0, [3]uint8{}
-		for i := 0; i < len(row); i += 4 {
-			r, g, bl := row[i], row[i+1], row[i+2]
+		for x := range b.Dx() {
+			r, g, bl := row[4*x], row[4*x+1], row[4*x+2]
 			if max(r, g, bl) <= 2 {
 				black++
 			}
 			if markHue(r, g, bl) {
 				f.cyan++
-				x := b.Min.X + i/4
-				p := image.Rect(x, y, x+1, y+1)
+				p := image.Rect(b.Min.X+x, y, b.Min.X+x+1, y+1)
 				if box.Empty() {
 					box = p
 				} else {
 					box = box.Union(p)
 				}
 			}
-			if int(r) >= lo[0] && int(r) <= hi[0] && int(g) >= lo[1] && int(g) <= hi[1] && int(bl) >= lo[2] && int(bl) <= hi[2] {
+			if int(r) >= lo[0] && int(r) <= hi[0] && int(g) >= lo[1] && int(g) <= hi[1] && int(bl) >= lo[2] && int(bl) <= hi[2] { //nomutant:invert-logical a prefilter: pixels.Near below decides, so letting more pixels through changes only the time
 				for k, c := range filmGrounds {
 					if pixels.Near(color.NRGBA{r, g, bl, 255}, c, lfSurfaceTol) {
 						cover[k]++
@@ -99,12 +98,14 @@ func filmStats(img *image.RGBA) filmFrame {
 				}
 			}
 			grey := r >= 0x60 && r <= 0xE0 && abs(int(r)-int(g)) <= 2 && abs(int(g)-int(bl)) <= 2
-			if grey && run > 0 && runC == [3]uint8{r, g, bl} {
-				run++
-			} else if grey {
-				run, runC = 1, [3]uint8{r, g, bl}
-			} else {
+			// A grey that ended a run may start the next one: the run counts from 0 again.
+			switch px := [3]uint8{r, g, bl}; {
+			case !grey:
 				run = 0
+			case px == runC:
+				run++
+			default:
+				run, runC = 1, px
 			}
 			if run >= filmMenuRun {
 				f.menu = true
