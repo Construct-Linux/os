@@ -103,12 +103,6 @@ func (r *report) sessionScreen(g *guest, s screen) {
 	time.Sleep(3 * time.Second)
 }
 
-// lastLines is the last n lines of s.
-func lastLines(s string, n int) string {
-	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
-	return strings.Join(lines[max(0, len(lines)-n):], "\n")
-}
-
 // plymouthScale is the scale Plymouth draws at on a screen of w x h when it guessed it: it starts
 // on simpledrm, whose firmware framebuffer carries no physical size, guesses (2 from 2880x1620,
 // 1800x1200 on a 3:2 panel) and keeps guessing once the native driver takes over
