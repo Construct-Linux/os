@@ -202,35 +202,45 @@ func changes(old, new lock.File) []string {
 	return out
 }
 
-// outdated are the lines of what task lock -all would look at: each of l's Wolfi pins the index
-// has a newer version of, "name pinned newest", and each recipe Wolfi's own package has climbed
-// above, which task lock refuses until the recipe's version or epoch is above it. Sorted. Only
-// apko's resolution says which of the newer versions a lock can take together.
-func outdated(l lock.File, recipes []recipe, index []apkPackage) (pins, over []string) {
+// outdated are the lines of what task lock -all would look at in l: each Wolfi pin the index has
+// a newer version of, "name pinned newest", sorted. Only apko's resolution says which of the
+// newer versions a lock can take together.
+func outdated(l lock.File, index []apkPackage) []string {
 	newest := map[string]string{}
-	newestOf := map[string]string{}
 	for _, p := range index {
 		if cur, ok := newest[p.Name]; !ok || apkver.Compare(p.Version, cur) > 0 {
 			newest[p.Name] = p.Version
 		}
-		if cur, ok := newestOf[p.Origin]; !ok || apkver.Compare(p.Version, cur) > 0 {
-			newestOf[p.Origin] = p.Version
-		}
 	}
+	var pins []string
 	for _, p := range l.Wolfi {
 		if v := newest[p.Name]; v != "" && apkver.Compare(v, p.Version) > 0 {
 			pins = append(pins, p.Name+" "+p.Version+" "+v)
 		}
 	}
+	sort.Strings(pins)
+	return pins
+}
+
+// passed are the recipes Wolfi's own package of has climbed above, by origin, a subpackage too:
+// "recipe ours Wolfi's", sorted. task lock refuses them until the recipe's version or epoch is
+// above Wolfi's. They are the recipes' and the index's, whichever lock pins them.
+func passed(recipes []recipe, index []apkPackage) []string {
+	newestOf := map[string]string{}
+	for _, p := range index {
+		if cur, ok := newestOf[p.Origin]; !ok || apkver.Compare(p.Version, cur) > 0 {
+			newestOf[p.Origin] = p.Version
+		}
+	}
+	var over []string
 	for _, r := range recipes {
 		want := r.pkgver()
 		if v := newestOf[r.Name]; v != "" && apkver.Compare(v, want) > 0 {
 			over = append(over, r.File+" "+want+" "+v)
 		}
 	}
-	sort.Strings(pins)
 	sort.Strings(over)
-	return pins, over
+	return over
 }
 
 // unlocked are the packages of db the lock does not pin at their version: what came in without
@@ -284,7 +294,7 @@ func lockCmd(args []string) error {
 	case "outdated":
 		return lockOutdated(roots)
 	case "passed":
-		return lockPassed(roots)
+		return lockPassed()
 	}
 	if args[0] == "world" {
 		for _, root := range roots {
@@ -349,7 +359,8 @@ func lockCmd(args []string) error {
 	return nil
 }
 
-// lockOutdated prints what outdated finds in each lock against Wolfi's index of now.
+// lockOutdated prints what outdated finds in each lock against Wolfi's index of now, then the
+// recipes Wolfi passed.
 func lockOutdated(roots []lock.Root) error {
 	index, err := readWolfiIndex()
 	if err != nil {
@@ -369,24 +380,21 @@ func lockOutdated(roots []lock.Root) error {
 			fmt.Printf("| %s |\n", strings.Join(strings.Fields(r), " | "))
 		}
 	}
-	var over []string
 	for _, root := range roots {
 		l, err := lock.Read(root.Lock)
 		if err != nil {
 			return err
 		}
-		var pins []string
-		pins, over = outdated(l, recipes, index)
-		table(root.Lock, "package | pinned | Wolfi's newest", pins)
+		table(root.Lock, "package | pinned | Wolfi's newest", outdated(l, index))
 	}
-	table("recipes Wolfi's package passed", "recipe | ours | Wolfi's", over)
+	table("recipes Wolfi's package passed", "recipe | ours | Wolfi's", passed(recipes, index))
 	return nil
 }
 
 // lockPassed (image lock passed) fails when Wolfi's index has a recipe's package at a version
 // above the recipe's: apko then resolves Wolfi's in its place, and lock -all ends in a conflict
 // between the two (mesa-libgallium 26.3.1 beside our mesa 26.3.0) instead of naming the recipe.
-func lockPassed(roots []lock.Root) error {
+func lockPassed() error {
 	index, err := readWolfiIndex()
 	if err != nil {
 		return err
@@ -395,14 +403,7 @@ func lockPassed(roots []lock.Root) error {
 	if err != nil {
 		return err
 	}
-	var over []string
-	for _, root := range roots {
-		l, err := lock.Read(root.Lock)
-		if err != nil {
-			return err
-		}
-		_, over = outdated(l, recipes, index)
-	}
+	over := passed(recipes, index)
 	if len(over) == 0 {
 		return nil
 	}

@@ -120,11 +120,10 @@ func TestOutdated(t *testing.T) {
 		{Name: "pcsc-lite-doc", Version: "2.5.4-r0", Origin: "pcsc-lite"},
 		{Name: "gdm", Version: "49.1-r1", Origin: "gdm"},
 	}
-	pins, over := outdated(l, recipes, index)
-	if got, want := strings.Join(pins, "\n"), "mesa-libs 18.0_rc20260919-r0 18.0-r0\nzlib 1.3.2.1_rc20260917-r0 1.3.2.1_rc20260921-r0"; got != want {
+	if got, want := strings.Join(outdated(l, index), "\n"), "mesa-libs 18.0_rc20260919-r0 18.0-r0\nzlib 1.3.2.1_rc20260917-r0 1.3.2.1_rc20260921-r0"; got != want {
 		t.Errorf("pins:\n%s\nwant:\n%s", got, want)
 	}
-	if got, want := strings.Join(over, "\n"), "pcsc-lite 2.5.3-r1 2.5.4-r0"; got != want {
+	if got, want := strings.Join(passed(recipes, index), "\n"), "pcsc-lite 2.5.3-r1 2.5.4-r0"; got != want {
 		t.Errorf("recipes:\n%s\nwant:\n%s", got, want)
 	}
 }
