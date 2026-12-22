@@ -459,7 +459,8 @@ func (r *report) rollback(l *lifeRun) (*qemu.VM, *guest, string, error) {
 	err = g.reboot()
 	if err == nil {
 		until(20*time.Minute, 10*time.Second, func() bool {
-			return g.wait(30*time.Second) == nil && g.version() == versions["v2"] && g.uptimeOver(20*time.Second)
+			return g.wait(30*time.Second) == nil && //nomutant:arithmetic-base until asks again 10 s on, and what rollback reports is read after the loop: this wait only lets it see a guest that came up a little sooner
+				g.version() == versions["v2"] && g.uptimeOver(20*time.Second)
 		})
 	}
 	running := g.version()
