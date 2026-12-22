@@ -27,9 +27,11 @@ func lifecycle(args []string) error {
 	fl := flag.NewFlagSet("lifecycle", flag.ExitOnError)
 	// Where v1.raw, v2.raw and v3.raw (broken) are, and the machine's disk and variables go.
 	dir := filepath.Join(out, "lifecycle")
-	// The test release key the sticks were signed with, which signs the channels' indexes too.
-	keys := filepath.Join(".cache", "test-keys")
+	keys := fl.String("keys", "", "the test keys the sticks were signed with (task keygen:test)")
 	_ = fl.Parse(args)
+	if *keys == "" {
+		return errors.New("lifecycle: -keys is required")
+	}
 
 	// Held before the last run's files are cleared: another run's machine may have them open.
 	d, err := qemu.LockDir(out)
@@ -88,7 +90,8 @@ func lifecycle(args []string) error {
 	} else if !ok {
 		return r.write(nil)
 	}
-	cdn, err := newUpdateCDN(dir, versions, filepath.Join(keys, "release.pem"), filepath.Join(keys, "release.pgp"))
+	// The test release key the sticks were signed with signs the channels' indexes too.
+	cdn, err := newUpdateCDN(dir, versions, filepath.Join(*keys, "release.pem"), filepath.Join(*keys, "release.pgp"))
 	if err != nil {
 		return err
 	}
@@ -111,8 +114,36 @@ func lifecycle(args []string) error {
 }
 
 // lifeReleases are the releases task test:lifecycle builds for a run, oldest first: each one's
-// stick <v>.raw, its version <v>.version and its release <v>.release.
+// stick <v>.raw, its version <v>.version and its release <v>.release (lifecycleRelease).
 var lifeReleases = []string{"v1", "v2", "v3"}
+
+// lifecycleRelease keeps the stick task usb last made, and its release, as the lifecycle's release
+// name: <name>.raw, <name>.version and <name>.release in the lifecycle's directory. The release is
+// the one usb-sign wrote (currentRelease): two would be no build's, and none is guessed between.
+func lifecycleRelease(args []string) error {
+	if len(args) != 1 || !slices.Contains(lifeReleases, args[0]) {
+		return fmt.Errorf("lifecycle-release: name one of %v", lifeReleases)
+	}
+	name, dir := args[0], filepath.Join(out, "lifecycle")
+	version, err := currentRelease()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	rel := filepath.Join(dir, name+".release")
+	if err := os.RemoveAll(rel); err != nil {
+		return err
+	}
+	if err := run("cp", "--sparse=always", filepath.Join(out, "usb", "disk.raw"), filepath.Join(dir, name+".raw")); err != nil {
+		return err
+	}
+	if err := run("cp", "-r", releaseDir(version), rel); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, name+".version"), []byte(version+"\n"), 0o644)
+}
 
 // clearRun takes out of dir what an earlier run left - its report, screens and logs, the machine's
 // disk, TPM and key, the sticks' copies - and keeps the releases and image forge's sticks: a run that

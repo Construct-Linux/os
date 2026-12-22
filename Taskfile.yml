@@ -31,6 +31,9 @@ vars:
   # The signing keys as files, outside the repository and never in a container (task usb): a
   # person's own builds and the harness's throwaway keys.
   SIGNING_HOME: '{{.SIGNING_HOME | default (print .HOME "/.local/share/construct/keys")}}'
+  # The harness's throwaway keys, the SIGNING_HOME its disks are signed with and the key image
+  # lifecycle signs its channels with.
+  TEST_KEYS: .cache/test-keys
   # A release's keys, in AWS KMS: each by its alias (infra kms.tf) unless the builder names
   # another (infra builder/user-data.sh), and every step that signs with one takes it from here.
   CONSTRUCT_KMS_RELEASE: '{{.CONSTRUCT_KMS_RELEASE | default "alias/construct-release"}}'
@@ -245,14 +248,14 @@ tasks:
       - go run ./cmd/image boot {{.CLI_ARGS}}
 
   keygen:test:
-    desc: Throwaway release, PCR and Secure Boot keys under .cache/test-keys, for the harness's disks.
+    desc: Throwaway release, PCR and Secure Boot keys in TEST_KEYS, for the harness's disks.
     cmds:
       - task: keygen:release
-        vars: {SIGNING_HOME: .cache/test-keys, UID_NAME: Construct test release}
+        vars: {SIGNING_HOME: '{{.TEST_KEYS}}', UID_NAME: Construct test release}
       - task: keygen:pcr
-        vars: {SIGNING_HOME: .cache/test-keys}
+        vars: {SIGNING_HOME: '{{.TEST_KEYS}}'}
       - task: keygen:secureboot
-        vars: {SIGNING_HOME: .cache/test-keys}
+        vars: {SIGNING_HOME: '{{.TEST_KEYS}}'}
 
   keygen:secureboot:
     desc: "The Secure Boot keys as files, {{.SIGNING_HOME}}/secureboot: PK's, KEK's and db's keys and certificates - db's signs systemd-boot, fwupd's capsule loader and the kernel images - and the PK, KEK and db variables systemd-boot enrolls (cmd/image/secureboot.go). RSA-2048: UEFI verifies nothing else. Once; --force signs the variables again, under the same certificates, when what they hold changes."
@@ -366,7 +369,7 @@ tasks:
     deps: [keygen:test]
     cmds:
       - task: usb
-        vars: {SIGNING_HOME: .cache/test-keys}
+        vars: {SIGNING_HOME: '{{.TEST_KEYS}}'}
       - rm -rf _output/play
 
   scan:
@@ -393,7 +396,7 @@ tasks:
       - task: rootfs
       - task: initrd
       - task: usb
-        vars: {CLI_ARGS: -test, SIGNING_HOME: .cache/test-keys}
+        vars: {CLI_ARGS: -test, SIGNING_HOME: '{{.TEST_KEYS}}'}
       - go run ./cmd/image test -usb -needles "{{.NEEDLES}}" {{.CLI_ARGS}}
 
   dev:up:
@@ -427,23 +430,20 @@ tasks:
     cmds:
       # .cache/logs is made by task build, which a run whose packages all came from the cache never
       # ran.
-      - mkdir -p _output/lifecycle .cache/logs
+      - mkdir -p .cache/logs
       # The three releases, the forged sticks and the installed disk are ~50 GB a run, of no use
       # once it ends: gone whatever its outcome, the report, screens and journal kept.
       - defer: rm -rf _output/lifecycle/*.raw _output/lifecycle/*.stick _output/lifecycle/*.release
       # A release that fails to build shows the end of its log, as task build shows a recipe's.
       - for: [v1, v2, v3]
         cmd: >-
-          { task usb SIGNING_HOME=.cache/test-keys -- -test {{if eq .ITEM "v3"}}-broken{{end}} > .cache/logs/usb-{{.ITEM}}.log 2>&1
+          { task usb SIGNING_HOME={{.TEST_KEYS}} -- -test {{if eq .ITEM "v3"}}-broken{{end}} > .cache/logs/usb-{{.ITEM}}.log 2>&1
           || { tail -40 .cache/logs/usb-{{.ITEM}}.log; exit 1; }; }
-          && cp --sparse=always _output/usb/disk.raw _output/lifecycle/{{.ITEM}}.raw
-          && rel=$(ls -d _output/release/*/ | sort | tail -1)
-          && basename $rel > _output/lifecycle/{{.ITEM}}.version
-          && rm -rf _output/lifecycle/{{.ITEM}}.release && cp -r $rel _output/lifecycle/{{.ITEM}}.release
+          && go run ./cmd/image lifecycle-release {{.ITEM}}
       # The sticks an update must refuse, from v2's (cmd/image/forge.go; mtools is the container's).
       - task: tools:run
         vars: {CMD: forge -stick _output/lifecycle/v2.raw, OWN: _output/lifecycle}
-      - go run ./cmd/image lifecycle
+      - go run ./cmd/image lifecycle -keys {{.TEST_KEYS}}
 
   gap:
     desc: How far Wolfi is from GNOME's desktop, in recipes CONSTRUCT would own.

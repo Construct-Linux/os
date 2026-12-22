@@ -323,7 +323,7 @@ func TestLifecycleClearsTheLastRun(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := lifecycle(nil); err == nil {
+	if err := lifecycle([]string{"-keys", ".cache/test-keys"}); err == nil {
 		t.Fatal("a lifecycle without v2 ran")
 	}
 	for _, f := range stale {

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -98,9 +99,10 @@ func TestWhatAContainerWroteIsGivenBack(t *testing.T) {
 			w := newWorld(t)
 			w.testKeys()
 			w.stick()
-			// What test:lifecycle copies of each release task usb built.
-			w.file("_output/usb/disk.raw", "")
-			w.file("_output/release/20261221.1/SHA256SUMS", "")
+			// What image lifecycle-release keeps of each release task usb built, which go, a
+			// stand-in, does not.
+			w.file("_output/lifecycle/v2.raw", "")
+			w.file("_output/lifecycle/v3.release/SHA256SUMS", "")
 			// What apko and melange's index, recorded and not run, would have written.
 			for _, f := range []string{"packages/x86_64/APKINDEX.new.tar.gz", "packages/x86_64/APKINDEX.tar.gz", "_output/rootfs.tar", "_output/initrd.tar", "_output/lock/rootfs.newest.json"} {
 				w.file(f, "")
@@ -114,7 +116,8 @@ func TestWhatAContainerWroteIsGivenBack(t *testing.T) {
 				t.Fatalf("task %s with cmd/image %s failing: %v, want its exit status 3\n%s", c.task[0], c.fail, err, out)
 			}
 			for _, g := range w.calls("go") {
-				if c.next != "" && strings.HasPrefix(strings.Join(g, " "), c.next) {
+				// By its words: image lifecycle-release, which runs before forge, is not lifecycle.
+				if next := strings.Fields(c.next); len(next) > 0 && len(g) >= len(next) && slices.Equal(g[:len(next)], next) {
 					t.Errorf("go %s ran after cmd/image %s failed", c.next, c.fail)
 				}
 			}
