@@ -214,3 +214,21 @@ func TestLinksMadeAtOnceAreEachMade(t *testing.T) {
 		t.Errorf("the default component reads %v", got)
 	}
 }
+
+// The channel file names a channel releases are offered on (update.Channels), or it is refused: a
+// name of any other - a path out of the sysupdate directories among them - would have the host
+// target read transfers from wherever it points, filled by whoever may write there with a source
+// systemd-sysupdate takes unchecked.
+func TestTheChannelFileNamesAChannelReleasesAreOfferedOn(t *testing.T) {
+	for _, ch := range []string{"/../../var/tmp/evil", "beta", `"stable"`} {
+		root := laidRoot(t)
+		writeFile(t, filepath.Join(root, "var/tmp/evil.d/20-root.transfer"), []byte("[Source]\nType=regular-file\nPath=/var/tmp\n"))
+		writeFile(t, filepath.Join(root, channelFile), []byte(channelLine+ch+"\n"))
+		if err := channelCmd(nil, io.Discard, root); err == nil {
+			t.Errorf("%s: construct channel read it", ch)
+		}
+		if err := channelCmd([]string{"--link"}, io.Discard, root); err == nil {
+			t.Errorf("%s: --link read it, and linked the default component to %v", ch, defaultComponent(t, root))
+		}
+	}
+}
