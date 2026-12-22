@@ -30,13 +30,15 @@ func disk(t *testing.T, size int64) *os.File {
 }
 
 // What is written is what is read back: every partition's types, sectors and name, and the disk's
-// GUID, with the checksums a firmware and the kernel check.
+// GUID, with the checksums a firmware and the kernel check. A partition's sectors are its first, its
+// last and those between: one may be a single sector, the first usable, and one may end at the last.
 func TestATableIsReadAsItWasWritten(t *testing.T) {
 	f := disk(t, 64<<20)
 	want := Table{Disk: "0b6d8f0e-1b1a-4f55-9d6c-9f1e5c7b3a21", Partitions: []Partition{
 		{Type: TypeLinuxData, UUID: "7b351e62-42e9-a0a8-d4f5-ac74b3c38dd9", First: 2048, Last: 4095, Name: "construct-live", Number: 1},
 		{Type: TypeESP, UUID: "8db37c3e-fa8d-e299-a792-c04533fff123", First: 4096, Last: 8191, Name: "esp ü", Number: 2},
 		{Type: TypeBasicData, UUID: "00000000-0000-0000-0000-000000000001", First: 8192, Last: LastUsable(64 << 20), Name: strings.Repeat("n", 36), Number: 3},
+		{Type: TypeLinuxData, UUID: "00000000-0000-0000-0000-000000000002", First: firstUsable, Last: firstUsable, Name: "one sector", Number: 4},
 	}}
 	if err := Write(f, 64<<20, want); err != nil {
 		t.Fatal(err)
@@ -162,8 +164,9 @@ func TestATableItsOwnHeaderContradictsIsNotRead(t *testing.T) {
 		"an entry past any disk":  {func(_, e []byte) { le.PutUint64(e[40:], 1<<50+1) }, "runs from sector"},
 		"another header's length": {func(h, _ []byte) { le.PutUint32(h[12:], 96) }, "checksum"},
 		// What a table may say, and is read as it says.
-		"entries of 4096 bytes": {entries(4, 4096), ""},
-		"16384 entries":         {entries(16384, 128), ""},
+		"entries of 4096 bytes":   {entries(4, 4096), ""},
+		"16384 entries":           {entries(16384, 128), ""},
+		"an entry to sector 2^50": {func(_, e []byte) { le.PutUint64(e[40:], 1<<50) }, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb, err := Read(patched(t, c.change))
@@ -211,8 +214,8 @@ func patched(t *testing.T, change func(h, e []byte)) *os.File {
 	return f
 }
 
-// A table that would not be one - a partition over the tables or past the disk, two that overlap,
-// a name too long, a GUID that is not one - is never written.
+// A table that would not be one - a partition over the tables or past the disk, two that share a
+// sector at either's end, a name too long, a GUID that is not one - is never written.
 func TestATableThatCannotBeIsRefused(t *testing.T) {
 	const size = 64 << 20
 	ok := Partition{Type: TypeLinuxData, UUID: "7b351e62-42e9-a0a8-d4f5-ac74b3c38dd9", First: 2048, Last: 4095, Name: "a"}
@@ -221,6 +224,7 @@ func TestATableThatCannotBeIsRefused(t *testing.T) {
 		"over the backup table":   {{Type: ok.Type, UUID: ok.UUID, First: 2048, Last: LastUsable(size) + 1}},
 		"ending before it starts": {{Type: ok.Type, UUID: ok.UUID, First: 4096, Last: 2048}},
 		"overlapping":             {ok, {Type: ok.Type, UUID: ok.UUID, First: 4095, Last: 5000, Name: "b"}},
+		"overlapping its start":   {ok, {Type: ok.Type, UUID: ok.UUID, First: 1000, Last: 2048, Name: "b"}},
 		"a long name":             {{Type: ok.Type, UUID: ok.UUID, First: 2048, Last: 4095, Name: strings.Repeat("n", 37)}},
 		"a bad GUID":              {{Type: "esp", UUID: ok.UUID, First: 2048, Last: 4095}},
 	} {
@@ -257,7 +261,7 @@ func TestAChangedTableIsNotRead(t *testing.T) {
 
 // What Write refuses it refuses before writing a byte: more partitions than the table has
 // entries, a partition's or the disk's GUID that is no GUID - of the right length, too - leave the
-// disk as it was, not half a table.
+// disk as it was, not half a table. As many partitions as it has entries are written.
 func TestARefusedTableWritesNothing(t *testing.T) {
 	const size = 4 << 20
 	ok := Partition{Type: TypeLinuxData, UUID: "7b351e62-42e9-a0a8-d4f5-ac74b3c38dd9", First: 2048, Last: 4095, Name: "a"}
@@ -279,6 +283,9 @@ func TestARefusedTableWritesNothing(t *testing.T) {
 		if b, err := os.ReadFile(f.Name()); err != nil || len(bytes.Trim(b, "\x00")) != 0 {
 			t.Errorf("a table %s was refused, and the disk written: %v", name, err)
 		}
+	}
+	if err := Write(disk(t, size), size, Table{Disk: ok.UUID, Partitions: many[:entries]}); err != nil {
+		t.Errorf("a table of as many partitions as it has entries was refused: %v", err)
 	}
 }
 
