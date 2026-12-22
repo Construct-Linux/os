@@ -24,7 +24,7 @@ import (
 
 // stickName is a version's stick at dl.<domain>, one file a version, which dl's SHA256SUMS lists
 // as a channel's index lists releases.
-func stickName(version string) string { return update.ImageID + "_" + version + ".raw.xz" }
+func stickName(version string) string { return update.Label(version) + ".raw.xz" }
 
 // stickVersion is the version a stick's name carries (stickName), and whether name is one.
 func stickVersion(name string) (string, bool) {
