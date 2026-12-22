@@ -144,11 +144,12 @@ func inUse(sys, name, mountinfo, swaps string) (string, error) {
 		// major:minor, which every block device has.
 		number, _ := readTrimmed(filepath.Join(dir, "dev"))
 		for _, line := range strings.Split(mountinfo, "\n") {
-			// The mount's device number and mount point, and after "-" its type and source: btrfs
-			// gives every mount a number of its own, and only its source names the device.
+			// Six fields - the device number third, the mount point fifth - and optional ones, and
+			// after "-" its type and source: btrfs gives every mount a number of its own, and only
+			// its source names the device.
 			f := strings.Fields(line)
 			sep := slices.Index(f, "-")
-			if sep < 5 || sep+2 >= len(f) {
+			if sep < 6 || sep+2 >= len(f) {
 				continue
 			}
 			if f[2] == number || f[sep+2] == "/dev/"+dev {

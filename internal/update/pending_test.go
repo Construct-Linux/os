@@ -1,6 +1,10 @@
 package update
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestPendingIsTheNewestVersionSystemdBootWillStillTry(t *testing.T) {
 	booted := "20261001.120000"
@@ -19,6 +23,30 @@ func TestPendingIsTheNewestVersionSystemdBootWillStillTry(t *testing.T) {
 	} {
 		if got := Pending(c.names, booted); got != c.want {
 			t.Errorf("%s: Pending = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// The version a machine runs is its os-release's IMAGE_VERSION, its quotes, as os-release(5) lets
+// it have, aside; an os-release without one, or none, says no version.
+func TestTheBootedVersionIsTheOSReleasesImageVersion(t *testing.T) {
+	dir := t.TempDir()
+	for body, want := range map[string]string{
+		"ID=construct\nIMAGE_VERSION=20261001.1\n": "20261001.1",
+		"IMAGE_VERSION=\"20261001.1\"\n":           "20261001.1",
+		"IMAGE_VERSION=''\n":                       "",
+	} {
+		p := filepath.Join(dir, "os-release")
+		must(t, os.WriteFile(p, []byte(body), 0o644))
+		if got, err := BootedVersion(p); err != nil || got != want {
+			t.Errorf("%q: the booted version is %q, %v, want %q", body, got, err, want)
+		}
+	}
+	none := filepath.Join(dir, "without")
+	must(t, os.WriteFile(none, []byte("ID=construct\n"), 0o644))
+	for _, p := range []string{none, filepath.Join(dir, "missing")} {
+		if got, err := BootedVersion(p); err == nil {
+			t.Errorf("%s: the booted version is %q", p, got)
 		}
 	}
 }

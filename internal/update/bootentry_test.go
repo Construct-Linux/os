@@ -69,32 +69,63 @@ func TestTheBootEntryStartsTheInstalledSystemdBootFirst(t *testing.T) {
 	}
 }
 
-// An entry is the install's by its title and the loader it starts, whichever ESP it names: the
-// firmware's others, one titled alike for another loader or one of another title for systemd-boot,
-// are kept, and the install adds its own beside them.
+// option is a Boot#### value titled title whose path is nodes, its list's length theirs.
+func option(title string, nodes ...[]byte) []byte {
+	path := bytes.Join(nodes, nil)
+	o := binary.LittleEndian.AppendUint32(nil, 1)
+	o = binary.LittleEndian.AppendUint16(o, uint16(len(path)))
+	return append(append(o, efiString(title)...), path...)
+}
+
+// node is a device path node of type typ and subtype sub holding data, its length length.
+func node(typ, sub byte, length int, data []byte) []byte {
+	n := binary.LittleEndian.AppendUint16([]byte{typ, sub}, uint16(length))
+	return append(n, data...)
+}
+
+// An entry is the install's by its title and the loader it starts, whichever ESP it names and
+// however its path's nodes are laid: the firmware's others - one titled alike for another loader,
+// one of another title for systemd-boot, one naming the loader in a node that is no file's, one
+// whose node is shorter than its own header - are kept, and the install adds its own beside them.
 func TestTheBootEntryReplacesOnlyAnInstallsEntry(t *testing.T) {
 	_, esp := installed()
 	ours, err := loadOption(1, esp)
 	must(t, err)
-	for name, body := range map[string][]byte{
+	disk := ours[6+len(efiString(entryTitle)):][:42]
+	loader := efiString(loaderPath)
+	file := node(4, 4, 4+len(loader), loader)
+	end := node(0x7f, 0xff, 4, nil)
+	for name, tc := range map[string]struct {
+		body []byte
+		ours bool
+	}{
 		// A path of the same length, which leaves the path list's length right.
-		"another loader": bytes.Replace(ours, efiString(loaderPath), efiString(`\EFI\Microsoft\Boot\bootmgfw.efi`), 1),
+		"another loader": {bytes.Replace(ours, loader, efiString(`\EFI\Microsoft\Boot\bootmgfw.efi`), 1), false},
 		// What bootctl install names its entry, on another disk.
-		"another title": bytes.Replace(ours, efiString(entryTitle), efiString("Linux Boot Manager"), 1),
+		"another title": {bytes.Replace(ours, efiString(entryTitle), efiString("Linux Boot Manager"), 1), false},
+		// Vendor-defined media, which only a vendor's loader reads.
+		"the loader in a node that is no file's": {option(entryTitle, disk, node(4, 3, 4+len(loader), loader), end), false},
+		"a node shorter than its header":         {option(entryTitle, disk, node(4, 4, 2, loader), end), false},
+		// An end-of-instance node, which a path list of more than one device path has.
+		"its path in two instances":    {option(entryTitle, node(0x7f, 0x01, 4, nil), disk, file, end), true},
+		"its path without an end node": {option(entryTitle, disk, file), true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if bytes.Equal(body, ours) {
+			if bytes.Equal(tc.body, ours) {
 				t.Fatal("the entry is the install's own")
 			}
 			vars := Vars(t.TempDir())
-			must(t, vars.Write("Boot0000", Global, body))
+			must(t, vars.Write("Boot0000", Global, tc.body))
 			reinstalled := esp
 			reinstalled.UUID = RandomUUID()
-			if n, err := bootEntry(vars, reinstalled); err != nil || n != 1 {
-				t.Errorf("the entry is Boot%04X, %v", n, err)
+			n, err := bootEntry(vars, reinstalled)
+			if want := map[bool]uint16{true: 0, false: 1}[tc.ours]; err != nil || n != want {
+				t.Fatalf("the entry is Boot%04X, not Boot%04X: %v", n, want, err)
 			}
-			if kept, err := vars.Read("Boot0000", Global); err != nil || !bytes.Equal(kept, body) {
-				t.Errorf("the firmware's entry was replaced: %v", err)
+			kept, err := vars.Read("Boot0000", Global)
+			must(t, err)
+			if want, err := loadOption(1, reinstalled); err != nil || bytes.Equal(kept, tc.body) == tc.ours || bytes.Equal(kept, want) != tc.ours {
+				t.Errorf("Boot0000 is %x, the install's %v: %v", kept, tc.ours, err)
 			}
 		})
 	}

@@ -47,8 +47,9 @@ func bootEntry(vars Vars, esp gpt.Partition) (uint16, error) {
 		return 0, err // mutate-exempt: the number beside an error is nobody's to read
 	}
 	next := binary.LittleEndian.AppendUint16(nil, n)
-	for i := 0; i+1 < len(order); i += 2 {
-		if e := binary.LittleEndian.Uint16(order[i:]); e != n {
+	// A byte past the last whole entry is none.
+	for i := range len(order) / 2 {
+		if e := binary.LittleEndian.Uint16(order[2*i:]); e != n {
 			next = binary.LittleEndian.AppendUint16(next, e)
 		}
 	}
@@ -98,11 +99,12 @@ func installs(option []byte) bool {
 	title := efiString(entryTitle)
 	// Its attributes (four bytes) and its path list's length (two), then the title, NUL-terminated,
 	// and the path's nodes, walked by their lengths.
-	if len(option) < 6+len(title) || !bytes.Equal(option[6:6+len(title)], title) {
+	path, ok := bytes.CutPrefix(option[min(len(option), 6):], title)
+	if !ok {
 		return false
 	}
-	path, file := option[6+len(title):], efiString(loaderPath)
-	for len(path) >= 4 {
+	file := efiString(loaderPath)
+	for len(path) >= 4 { //nomutant:conditionals-boundary a node of four bytes has no file name, so it is never the loader's
 		n := int(binary.LittleEndian.Uint16(path[2:]))
 		if n < 4 || n > len(path) {
 			return false

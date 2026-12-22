@@ -172,6 +172,11 @@ func TestAReleaseIsThreeFilesOfOneVersion(t *testing.T) {
 		!strings.HasPrefix(got.Verity.SHA256, "2") {
 		t.Errorf("the release is %+v", got)
 	}
+	for name := range list(v1) {
+		if v, ok := FileVersion(name); ok != (name != "README") || ok && v != v1 {
+			t.Errorf("%s carries version %q, %v", name, v, ok)
+		}
+	}
 	for name, change := range map[string]func(map[string]string){
 		"no root": func(m map[string]string) {
 			r, _, _ := Names(v1, root, verity)

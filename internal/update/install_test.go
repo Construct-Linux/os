@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -81,6 +82,7 @@ func TestAnInstallLaysOutTheDiskAsAnUpdateReadsIt(t *testing.T) {
 	in := newInstaller(t, installSize)
 	dir, body := release(t, "20261001.134321", newRoot, newVerity, signer(), 0xb)
 	o := in.options(t, dir, installSize)
+	o.Credentials = map[string][]byte{"construct.harness": []byte("sealed")}
 	if err := Install(t.Context(), o); err != nil {
 		t.Fatal(err)
 	}
@@ -123,6 +125,9 @@ func TestAnInstallLaysOutTheDiskAsAnUpdateReadsIt(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(in.esp, f)); err != nil {
 			t.Errorf("the ESP lacks %s", f)
 		}
+	}
+	if cred, err := os.ReadFile(filepath.Join(in.esp, "loader/credentials/construct.harness.cred")); err != nil || string(cred) != "sealed" {
+		t.Errorf("the ESP's credential is %q, %v", cred, err)
 	}
 	if images, _ := os.ReadDir(filepath.Join(in.esp, linuxDir)); len(images) != 1 || images[0].Name() != label+".efi" {
 		t.Errorf("the ESP's kernel images are %v, not %s.efi alone, blessed", images, label)
@@ -172,6 +177,37 @@ func TestAnInstallNamesItsSteps(t *testing.T) {
 	}
 }
 
+// An ESP that cannot hold the kernel image at its name, or that does not unmount - its writes may
+// not be on the disk - fails the install before the firmware is told to boot it.
+func TestAnESPLaidIncompletelyIsNotBooted(t *testing.T) {
+	dir, _ := release(t, "20261001.134321", newRoot, newVerity, signer(), 0xb)
+	for name, tc := range map[string]struct {
+		taken     bool
+		unmounted error
+	}{
+		"the kernel image's name taken": {taken: true},
+		"the ESP not unmounting":        {unmounted: errors.New("target is busy")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := newInstaller(t, installSize)
+			o := in.options(t, dir, installSize)
+			o.MountESP = func(context.Context, string) (string, func() error, error) {
+				if tc.taken {
+					write(t, filepath.Join(in.esp, linuxDir, Label("20261001.134321")+".efi", "a file"), "")
+				}
+				must(t, os.MkdirAll(in.esp, 0o755))
+				return in.esp, func() error { return tc.unmounted }, nil
+			}
+			if err := Install(t.Context(), o); err == nil {
+				t.Error("the install went on")
+			}
+			if order, err := in.vars.Read("BootOrder", Global); err == nil {
+				t.Errorf("the firmware was told to boot %v", order)
+			}
+		})
+	}
+}
+
 // A disk too small for two slots and a /var worth having is refused before anything is written.
 func TestASmallDiskIsRefused(t *testing.T) {
 	const small = 20 << 30
@@ -185,6 +221,20 @@ func TestASmallDiskIsRefused(t *testing.T) {
 	must(t, err)
 	if !bytes.Equal(head, make([]byte, len(head))) || len(in.ran) != 0 {
 		t.Error("a disk too small was written")
+	}
+}
+
+// The least disk an install takes leaves /var its least, and a sector less is refused with the
+// size of that least disk: what a person needs to buy.
+func TestTheLeastDiskLeavesVarItsLeast(t *testing.T) {
+	whole, err := layout(Release{}, installSize, testVarUUID, RandomUUID)
+	must(t, err)
+	least := installSize - whole.varPart.Size() + minVar
+	if lay, err := layout(Release{}, least, testVarUUID, RandomUUID); err != nil || lay.varPart.Size() != minVar {
+		t.Fatalf("a disk of %d bytes leaves /var %d bytes: %v", least, lay.varPart.Size(), err)
+	}
+	if _, err := layout(Release{}, least-gpt.Sector, testVarUUID, RandomUUID); err == nil || !strings.Contains(err.Error(), "needs "+HumanSize(least)+" at least") {
+		t.Errorf("a disk a sector smaller than %s: %v", HumanSize(least), err)
 	}
 }
 
@@ -290,8 +340,31 @@ func TestTheDiskPickedIsTheMachinesOwn(t *testing.T) {
 	if err != nil || d.Name != "nvme0n1" {
 		t.Errorf("picked %+v, %v", d, err)
 	}
-	if _, err := Default(disks[1:]); err == nil {
-		t.Error("a USB stick was picked by itself")
+	// A USB disk that says it is not removable is an SSD in an enclosure; a removable one not on
+	// USB, a card in the machine's reader.
+	plugged := append(slices.Clone(disks[1:]), BlockDisk{Name: "sdd", Size: 1 << 40, USB: true}, BlockDisk{Name: "sde", Size: 1 << 40, Removable: true})
+	if d, err := Default(plugged); err == nil || !strings.Contains(err.Error(), "--disk") {
+		t.Errorf("with only disks plugged in, picked %+v, %v", d, err)
+	}
+}
+
+// A disk is shown with its size as a person reads it - in binary units, to a tenth - and with its
+// model, its serial and its being on USB when the kernel says them.
+func TestADiskIsShownAsAPersonReadsIt(t *testing.T) {
+	for d, want := range map[BlockDisk]string{
+		{Name: "nvme0n1", Size: 2000409264 * 512, Model: "Samsung SSD 990 PRO 1TB", Serial: "S6Z1NJ0W", USB: true}: "/dev/nvme0n1 953.9 GiB  Samsung SSD 990 PRO 1TB  (S6Z1NJ0W)  [USB]",
+		{Name: "sda", Size: 1 << 30}: "/dev/sda       1.0 GiB",
+	} {
+		if got := d.String(); got != want {
+			t.Errorf("%s is shown %q, want %q", d.Name, got, want)
+		}
+	}
+	for n, want := range map[int64]string{
+		0: "0.0 B", 1023: "1023.0 B", 1024: "1.0 KiB", 1536: "1.5 KiB", 1 << 60: "1024.0 PiB",
+	} {
+		if got := HumanSize(n); got != want {
+			t.Errorf("%d bytes are %q, want %q", n, got, want)
+		}
 	}
 }
 
@@ -304,15 +377,16 @@ func procfs(t *testing.T, mountinfo, swaps string) string {
 	return proc
 }
 
-// A disk something holds - a partition of it mounted, swap, or open under another device (a LUKS
-// or LVM mapping) - is listed with what holds it, and no install takes it: the install would write
-// over a file system that can still write back, and the kernel refuses to read the new table
-// minutes in, once slot A is written.
+// A disk something holds - a partition of it mounted, by its number or, as btrfs mounts are, by
+// its source alone, swap, or open under another device (a LUKS or LVM mapping) - is listed with
+// what holds it, and no install takes it: the install would write over a file system that can
+// still write back, and the kernel refuses to read the new table minutes in, once slot A is
+// written. A mount table's line cut off before its source names no mount.
 func TestADiskInUseIsRefused(t *testing.T) {
 	files, links := map[string]string{}, map[string]string{}
 	for _, d := range []struct{ name, dev, part, partDev string }{
 		{"nvme0n1", "259:0", "nvme0n1p2", "259:2"}, {"sda", "8:0", "sda1", "8:1"},
-		{"sdb", "8:16", "sdb2", "8:18"}, {"sdc", "8:32", "sdc1", "8:33"},
+		{"sdb", "8:16", "sdb2", "8:18"}, {"sdc", "8:32", "sdc1", "8:33"}, {"sdd", "8:48", "sdd1", "8:49"},
 	} {
 		dir := "devices/pci0000:00/" + d.name
 		files[dir+"/size"] = "2000409264\n"
@@ -326,7 +400,9 @@ func TestADiskInUseIsRefused(t *testing.T) {
 	files["devices/pci0000:00/nvme0n1/nvme0n1p2/holders/dm-3/"] = ""
 	files["block/dm-3/dm/name"] = "luks-7f3a\n"
 	sys := sysfs(t, files, links)
-	proc := procfs(t, "36 25 8:1 / /run/media/live/My\\040Data rw,nosuid shared:1 - vfat /dev/sda1 rw\n",
+	proc := procfs(t, "36 25 8:1 / /run/media/live/My\\040Data rw,nosuid shared:1 - vfat /dev/sda1 rw\n"+
+		"37 25 0:45 /@home /home rw,relatime - btrfs /dev/sdd1 rw,ssd\n"+
+		"38 25 8:33 / /mnt rw - vfat\n",
 		"/dev/sdb2                               partition\t8388604\t\t0\t\t-2\n")
 	disks, err := Disks(sys, proc, "")
 	must(t, err)
@@ -334,7 +410,7 @@ func TestADiskInUseIsRefused(t *testing.T) {
 	for _, d := range disks {
 		refused[d.Name] = d.Refused
 	}
-	for name, want := range map[string]string{"sda": "sda1 is mounted at /run/media/live/My Data", "nvme0n1": "luks-7f3a", "sdb": "sdb2 is swap"} {
+	for name, want := range map[string]string{"sda": "sda1 is mounted at /run/media/live/My Data", "nvme0n1": "luks-7f3a", "sdb": "sdb2 is swap", "sdd": "sdd1 is mounted at /home"} {
 		if !strings.Contains(refused[name], want) {
 			t.Errorf("%s is refused for %q, want %q", name, refused[name], want)
 		}
@@ -392,6 +468,12 @@ func TestADiskTheInstallCannotTakeIsNeverPicked(t *testing.T) {
 	}
 	if d, err := Default(disks); err != nil || d.Name != "nvme1n1" {
 		t.Errorf("picked %+v, %v", d, err)
+	}
+	// With none an install takes, the error says why each is refused.
+	takes := func(d BlockDisk) bool { return d.Refused == "" }
+	if _, err := Default(slices.DeleteFunc(slices.Clone(disks), takes)); err == nil ||
+		!strings.Contains(err.Error(), "/dev/nvme0n1: "+refused["nvme0n1"]) || !strings.Contains(err.Error(), "/dev/sda: "+refused["sda"]) {
+		t.Errorf("with no disk an install takes: %v", err)
 	}
 	alone := slices.DeleteFunc(slices.Clone(disks), func(d BlockDisk) bool { return d.Name == "nvme1n1" })
 	if d, err := Default(alone); err != nil || d.Name != "mmcblk0" {

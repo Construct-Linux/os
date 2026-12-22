@@ -79,9 +79,9 @@ func layout(r Release, size int64, varUUID string, uuid func() string) (installD
 		at += p.sectors
 	}
 	last := gpt.LastUsable(size)
-	if (last-at+1)*gpt.Sector < minVar {
+	if room := (last - at + 1) * gpt.Sector; room < minVar {
 		return installDisk{}, fmt.Errorf("the disk is %s, and the desktop needs %s at least",
-			HumanSize(size), HumanSize((at+int64(minVar/gpt.Sector)+40)*gpt.Sector))
+			HumanSize(size), HumanSize(size+minVar-room))
 	}
 	add(&d.varPart, gpt.Partition{Type: typeVar, UUID: varUUID, First: at, Last: last, Name: varName})
 	d.table = gpt.Table{Disk: uuid(), Partitions: parts}
