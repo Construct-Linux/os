@@ -116,4 +116,15 @@ func TestScanReportTakesRecipesPackagesFromTheLocks(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, b)
 		}
 	}
+	// A report it cannot write fails the scan, rather than leave the last one's to be read.
+	report := filepath.Join(out, "scan", "report.md")
+	if err := os.Remove(report); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(report, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := scanReport(nil); err == nil {
+		t.Error("a report.md it could not write passed")
+	}
 }

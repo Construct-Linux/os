@@ -144,10 +144,13 @@ func TestMutateRunsTheChangedFunctionsMutantsAlone(t *testing.T) {
 	repo := gitRepo(t, byContent(map[string]string{"internal/x/a.go": "package x\n\nfunc f() int { return 1 }\n\nfunc g() int { return 1 }\n"}))
 	base := gitIn(t, repo, "rev-parse", "HEAD")
 	writeFile(t, filepath.Join(repo, "internal/x/a.go"), []byte("package x\n\nfunc f() int { return 2 }\n\nfunc g() int { return 1 }\n"))
-	// The fake lists what gremlins.listed holds, and kills the first mutant it is given alone.
+	// The fake lists what gremlins.listed holds, and kills the first mutant it is given alone. Past
+	// its tenth run it writes no report, which fails mutateSince at once: batches that grew a run
+	// a mutant would take thousands of runs.
 	gremlins := filepath.Join(t.TempDir(), "gremlins")
 	writeFile(t, gremlins, []byte(`#!/bin/sh
 echo "$@" >> "$0.args"
+[ "$(wc -l < "$0.args")" -gt 10 ] && exit 1
 for a; do [ "$prev" = -o ] && out=$a; prev=$a; done
 case "$*" in
 *--dry-run*) cat "$0.listed" > "$out" ;;
@@ -217,5 +220,19 @@ esac
 	}
 	if !slices.Equal(ran, many) || strings.Count(string(args), "--mutant=") < 2 {
 		t.Errorf("%d runs gave gremlins %d mutants, want %d in more than one run", strings.Count(string(args), "--mutant="), len(ran), len(many))
+	}
+}
+
+// task mutate fails before it mutates anything without a base to compare with, or without the
+// gremlins build/gremlins pins: run on nothing, it would pass on nothing.
+func TestMutateNeedsItsBaseAndItsGremlins(t *testing.T) {
+	t.Setenv("CONSTRUCT_BASE_REF", "HEAD")
+	t.Chdir(t.TempDir())
+	if err := mutate(nil); err == nil || !strings.Contains(err.Error(), "no base to compare with") {
+		t.Errorf("outside a checkout: %v, want no base", err)
+	}
+	t.Chdir(gitRepo(t, byContent(map[string]string{"internal/x/a.go": "package x\n"})))
+	if err := mutate(nil); err == nil || !strings.Contains(err.Error(), "go -C") {
+		t.Errorf("without build/gremlins: %v, want go's error", err)
 	}
 }

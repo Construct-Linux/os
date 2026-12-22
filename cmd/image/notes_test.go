@@ -53,7 +53,9 @@ func TestPackagesListIsWhatTheNextNotesRead(t *testing.T) {
 	}
 }
 
-// The notes carry each section a release needs, a first release without a package diff.
+// The notes carry each section a release needs: a first release without a package diff, a later
+// one with it, and the harness's runs, each saying what failed or was skipped only when something
+// was. A release no harness ran says nothing of what was checked.
 func TestWriteNotes(t *testing.T) {
 	var g grype.Report
 	m := grype.Match{}
@@ -61,22 +63,41 @@ func TestWriteNotes(t *testing.T) {
 	m.Vulnerability.Fix.Versions = []string{"3.5.1-r0"}
 	m.Artifact.Name, m.Artifact.Version = "openssl", "3.5.0-r0"
 	g.Matches = []grype.Match{m}
-	in := notesInput{
-		Version: "20261004.1", Date: time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC),
-		Commits:  []string{"gdm: x"},
-		Packages: map[string]string{"linux": "7.2.8-r0", "gnome-shell": "51.0-r1"},
-		Grype:    &g,
-		Tests:    []testRun{{Name: "test", Passed: 450, Total: 454, Failed: []string{"suspend and resume"}}},
-		DLURL:    "https://dl.example",
-	}
-	var b strings.Builder
-	writeNotes(&b, in)
-	s := b.String()
-	for _, want := range []string{"# CONSTRUCT 20261004.1", "kernel 7.2.8-r0", "The first release", "**gdm**",
-		"| High | 1 | 0 | 0 |", "450 of 454", "suspend and resume",
-		"https://dl.example/construct_20261004.1.raw.xz", "gpg --verify SHA256SUMS.gpg"} {
-		if !strings.Contains(s, want) {
-			t.Errorf("no %q in:\n%s", want, s)
+	for _, c := range []struct {
+		in        notesInput
+		want, not []string
+	}{
+		{notesInput{
+			Version: "20261004.1", Date: time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC),
+			Commits:  []string{"gdm: x"},
+			Packages: map[string]string{"linux": "7.2.8-r0", "gnome-shell": "51.0-r1"},
+			Grype:    &g,
+			Tests: []testRun{{Name: "test", Passed: 450, Total: 454, Failed: []string{"suspend and resume"}},
+				{Name: "lifecycle", Passed: 3, Total: 3}},
+			DLURL: "https://dl.example",
+		}, []string{"# CONSTRUCT 20261004.1", "kernel 7.2.8-r0", "The first release", "**gdm**",
+			"2 packages; `packages.txt` lists them.", "| High | 1 | 0 | 0 |",
+			"- **test**: 450 of 454 checks passed; failed: suspend and resume\n", "- **lifecycle**: 3 of 3 checks passed\n",
+			"https://dl.example/construct_20261004.1.raw.xz", "gpg --verify SHA256SUMS.gpg"}, nil},
+		{notesInput{
+			Version: "20261005.1", Prev: "v20261004.1", Commits: []string{"gdm: y"},
+			Packages:     map[string]string{"linux": "7.2.9-r0", "gnome-shell": "51.0-r1"},
+			PrevPackages: map[string]string{"linux": "7.2.8-r0", "gnome-shell": "51.0-r1"},
+		}, []string{"1 changes since v20261004.1", "2 packages: 1 updated, 0 added, 0 removed.", "linux 7.2.8-r0 → 7.2.9-r0"},
+			[]string{"`packages.txt` lists them", "## Security", "## Checked"}},
+	} {
+		var b strings.Builder
+		writeNotes(&b, c.in)
+		s := b.String()
+		for _, want := range c.want {
+			if !strings.Contains(s, want) {
+				t.Errorf("no %q in:\n%s", want, s)
+			}
+		}
+		for _, not := range c.not {
+			if strings.Contains(s, not) {
+				t.Errorf("%q in:\n%s", not, s)
+			}
 		}
 	}
 }
@@ -141,5 +162,45 @@ func TestReleaseNotesReadTheHarness(t *testing.T) {
 	const want = "- **lifecycle**: 1 of 2 checks passed; failed: refuse a stick: unsigned SHA256SUMS; skipped: the TPM's PIN\n"
 	if _, checked, _ := strings.Cut(string(b), "## Checked\n"); !strings.Contains(checked, want) {
 		t.Errorf("the notes say\n%s\nwant %q", checked, want)
+	}
+}
+
+// release-notes needs the version and the packages; it reads the previous release's packages and
+// Grype's report when they are there, and fails on one it cannot read rather than leave its part
+// out of the notes.
+func TestReleaseNotesReadWhatTheyAreGiven(t *testing.T) {
+	t.Chdir(t.TempDir())
+	tGit(t, ".", "init", "-q")
+	tGit(t, ".", "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "--allow-empty", "-m", "image: a change")
+	writeFile(t, "packages.txt", []byte("linux 7.2.9-r0\n"))
+	writeFile(t, "prev.txt", []byte("linux 7.2.8-r0\n"))
+	writeFile(t, filepath.Join(out, "scan", "grype.json"), []byte(`{"matches": []}`))
+	notes := func(args ...string) (string, error) {
+		_ = os.Remove("notes.md")
+		if err := releaseNotes(append([]string{"-o", "notes.md"}, args...)); err != nil {
+			return "", err
+		}
+		b, err := os.ReadFile("notes.md")
+		return string(b), err
+	}
+	s, err := notes("-version", "20261005.1", "-packages", "packages.txt", "-prev-packages", "prev.txt")
+	if err != nil || !strings.Contains(s, "1 packages: 1 updated") || !strings.Contains(s, "## Security") {
+		t.Errorf("notes with the previous packages and Grype's report: %v\n%s", err, s)
+	}
+	for _, c := range []struct {
+		args []string
+		says string
+	}{
+		{[]string{"-version", "20261005.1"}, "required"},
+		{[]string{"-packages", "packages.txt"}, "required"},
+		{[]string{"-version", "20261005.1", "-packages", "packages.txt", "-prev-packages", "gone.txt"}, "no such file"},
+	} {
+		if _, err := notes(c.args...); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("release-notes %q: %v, want %q", c.args, err, c.says)
+		}
+	}
+	writeFile(t, filepath.Join(out, "scan", "grype.json"), []byte(`{"matches": [`))
+	if _, err := notes("-version", "20261005.1", "-packages", "packages.txt"); err == nil || !strings.Contains(err.Error(), "grype.json") {
+		t.Errorf("a Grype report that does not read: %v", err)
 	}
 }

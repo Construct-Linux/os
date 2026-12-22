@@ -49,6 +49,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -58,101 +59,108 @@ import (
 const out = "_output"
 
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: image <command> [flags]; the commands are listed in the package's doc (go doc ./cmd/image)")
-		os.Exit(2)
+	os.Exit(command(os.Args[1:], os.Stderr))
+}
+
+// command runs the command args names and answers its exit status, saying on stderr what went
+// wrong.
+func command(args []string, stderr io.Writer) int {
+	if len(args) < 1 {
+		fmt.Fprintln(stderr, "usage: image <command> [flags]; the commands are listed in the package's doc (go doc ./cmd/image)")
+		return 2
 	}
 	var err error
-	switch os.Args[1] {
+	switch args[0] {
 	case "disk":
-		err = disk(os.Args[2:])
+		err = disk(args[1:])
 	case "boot":
-		err = boot(os.Args[2:])
+		err = boot(args[1:])
 	case "test":
-		err = test(os.Args[2:])
+		err = test(args[1:])
 	case "usb":
-		err = usb(os.Args[2:])
+		err = usb(args[1:])
 	case "sign-efi":
-		err = signEFI(os.Args[2:])
+		err = signEFI(args[1:])
 	case "usb-seal":
-		err = usbSeal(os.Args[2:])
+		err = usbSeal(args[1:])
 	case "sign-pcr":
-		err = signPCR(os.Args[2:])
+		err = signPCR(args[1:])
 	case "usb-join":
-		err = usbJoin(os.Args[2:])
+		err = usbJoin(args[1:])
 	case "usb-sign":
-		err = usbSign(os.Args[2:])
+		err = usbSign(args[1:])
 	case "secureboot-keys":
-		err = secureBootKeys(os.Args[2:])
+		err = secureBootKeys(args[1:])
 	case "usb-disk":
-		err = usbDisk(os.Args[2:])
+		err = usbDisk(args[1:])
 	case "usb-xz":
-		err = usbXZ(os.Args[2:])
+		err = usbXZ(args[1:])
 	case "lifecycle":
-		err = lifecycle(os.Args[2:])
+		err = lifecycle(args[1:])
 	case "lifecycle-release":
-		err = lifecycleRelease(os.Args[2:])
+		err = lifecycleRelease(args[1:])
 	case "dev-up":
-		err = devUp(os.Args[2:])
+		err = devUp(args[1:])
 	case "dev-down":
-		err = devDown(os.Args[2:])
+		err = devDown(args[1:])
 	case "theme-dev":
-		err = themeDev(os.Args[2:])
+		err = themeDev(args[1:])
 	case "type-dev":
-		err = typeDev(os.Args[2:])
+		err = typeDev(args[1:])
 	case "needles-propose":
-		err = needlesPropose(os.Args[2:])
+		err = needlesPropose(args[1:])
 	case "scan-report":
-		err = scanReport(os.Args[2:])
+		err = scanReport(args[1:])
 	case "run":
-		err = runIn(os.Args[2:])
+		err = runIn(args[1:])
 	case "forge":
-		err = forge(os.Args[2:])
+		err = forge(args[1:])
 	case "check-key":
-		err = checkKey(os.Args[2:])
+		err = checkKey(args[1:])
 	case "release-key":
-		err = releaseKey(os.Args[2:])
+		err = releaseKey(args[1:])
 	case "sign-release":
-		err = signRelease(os.Args[2:])
+		err = signRelease(args[1:])
 	case "public-key":
-		err = publicKey(os.Args[2:])
+		err = publicKey(args[1:])
 	case "packages-list":
-		err = packagesList(os.Args[2:])
+		err = packagesList(args[1:])
 	case "release-version":
-		err = releaseVersion(os.Args[2:])
+		err = releaseVersion(args[1:])
 	case "release-log":
-		err = releaseLog(os.Args[2:])
+		err = releaseLog(args[1:])
 	case "release-notes":
-		err = releaseNotes(os.Args[2:])
+		err = releaseNotes(args[1:])
 	case "channel-index":
-		err = channelIndex(os.Args[2:])
+		err = channelIndex(args[1:])
 	case "packages":
-		err = packagesCmd(os.Args[2:])
+		err = packagesCmd(args[1:])
 	case "cache":
-		err = cacheCmd(os.Args[2:])
+		err = cacheCmd(args[1:])
 	case "play":
-		err = play(os.Args[2:])
+		err = play(args[1:])
 	case "check-splits":
 		err = checkSplits(filepath.Join(out, "rootfs.tar"))
 	case "lock":
-		err = lockCmd(os.Args[2:])
+		err = lockCmd(args[1:])
 	case "check-lock":
-		if len(os.Args) != 3 {
+		if len(args) != 2 {
 			err = errors.New("check-lock rootfs.tar|initrd.tar")
 		} else {
-			err = checkLock(os.Args[2])
+			err = checkLock(args[1])
 		}
 	case "growth":
 		err = checkGrowth(".", os.Stdout)
 	case "mutate":
-		err = mutate(os.Args[2:])
+		err = mutate(args[1:])
 	default:
-		err = fmt.Errorf("unknown command %q", os.Args[1])
+		err = fmt.Errorf("unknown command %q", args[0])
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "image:", err)
-		os.Exit(1)
+		fmt.Fprintln(stderr, "image:", err)
+		return 1
 	}
+	return 0
 }
 
 // checkKey refuses a release keyring with a signing key that is not Ed25519: the machine checks
