@@ -60,9 +60,13 @@ func Read(etc string) ([]Key, error) {
 	return f.Keys, nil
 }
 
-// Write writes the record and pam_u2f's mappings from it under etc, each whole or not at all. A
-// key's user is a line's first field in the mappings, which PAM reads for sudo and the lock screen:
-// one that could end the field or the line is refused before anything is written.
+// Write writes the record and pam_u2f's mappings from it under etc, each whole or not at all, and
+// both or neither: failing, it puts back what each was. A record and mappings apart would name a
+// key that does not sign in - a key add that failed, and whose slot was taken back, signing in once
+// the next Write makes the mappings from it - or sign in with a key the record no longer names, which
+// construct key remove then cannot reach. A key's user is a line's first field in the mappings,
+// which PAM reads for sudo and the lock screen: one that could end the field or the line is refused
+// before anything is written.
 func Write(etc string, keys []Key) error {
 	for _, k := range keys {
 		if k.User == "" || strings.ContainsFunc(k.User, func(r rune) bool { return r == ':' || r == ',' || unicode.IsSpace(r) || unicode.IsControl(r) }) {
@@ -75,10 +79,38 @@ func Write(etc string, keys []Key) error {
 	if err != nil {
 		return err
 	}
-	if err := fsx.WriteFile(filepath.Join(etc, recordFile), append(b, '\n'), 0o644); err != nil {
-		return err
+	files := []struct {
+		path string
+		b    []byte
+	}{{filepath.Join(etc, recordFile), append(b, '\n')}, {filepath.Join(etc, mappingsFile), []byte(mappings(keys))}}
+	was := make([][]byte, len(files))
+	for i, f := range files {
+		if was[i], err = os.ReadFile(f.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
-	return fsx.WriteFile(filepath.Join(etc, mappingsFile), []byte(mappings(keys)), 0o644)
+	for _, f := range files {
+		if err = fsx.WriteFile(f.path, f.b, 0o644); err != nil {
+			break
+		}
+	}
+	if err == nil {
+		return nil
+	}
+	for i, f := range files {
+		var perr error
+		if was[i] == nil {
+			if perr = os.Remove(f.path); errors.Is(perr, os.ErrNotExist) {
+				perr = nil
+			}
+		} else {
+			perr = fsx.WriteFile(f.path, was[i], 0o644)
+		}
+		if perr != nil {
+			err = fmt.Errorf("%w; and %s, which is not put back as it was: %v", err, f.path, perr)
+		}
+	}
+	return err
 }
 
 // mappings is pam_u2f's central file: a line an account, its credentials after its name.

@@ -55,3 +55,34 @@ func TestAKeysUserThatWouldSplitTheMappingsIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// The record and pam_u2f's mappings are two files, and a Write whose mappings cannot be written
+// (a full /var) leaves the record as it was: one naming a key the mappings do not would hold a key
+// add that failed, whose slot was taken back, until the next Write gave it a sign-in; one without a
+// key the mappings still sign in with would hide a removed key from construct key remove.
+func TestAFailedWriteLeavesTheRecordAsItWas(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes a directory its mode refuses")
+	}
+	etc := t.TempDir()
+	ada := Key{Name: "YubiKey", User: "ada", Slot: 2, U2F: "kh,pk,es256,+presence", Added: "2026-10-05"}
+	if err := Write(etc, []Key{ada}); err != nil {
+		t.Fatal(err)
+	}
+	// The record's directory writable, the mappings' not.
+	if err := os.Chmod(etc, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(etc, 0o755) })
+	for what, keys := range map[string][]Key{
+		"a key added":   {ada, {Name: "Backup", User: "ada", Slot: 3, U2F: "kh2,pk2,es256,+presence"}},
+		"a key removed": nil,
+	} {
+		if err := Write(etc, keys); err == nil {
+			t.Fatalf("%s: written with the mappings' directory read-only", what)
+		}
+		if got, err := Read(etc); err != nil || len(got) != 1 || got[0] != ada {
+			t.Errorf("%s, the mappings unwritten: the record holds %+v %v", what, got, err)
+		}
+	}
+}
