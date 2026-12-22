@@ -3,6 +3,7 @@
 # be installed on, checking the release, writing it, the person's records - is construct's
 # (cmd/construct): this asks, runs `pkexec construct install --json` and shows what it says.
 
+import argparse
 import gettext
 import json
 import os
@@ -57,6 +58,20 @@ def session_language():
     if keyboard:
         args += ["--keyboard", keyboard]
     return args
+
+
+def install_argv(disk, login, real_name, hostname, keys):
+    """construct install's command for the person, the disk and the security keys chosen, in the
+    session's language and keyboard: what Erase and Install runs, and what --install-argv prints for
+    test:lifecycle to install with. The password, then each key's PIN, go on its standard input."""
+    argv = ["pkexec", CLI, "install", "--yes", "--json", "--disk", disk, "--user", login,
+            "--real-name", real_name.strip(), "--password-file", "-", "--hostname", hostname.strip().lower()]
+    argv += session_language()
+    for dev in keys:
+        argv += ["--security-key", dev]
+    if keys:
+        argv += ["--key-pin-file", "-"]
+    return argv
 
 
 def human_size(n):
@@ -319,15 +334,10 @@ class Installer(Adw.ApplicationWindow):
         self.errors = []
         self.recovery_key = ""
         keys = self.chosen_keys()
-        key_args = [a for dev, _pin in keys for a in ("--security-key", dev)]
-        if keys:
-            key_args += ["--key-pin-file", "-"]
         try:
             proc = Gio.Subprocess.new(
-                ["pkexec", CLI, "install", "--yes", "--json", "--disk", self.disk["path"],
-                 "--user", self.login.get_text(), "--real-name", self.name.get_text().strip(), "--password-file", "-",
-                 "--hostname", self.hostname.get_text().strip().lower()]
-                + session_language() + key_args,
+                install_argv(self.disk["path"], self.login.get_text(), self.name.get_text(),
+                             self.hostname.get_text(), [dev for dev, _pin in keys]),
                 Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE,
             )
         except GLib.Error as e:
@@ -443,5 +453,18 @@ class App(Adw.Application):
         (self.props.active_window or Installer(self)).present()
 
 
+def print_install_argv(args):
+    """--install-argv: the command Erase and Install runs for the person, disk and keys given, as
+    JSON, for test:lifecycle to install with exactly that."""
+    parser = argparse.ArgumentParser(prog="construct-installer --install-argv")
+    for flag in ("--disk", "--user", "--real-name", "--hostname"):
+        parser.add_argument(flag, required=True)
+    parser.add_argument("--security-key", action="append", default=[])
+    a = parser.parse_args(args)
+    print(json.dumps(install_argv(a.disk, a.user, a.real_name, a.hostname, a.security_key)))
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--install-argv"]:
+        sys.exit(print_install_argv(sys.argv[2:]))
     sys.exit(App().run(sys.argv))

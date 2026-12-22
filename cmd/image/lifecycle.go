@@ -642,9 +642,12 @@ func sudoRanID(out string) bool {
 const sessionsScript = `for s in $(loginctl list-sessions --no-legend | awk '{print $1}'); do ` +
 	`echo "session $s $(loginctl show-session $s -p Name -p Class -p Active --value | tr '\n' ' ')"; done; `
 
-// installAsTheInstaller runs what construct-installer runs, from inside the live session (GNOME
-// Shell starts it, so polkit sees the session's process), and answers what construct printed: its
-// JSON records, then its errors.
+// installAsTheInstaller runs the command construct-installer's Erase and Install runs - which
+// construct-installer --install-argv prints, so it is written once - from inside the live session
+// (GNOME Shell starts it, so polkit sees the session's process), the password on standard input
+// as the installer gives it, and answers what construct printed: its JSON records, then its
+// errors. Installing with a security key stays the walk's (cmd/image test): the VM has no FIDO2
+// key at install time.
 func (g *guest) installAsTheInstaller() (string, error) {
 	if err := g.waitShell(5 * time.Minute); err != nil {
 		// Which session the seat shows - a greeter in front of the live one, once - and what GDM said.
@@ -652,11 +655,13 @@ func (g *guest) installAsTheInstaller() (string, error) {
 		return outs, err
 	}
 	run := "/run/user/1000/install"
-	script := `printf '%s\n' '` + lifecyclePassword + `' | pkexec /usr/bin/construct install --yes --json --disk /dev/nvme0n1 ` +
-		`--user ` + lifecycleUser + ` --real-name 'Ada Lovelace' --password-file - ` +
-		// The session's language and layout, as the installer passes them: Spanish, so the
-		// machine's boot screen and keyboard are checked to be the person's, not the image's.
-		`--locale es_ES.UTF-8 --keyboard es --hostname ` + lifecycleHostname + ` > ` + run + `.json 2> ` + run + `.err; echo $? > ` + run + `.rc`
+	// The session in Spanish, its keyboard Spanish too, which the installer passes on: the
+	// machine's boot screen and keyboard are checked to be the person's, not the image's.
+	script := `gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'es')]" && ` +
+		`LANG=es_ES.UTF-8 construct-installer --install-argv --disk /dev/nvme0n1 --user ` + lifecycleUser +
+		` --real-name 'Ada Lovelace' --hostname ` + lifecycleHostname + ` > ` + run + `.argv 2> ` + run + `.err && ` +
+		`printf '%s\n' '` + lifecyclePassword + `' | python3 -c 'import json, os, sys; a = json.load(open(sys.argv[1])); os.execvp(a[0], a)' ` +
+		run + `.argv > ` + run + `.json 2>> ` + run + `.err; echo $? > ` + run + `.rc`
 	if _, err := g.eval(`GLib.spawn_async(null, ["sh", "-c", ` + strconv.Quote(script) + `], null, GLib.SpawnFlags.SEARCH_PATH, null); "started"`); err != nil {
 		return "", err
 	}
@@ -666,7 +671,7 @@ func (g *guest) installAsTheInstaller() (string, error) {
 		rc = strings.TrimSpace(out)
 		return err == nil && rc != ""
 	}) {
-		outs, _ := g.run(`cat `+run+`.json `+run+`.err`, "")
+		outs, _ := g.run(`cat `+run+`.argv `+run+`.json `+run+`.err`, "")
 		if rc != "0" {
 			return outs, fmt.Errorf("construct install exited %s", rc)
 		}

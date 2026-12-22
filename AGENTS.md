@@ -236,7 +236,7 @@ Never pipe a gate's exit status away: redirect to a file and read the status.
 
 To use it as a person does: `task play`. The graphical installer is UI only: what it shows comes
 from `construct disks --json` and `construct install --json`, and test:lifecycle installs through
-exactly its command.
+exactly its command, which `construct-installer --install-argv` prints.
 
 For a boot that misbehaves: `go run ./cmd/image run [-usb | -vars -nvme -sticks] -- '<cmd>'` runs
 a command as root in a booted VM; the harness saves failed units' logs in `units/`; `task usb --
