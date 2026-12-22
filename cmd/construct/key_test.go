@@ -3,7 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
+	"errors"
 	"io"
 	"os"
 	"os/user"
@@ -61,12 +68,16 @@ const (
 	enrolled   = `{"keyslots":{"0":{"type":"luks2"},"3":{"type":"luks2"}},"tokens":{"0":{"type":"systemd-fido2","keyslots":["3"]}}}`
 )
 
+// writeSlot3 is what the fake systemd-cryptenroll does to enroll a key: it writes slot 3, with a
+// security key's token.
+const writeSlot3 = `echo '` + enrolled + `' > "$d/header"`
+
 // keyAddOnAFakeDisk puts on PATH what construct key add runs, over a LUKS2 header held in a file:
 // cryptsetup says /var is opened from /dev/fake-var and dumps the header; systemd-cryptenroll,
-// given the person's password, writes slot 3 with a security key's token - given the key's PIN
-// too - and then runs then, or wipes slot 3; fido2-token says the key has its PIN. It answers the
-// root key add is to run under, and the header's file.
-func keyAddOnAFakeDisk(t *testing.T, then string) (root, header string) {
+// given the person's password, runs enroll - given the key's PIN too - or wipes slot 3;
+// fido2-token says the key has its PIN. It answers the root key add is to run under, and the
+// header's file.
+func keyAddOnAFakeDisk(t *testing.T, enroll string) (root, header string) {
 	t.Helper()
 	dir := fakePrograms(t, map[string]string{
 		"cryptsetup": `case "$1" in
@@ -79,8 +90,7 @@ case "$1" in
 --wipe-slot=3) echo '` + unenrolled + `' > "$d/header" ;;
 --fido2-device=*)
 	[ "$(cat "$CREDENTIALS_DIRECTORY/cryptenroll.fido2-pin")" = 482913 ] || { echo "not the PIN" >&2; exit 1; }
-	echo '` + enrolled + `' > "$d/header"
-	` + then + ` ;;
+	` + enroll + ` ;;
 *) exit 1 ;;
 esac`,
 		"fido2-token": `[ "$1" = -I ] && echo 'options: rk, up, clientPin'`,
@@ -131,14 +141,14 @@ func TestAnInterruptedKeyAddLeavesNoSlot(t *testing.T) {
 		}
 	}
 	t.Run("at the second touch", func(t *testing.T) {
-		root, header := keyAddOnAFakeDisk(t, "")
+		root, header := keyAddOnAFakeDisk(t, writeSlot3)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		err := add(ctx, root, cancelAt{"touch the key again", cancel})
 		leftNoSlot(t, err, root, header)
 	})
 	t.Run("as systemd-cryptenroll writes the slot", func(t *testing.T) {
-		root, header := keyAddOnAFakeDisk(t, `touch "$d/written"; exec sleep 60`)
+		root, header := keyAddOnAFakeDisk(t, writeSlot3+`; touch "$d/written"; exec sleep 60`)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		go cancelOnceWritten(ctx, cancel, filepath.Join(filepath.Dir(header), "written"))
@@ -154,7 +164,7 @@ func TestKeyAddRefusesAPINTheKeyWould(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, header := keyAddOnAFakeDisk(t, "")
+	root, header := keyAddOnAFakeDisk(t, writeSlot3)
 	var out bytes.Buffer
 	err = keyAdd(t.Context(), []string{"--name", "YubiKey", "--device", "/dev/hidraw-fake", "--user", me.Username, "--pin-file", "-"},
 		strings.NewReader("correct horse\n123\n"), &out, root)
@@ -189,6 +199,84 @@ echo '/dev/hidraw7: vendor=0x20a0, product=0x42b1'`,
 	want := []struct{ Device, Name string }{{"/dev/hidraw4", "Yubico YubiKey OTP+FIDO+CCID"}, {"/dev/hidraw7", "/dev/hidraw7"}}
 	if !slices.Equal(got, want) {
 		t.Errorf("the keys are %+v, want %+v", got, want)
+	}
+}
+
+// Two construct key adds at once take turns. One waits for a touch that never comes while the
+// other's key is plugged in and touched: if the second wrote its slot meanwhile, that slot was the
+// one new slot in the header when the first gave up, and the first took it back - the second's key
+// recorded as opening the disk, its slot gone. Taking turns, the second's slot is written once the
+// first is done, and stays.
+func TestConcurrentKeyAddsTakeTurns(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One key waits for a touch, and is not touched, once the test has seen it wait.
+	root, header := keyAddOnAFakeDisk(t, `case "$1" in *untouched)
+	touch "$d/waiting"; until [ -e "$d/go" ]; do sleep 0.01; done
+	echo "fido2: FIDO_ERR_ACTION_TIMEOUT" >&2; exit 1 ;;
+esac
+	`+writeSlot3)
+	dir := filepath.Dir(header)
+	// What fido2-cred makes on the touched key, and says of it: an id, and its public key.
+	creds := fakePrograms(t, map[string]string{"fido2-cred": `case "$1" in -M) : > "$5" ;; -V) cp "$d/verified" "$5" ;; *) exit 1 ;; esac`})
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified := base64.StdEncoding.EncodeToString([]byte("credential")) + "\n" + string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+	if err := os.WriteFile(filepath.Join(creds, "verified"), []byte(verified), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	add := func(name, device string) <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			done <- keyAdd(t.Context(), []string{"--name", name, "--device", device, "--user", me.Username, "--pin-file", "-"},
+				strings.NewReader("correct horse\n482913\n"), io.Discard, root)
+		}()
+		return done
+	}
+	untouched := add("Backup", "/dev/hidraw-untouched")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(dir, "waiting")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the first key add never asked for its touch")
+		}
+	}
+	touched := add("YubiKey", "/dev/hidraw-touched")
+	// Without turns the second is done long before this; taking turns, it waits for the first.
+	var touchedErr error
+	touchedDone := false
+	select {
+	case touchedErr = <-touched:
+		touchedDone = true
+	case <-time.After(time.Second):
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-untouched; !errors.Is(err, securitykey.ErrNotTouched) {
+		t.Errorf("the key never touched: %v, want not touched", err)
+	}
+	if !touchedDone {
+		touchedErr = <-touched
+	}
+	if touchedErr != nil {
+		t.Fatalf("the key touched: %v", touchedErr)
+	}
+	if b, _ := os.ReadFile(header); strings.TrimSpace(string(b)) != enrolled {
+		t.Errorf("the touched key's slot was taken back: the header is %s", b)
+	}
+	keys, err := securitykey.Read(filepath.Join(root, "etc"))
+	if err != nil || len(keys) != 1 || keys[0].Name != "YubiKey" || keys[0].Slot != 3 {
+		t.Errorf("recorded %+v %v, want YubiKey in slot 3", keys, err)
 	}
 }
 
