@@ -189,6 +189,9 @@ func TestDeny(t *testing.T) {
 	if err := Allow(t.Context(), root, r); err != nil {
 		t.Fatal(err)
 	}
+	if b, _ := os.ReadFile(seen); !strings.Contains(string(b), r.Name) {
+		t.Errorf("the ruleset checked once allowed held %q", b)
+	}
 	if err := Deny(t.Context(), root, r.Name); err != nil {
 		t.Fatal(err)
 	}
@@ -200,5 +203,25 @@ func TestDeny(t *testing.T) {
 	}
 	if err := Deny(t.Context(), root, r.Name); err == nil || !strings.Contains(err.Error(), "no rule named") {
 		t.Errorf("a rule denied twice: %v", err)
+	}
+}
+
+// A rule's file that cannot be removed once the ruleset loaded without it is said, not taken for
+// denied.
+func TestDenyRemoveFails(t *testing.T) {
+	r, _ := NewRule(8080, "tcp", "")
+	root := t.TempDir()
+	fakeReload(t, root, 0, 0)
+	if err := Allow(t.Context(), root, r); err != nil {
+		t.Fatal(err)
+	}
+	aside := filepath.Join(root, RulesDir, r.Name+".nft.denied")
+	// The reload leaves a directory with something in it where the file was set aside.
+	stuck := fmt.Sprintf("#!/bin/sh\nrm -f %[1]s && mkdir %[1]s && touch %[1]s/x\n", aside)
+	if err := os.WriteFile(filepath.Join(filepath.SplitList(os.Getenv("PATH"))[0], "systemctl"), []byte(stuck), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Deny(t.Context(), root, r.Name); err == nil {
+		t.Errorf("denied with %s left", aside)
 	}
 }
