@@ -70,7 +70,7 @@ var panels = []string{"wifi", "network", "bluetooth", "display", "sound", "power
 
 func test(args []string) error {
 	fl := flag.NewFlagSet("test", flag.ExitOnError)
-	only := fl.String("only", "", "comma-separated scenario names (app ids, panel:<name>, views, installer, system, idle, type, input, bench, suspend, wifi); all by default")
+	only := fl.String("only", "", "comma-separated scenario names (app ids, panel:<name>, "+strings.Join(scenarios, ", ")+"); all but shortcuts by default")
 	stick := fl.Bool("usb", false, "boot the USB disk (task usb -- -test) as a machine does, instead of the ext4 test disk")
 	needles := fl.String("needles", "", "a checkout of github.com/Construct-Linux/needles: every screenshot is compared with its needle")
 	_ = fl.Parse(args)
@@ -152,7 +152,7 @@ func test(args []string) error {
 	// views (a design review's capture). The desktop's view and the boot's are always taken.
 	want, unknown := parseOnly(*only)
 	for _, n := range unknown {
-		r.add("-only "+n, false, "no app, panel:<name>, views, installer, system, idle, type, input, shortcuts, bench, suspend or wifi is called that")
+		r.add("-only "+n, false, "no app, panel:<name> or scenario ("+strings.Join(scenarios, ", ")+") is called that")
 	}
 	runs := func(name string) bool { return len(want) == 0 || want[name] }
 	if runs("installer") {
@@ -195,7 +195,7 @@ func test(args []string) error {
 		r.add("views' readings", false, err.Error())
 	}
 	r.appsAndPanels(g, l, want)
-	if len(want) == 0 || want["views"] {
+	if runs("views") {
 		r.gtkViews(v, g, l, false)
 		r.gtkViews(v, g, l, true)
 		r.shellViews(v, g, l)
@@ -205,15 +205,15 @@ func test(args []string) error {
 	}
 	// After the views: the radios it adds put a Wi-Fi toggle in quick settings, which their
 	// needles do not have.
-	if len(want) == 0 || want["wifi"] {
+	if runs("wifi") {
 		r.wifi(g, l)
 	}
 	l.finish()
-	if len(want) == 0 || want["type"] {
+	if runs("type") {
 		r.typeMatrix(v, g, l)
 	}
 	// After the views: the layout it switches to would be the views' too.
-	if len(want) == 0 || want["input"] {
+	if runs("input") {
 		r.deadKeys(v, g)
 	}
 	// Only when named: a measurement of what each chord does in each kind of application, the
@@ -233,10 +233,10 @@ func test(args []string) error {
 	r.memory(g)
 	r.console(g)
 	r.diagnose(g)
-	if len(want) == 0 || want["bench"] {
+	if runs("bench") {
 		r.bench(g)
 	}
-	if len(want) == 0 || want["suspend"] {
+	if runs("suspend") {
 		r.suspend(v, g)
 	}
 	r.compareNeedles(*needles)
@@ -283,6 +283,10 @@ func (r *report) appsAndPanels(g *guest, l *lf, want map[string]bool) {
 	g.quitApp(settingsApp)
 }
 
+// scenarios are what -only names besides an app's id and a panel:<name>. shortcuts, a measurement
+// and not a check, runs only when named.
+var scenarios = []string{"views", "installer", "system", "idle", "type", "input", "shortcuts", "bench", "suspend", "wifi"}
+
 // parseOnly is the scenarios -only names, all when it names none, and those of its names nothing
 // answers to: such a name would run nothing, and pass.
 func parseOnly(only string) (want map[string]bool, unknown []string) {
@@ -292,7 +296,10 @@ func parseOnly(only string) (want map[string]bool, unknown []string) {
 			want[n] = true
 		}
 	}
-	known := map[string]bool{"views": true, "wifi": true, "installer": true, "system": true, "idle": true, "type": true, "input": true, "shortcuts": true, "bench": true, "suspend": true}
+	known := map[string]bool{}
+	for _, n := range scenarios {
+		known[n] = true
+	}
 	for _, a := range apps {
 		known[a.id] = true
 	}
