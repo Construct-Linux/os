@@ -45,11 +45,23 @@ func scanReport(args []string) error {
 	if err := os.WriteFile(to, []byte(md.String()), 0o644); err != nil {
 		return err
 	}
-	// The counts, where task scan's output shows them.
-	summary, _, _ := strings.Cut(md.String(), "\n## ")
-	fmt.Print(summary)
+	fmt.Print(scanSummary(md.String()))
 	fmt.Printf("\nThe whole report: %s\n", to)
 	return nil
+}
+
+// scanSummary is what task scan's output shows of the report: the counts, and the rows that fail
+// the scan, which name what to rebuild or update. The builder's log is where a failed release is
+// read, and the report itself stays on the builder's disk.
+func scanSummary(md string) string {
+	parts := strings.Split(md, "\n## ")
+	summary := parts[0]
+	for _, p := range parts[1:] {
+		if strings.HasPrefix(p, "A version fixes it: Critical\n") || strings.HasPrefix(p, "A version fixes it: High\n") {
+			summary += "\n## " + p
+		}
+	}
+	return summary
 }
 
 func writeScanReport(w io.Writer, g grype.Report, ours map[string]bool) {

@@ -45,6 +45,33 @@ func TestScanReport(t *testing.T) {
 	}
 }
 
+// task scan's output names what fails it, and only that: the release that fails is read in the
+// builder's log, where the report is not.
+func TestScanSummaryNamesWhatFailsTheScan(t *testing.T) {
+	var g grype.Report
+	if err := json.Unmarshal([]byte(`{
+		"matches": [
+			{"vulnerability": {"id": "CVE-1", "severity": "High", "fix": {"versions": ["2.0"]}}, "artifact": {"name": "mesa", "version": "1.0"}},
+			{"vulnerability": {"id": "CVE-6", "severity": "Critical", "fix": {"versions": ["3.1"]}}, "artifact": {"name": "curl", "version": "3.0"}},
+			{"vulnerability": {"id": "CVE-7", "severity": "Medium", "fix": {"versions": ["5.1"]}}, "artifact": {"name": "zlib", "version": "5.0"}}],
+		"ignoredMatches": [{"vulnerability": {"id": "CVE-2", "severity": "High"}, "artifact": {"name": "glibc-2.44", "version": "2.44"}}]}`), &g); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	writeScanReport(&b, g, map[string]bool{"mesa": true})
+	got := scanSummary(b.String())
+	for _, want := range []string{"| High | 1 | 1 | 0 |", "| CVE-1 | mesa | 1.0 | 2.0 | recipes/ |", "| CVE-6 | curl | 3.0 | 3.1 | Wolfi |"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in\n%s", want, got)
+		}
+	}
+	for _, not := range []string{"CVE-7", "CVE-2"} {
+		if strings.Contains(got, not) {
+			t.Errorf("%s fails no scan, and is in\n%s", not, got)
+		}
+	}
+}
+
 // Whose a vulnerable package is, the locks say: what they pin from packages/ is recipes/', a
 // subpackage melange names from a range or a variable too (mesa's drivers, the shell's
 // extensions), and is fixed by updating its recipe; a data list's name is no package, and what
