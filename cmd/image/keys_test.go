@@ -592,16 +592,21 @@ var heldKeys = map[string]string{
 	"keys/secureboot/db.crt":  "6f2e618456fc31ecaa3f125cecebdcb90237100f6faf636da5cdafa597123ff1",
 }
 
-// changedKeys are the files of root's key set that machines hold and that are not as heldKeys
-// pins them, sorted.
+// changedKeys are the files of root's key set that machines hold - release.pgp and each
+// certificate the image ships (secureBootCerts) - that are not as heldKeys pins them, sorted: a
+// certificate with no pin is one.
 func changedKeys(root string) ([]string, error) {
+	held := []string{"keys/release.pgp"}
+	for _, c := range secureBootCerts {
+		held = append(held, "keys/secureboot/"+c)
+	}
 	var changed []string
-	for p, want := range heldKeys {
+	for _, p := range held {
 		b, err := os.ReadFile(filepath.Join(root, p))
 		if err != nil {
 			return nil, err
 		}
-		if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != want {
+		if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != heldKeys[p] {
 			changed = append(changed, p)
 		}
 	}
