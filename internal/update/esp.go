@@ -41,7 +41,7 @@ func checkImage(path, version, root, verity string) error {
 		return err
 	}
 	var errs []error
-	if !slices.Contains(strings.Split(osrel, "\n"), "IMAGE_VERSION="+version) {
+	if v, ok := imageVersion(osrel); !ok || v != version {
 		errs = append(errs, fmt.Errorf("its os-release is not %s's", version))
 	}
 	if !slices.Contains(strings.Fields(cmdline), "roothash="+rootHash(root, verity)) {

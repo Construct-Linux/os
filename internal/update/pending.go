@@ -1,7 +1,6 @@
 package update
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"regexp"
@@ -38,19 +37,27 @@ func Pending(names []string, booted string) string {
 
 // BootedVersion is the IMAGE_VERSION in the os-release at path: the version the machine runs.
 func BootedVersion(path string) (string, error) {
-	f, err := os.Open(path)
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		if v, ok := strings.CutPrefix(sc.Text(), "IMAGE_VERSION="); ok {
-			return strings.Trim(v, `"'`), nil
-		}
-	}
-	if err := sc.Err(); err != nil {
-		return "", err
+	if v, ok := imageVersion(string(b)); ok {
+		return v, nil
 	}
 	return "", fmt.Errorf("%s names no IMAGE_VERSION", path)
+}
+
+// imageVersion is the IMAGE_VERSION an os-release's text names, and whether it names one: the
+// running system's, and a kernel image's before it is written. Its value may be quoted, as
+// os-release(5) allows.
+func imageVersion(osRelease string) (string, bool) {
+	for _, line := range strings.Split(osRelease, "\n") {
+		if v, ok := strings.CutPrefix(line, "IMAGE_VERSION="); ok {
+			if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
+				v = v[1 : len(v)-1]
+			}
+			return v, true
+		}
+	}
+	return "", false
 }
