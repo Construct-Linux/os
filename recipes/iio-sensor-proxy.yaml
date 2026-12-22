@@ -4,7 +4,7 @@
 package:
   name: iio-sensor-proxy
   version: "3.9"
-  epoch: 0
+  epoch: 1
   description: IIO sensors (light, accelerometer, proximity) over D-Bus
   copyright:
     - license: GPL-3.0-or-later
@@ -22,10 +22,14 @@ environment:
       - systemd-dev
 
 pipeline:
-  - uses: fetch
+  # The tag's commit, not GitLab's /-/archive/ tarball: GitLab makes that file on request, and on
+  # 2026-12-22 gitlab.freedesktop.org served a bzip2 under the .tar.gz name, of the same commit,
+  # which no checksum of the old file matches.
+  - uses: git-checkout
     with:
-      uri: https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/-/archive/${{package.version}}/iio-sensor-proxy-${{package.version}}.tar.gz
-      expected-sha256: af5edd307dcfa52dc3a242d13b7cc756e90a71640caf332efbad960e21649ae4
+      repository: https://gitlab.freedesktop.org/hadess/iio-sensor-proxy.git
+      tag: ${{package.version}}
+      expected-commit: 0085ddf8ecb173a1c5fcf2344aa40e561125354f
 
   - uses: meson/configure
     with:

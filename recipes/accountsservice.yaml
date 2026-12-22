@@ -1,7 +1,7 @@
 package:
   name: accountsservice
   version: 26.27.3
-  epoch: 2
+  epoch: 3
   description: D-Bus interface for user account query and manipulation
   copyright:
     - license: GPL-3.0-or-later
@@ -23,10 +23,14 @@ environment:
       - systemd-dev
 
 pipeline:
-  - uses: fetch
+  # The tag's commit, not GitLab's /-/archive/ tarball: GitLab makes that file on request, and on
+  # 2026-12-22 gitlab.freedesktop.org served a bzip2 under the .tar.gz name, of the same commit,
+  # which no checksum of the old file matches.
+  - uses: git-checkout
     with:
-      uri: https://gitlab.freedesktop.org/accountsservice/accountsservice/-/archive/${{package.version}}/accountsservice-${{package.version}}.tar.gz
-      expected-sha256: 11de07bcd499c2277f78a6fc830d1437654f3397cc7bbed19c28b3818435ba38
+      repository: https://gitlab.freedesktop.org/accountsservice/accountsservice.git
+      tag: ${{package.version}}
+      expected-commit: 4e254d9624cc48224c9920b9509df0b144f7be0c
 
   # generate-version.sh reads the version from the source directory name,
   # which is /home/build here.
