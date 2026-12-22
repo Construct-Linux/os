@@ -104,7 +104,7 @@ func test(args []string) error {
 		if v, err = m.Start(); err != nil {
 			return err
 		}
-		reel = startFilm(v, filepath.Join(dir, "film"))
+		reel = startFilm(v.Screendump, filepath.Join(dir, "film"))
 		if g, err = answer(v, 4*time.Minute); err != nil {
 			reel.stop()
 			return fmt.Errorf("%w; its boot, filmed: %s", err, filepath.Join(dir, "film"))

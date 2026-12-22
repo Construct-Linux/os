@@ -118,6 +118,29 @@ func TestFilmStats(t *testing.T) {
 	}
 }
 
+// The film keeps its interval at the X9's size: a 2880x1800 frame is read before the next one is
+// due, so the boot's frames, which time the menu and Plymouth's start, are filmInterval apart.
+func TestFilmKeepsItsInterval(t *testing.T) {
+	const header = "P6\n2880 1800\n255\n"
+	ppm := append([]byte(header), make([]byte, 2880*1800*3)...)
+	for i := len(header); i < len(ppm); i++ {
+		ppm[i] = byte(i * 7)
+	}
+	reel := startFilm(func(p string) error { return os.WriteFile(p, ppm, 0o644) }, t.TempDir())
+	time.Sleep(12 * filmInterval)
+	frames := reel.stop()
+	var gaps []time.Duration
+	for i := 1; i < len(frames); i++ {
+		gaps = append(gaps, frames[i].at-frames[i-1].at)
+	}
+	slices.Sort(gaps)
+	if len(gaps) < 5 || reel.failed > 0 || gaps[len(gaps)/2] > filmInterval*11/10 {
+		t.Fatalf("%d frames (%d unreadable) in %v, apart by %v", len(frames), reel.failed, 12*filmInterval, gaps)
+	}
+	fps := float64(len(frames)-1) / (frames[len(frames)-1].at - frames[0].at).Seconds()
+	t.Logf("%d frames, %.1f a second, %v apart at the median", len(frames), fps, gaps[len(gaps)/2])
+}
+
 // The film's report: a wrong ground after Plymouth fails it, one before does not; the menu's time
 // on screen is reported; the mark is where Plymouth drew it whole.
 func TestFilmReport(t *testing.T) {

@@ -120,9 +120,10 @@ type film struct {
 	failed int
 }
 
-// startFilm screenshots v every filmInterval into dir and reads each frame a tick after asking for
-// it, so QEMU has written it; the frames worth looking at are kept as PNGs when it stops.
-func startFilm(v *qemu.VM, dir string) *film {
+// startFilm has screendump, the machine's, write a frame into dir every filmInterval, and reads
+// each frame a tick after asking for it, so QEMU has written it; the frames worth looking at are
+// kept as PNGs when it stops.
+func startFilm(screendump func(file string) error, dir string) *film {
 	f := &film{stopc: make(chan struct{}), done: make(chan struct{})}
 	_ = os.MkdirAll(dir, 0o755)
 	go func() {
@@ -174,7 +175,7 @@ func startFilm(v *qemu.VM, dir string) *film {
 			}
 			read()
 			p := filepath.Join(dir, fmt.Sprintf("%05d.ppm", n))
-			if v.Screendump(p) == nil {
+			if screendump(p) == nil {
 				pending, pendingAt = p, time.Since(start)
 			}
 		}
