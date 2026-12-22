@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -119,5 +120,26 @@ func TestCheckELFRefusesAProgramAnotherProgramsRunpathReaches(t *testing.T) {
 	}
 	if want := []string{"usr/bin/needsq: libq.so not found"}; !slices.Equal(problems, want) {
 		t.Fatalf("checkELF = %q, want %q", problems, want)
+	}
+}
+
+// The loader searches an object's RUNPATH before the system's directories: a directory relative to
+// the working directory (ghostty's .zig-cache), one a build left (espeak-ng's /home/build), or one
+// $ORIGIN climbs out of /usr to lets whoever writes there choose the program's libraries, and
+// checkELF refuses each, even when the system's directories hold every library.
+func TestCheckELFRefusesARunpathOutsideTheImage(t *testing.T) {
+	for _, runpath := range []string{".zig-cache/o/081e30f8654a31c5059610359808d22e", "/home/build/src/.libs", "$ORIGIN/../../home/build"} {
+		t.Run(runpath, func(t *testing.T) {
+			root := tree(t, map[string]string{"usr/lib/libc.so.6": "->libc.so-2.44"})
+			elfObject(t, root, "usr/lib/libc.so-2.44", false, "")
+			elfObject(t, root, "usr/bin/tool", true, runpath, "libc.so.6")
+			problems, err := checkELF(dirLayer{dir: root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(problems) != 1 || !strings.HasPrefix(problems[0], "usr/bin/tool: ") {
+				t.Errorf("checkELF = %q, want one problem with usr/bin/tool's RUNPATH %q", problems, runpath)
+			}
+		})
 	}
 }
