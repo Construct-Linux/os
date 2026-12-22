@@ -786,7 +786,7 @@ func TestEveryKMSStepSignsWithTheKeyItsRoleNames(t *testing.T) {
 			for _, args := range [][]string{
 				{"keys:kms"},
 				{"usb", "KMS=true"},
-				{"release:publish", "VERSION=20261004.1"},
+				{"release:publish", "VERSION=20261004.1", "CONSTRUCT_DIST_BUCKET=dist"},
 				{"release:withdraw", "VERSION=20261004.1", "CHANNEL=testing", "CONSTRUCT_DIST_BUCKET=dist"},
 			} {
 				out := strings.Join(taskSteps(t, env, args...), "\n")

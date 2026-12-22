@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Construct-Linux/os/internal/update"
 )
@@ -320,5 +322,37 @@ func TestAnIndexCheckPutsNothingUp(t *testing.T) {
 	}
 	if !bytes.Equal(b.get(t, "updates/testing/SHA256SUMS"), there) {
 		t.Error("testing's index changed")
+	}
+}
+
+// An index whose signature never comes to be over it - put there by whoever may write the bucket
+// but not sign with the release key - is read again for as long as a writer's put of a signature
+// takes, then refused, and nothing is put up.
+func TestAnIndexThatNeverVerifiesIsRefused(t *testing.T) {
+	key := newTestRelease(t)
+	b := newFakeBucket(t)
+	sums, _ := key.signedIndex(t, releaseSums("20261005.1")+releaseSums("20261004.1"))
+	_, otherSig := key.signedIndex(t, releaseSums("20261004.1"))
+	b.put(t, "updates/testing/SHA256SUMS", sums)
+	b.put(t, "updates/testing/SHA256SUMS.gpg", otherSig)
+	co, add := indexCheckout(t, key, releaseSums("20261006.1"))
+	t.Chdir(co)
+	t.Setenv("PATH", b.bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	defer func(p time.Duration) { indexPause = p }(indexPause)
+	indexPause = time.Millisecond
+	err := channelIndex([]string{"-bucket", "dist", "-at", "updates/testing", "-key", key.key, "-add", add, "-version", "20261006.1", "-o", "testing"})
+	if !errors.Is(err, errUnsigned) {
+		t.Errorf("an index its signature is not over: %v", err)
+	}
+	reads := 0
+	for _, c := range b.calls(t) {
+		if strings.HasPrefix(c, "s3api get-object --bucket dist --key updates/testing/SHA256SUMS ") {
+			reads++
+		} else if !strings.HasPrefix(c, "s3api get-object ") {
+			t.Errorf("ran aws %s", c)
+		}
+	}
+	if reads < 2 {
+		t.Errorf("read the index %d times: a writer between its two puts is waited for", reads)
 	}
 }

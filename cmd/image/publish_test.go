@@ -81,32 +81,31 @@ func publishes(step string) bool {
 	return false
 }
 
-// Publishing and promoting a release make each signature before they publish anything: a signing
-// step refused - a build the release key is not to sign, KMS unreachable - then leaves nothing
-// half published, such as a GitHub Release, a stick at dl or a release's files with no index that
-// lists them. A withdrawal is not held to it: each index it puts up offers the release to fewer.
+// Publishing and promoting a release make each signature before they publish anything, but an
+// index's, which is made where the index is put up, last (TestReleaseTasksChangeAnIndexOnlyWhereTheyReadIt):
+// a signing step refused - a build the release key is not to sign, KMS unreachable - then leaves
+// nothing half published, such as a GitHub Release, a stick at dl or a release's files with no
+// index that lists them. A withdrawal is not held to it: each index it puts up offers the release
+// to fewer.
 func TestReleaseTasksSignBeforeTheyPublish(t *testing.T) {
 	for name, args := range map[string][]string{
-		"release:publish":            {"release:publish", "VERSION=20261004.1"},
-		"release:publish, the first": {"release:publish", "VERSION=20261004.1", "NEW=true"},
+		"release:publish":            {"release:publish", "VERSION=20261004.1", "CONSTRUCT_DIST_BUCKET=dist"},
+		"release:publish, the first": {"release:publish", "VERSION=20261004.1", "CONSTRUCT_DIST_BUCKET=dist", "NEW=true"},
 		"release:promote":            {"release:promote", "VERSION=20261004.1", "CONSTRUCT_DIST_BUCKET=dist"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			steps := taskSteps(t, nil, args...)
-			lastSign, firstPublish := -1, -1
-			for i, s := range steps {
-				if signs(s) {
-					lastSign = i
-				}
-				if publishes(s) && firstPublish < 0 {
-					firstPublish = i
-				}
-			}
-			if lastSign < 0 || firstPublish < 0 {
+			firstPublish := slices.IndexFunc(steps, func(s string) bool {
+				changes, _ := indexStep(s)
+				return publishes(s) || changes
+			})
+			if firstPublish < 0 || !slices.ContainsFunc(steps, signs) {
 				t.Fatalf("no step signs, or none publishes:\n%s", strings.Join(steps, "\n"))
 			}
-			if firstPublish < lastSign {
-				t.Errorf("%q publishes before %q signs", steps[firstPublish], steps[lastSign])
+			for _, s := range steps[firstPublish+1:] {
+				if changes, _ := indexStep(s); signs(s) && !changes {
+					t.Errorf("%q publishes before %q signs", steps[firstPublish], s)
+				}
 			}
 		})
 	}
@@ -179,7 +178,7 @@ func TestReleaseTasksChangeAnIndexOnlyWhereTheyReadIt(t *testing.T) {
 // this checkout lacks, and stops there.
 func TestReleasePublishSignsTheSticksSumsOfItsBuild(t *testing.T) {
 	const version = "20261004.1"
-	steps := taskSteps(t, nil, "release:publish", "VERSION="+version, "NEW=true")
+	steps := taskSteps(t, nil, "release:publish", "VERSION="+version, "CONSTRUCT_DIST_BUCKET=dist", "NEW=true")
 	stageRelease(t, built{Version: version, Release: true, RootHash: testRootHash})
 	co, err := os.Getwd()
 	if err != nil {

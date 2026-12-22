@@ -1,13 +1,18 @@
 package main
 
 import (
+	"cmp"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 
@@ -177,13 +182,17 @@ const releasePubring = "keys/release.pgp"
 // with a release added (-add, a release's SHA256SUMS or another channel's index, with -version) or a
 // version withdrawn (-withdraw), and the newest indexVersions kept; each index it reads is the
 // release key's (releasePubring, readSignedIndex), and what it writes it signs with that key (-key)
-// beside it. task release:upload-index uploads it. -kind dl is the same for the sticks at
-// dl.<domain>: its "dropped" lists the sticks the index no longer names, kept out or withdrawn,
-// which the task deletes only after the new index is up.
+// beside it. -kind dl is the same for the sticks at dl.<domain>: its "dropped" lists the sticks the
+// index no longer names, kept out or withdrawn. With -bucket it changes the index the dist bucket
+// holds at -at, as task release:index does (putIndex); -check makes the index and signs and writes
+// nothing, refusing what the change would refuse.
 func channelIndex(args []string) error {
 	c, err := indexArgs(args)
 	if err != nil {
 		return err
+	}
+	if c.bucket != "" {
+		return putIndex(c, releasePubring)
 	}
 	return writeIndex(c, releasePubring)
 }
@@ -192,7 +201,9 @@ func channelIndex(args []string) error {
 type indexChange struct {
 	kind                            indexKind
 	current, add, version, out, key string
-	withdraw                        bool
+	// bucket and at are where the index is in the dist bucket, with -bucket.
+	bucket, at             string
+	withdraw, first, check bool
 }
 
 // indexArgs is the change channel-index's flags, args, ask for.
@@ -206,21 +217,30 @@ func indexArgs(args []string) (indexChange, error) {
 	withdraw := fl.Bool("withdraw", false, "take -version out instead of adding it")
 	to := fl.String("o", "", "where the new index goes (a directory: its SHA256SUMS, and SHA256SUMS.gpg)")
 	ref := fl.String("key", "", "the release key, which signs the new index: a PEM file, or kms:<key>")
+	bucket := fl.String("bucket", "", "the dist bucket whose index -at to change, instead of -current's")
+	at := fl.String("at", "", "the index's place in -bucket: updates/<channel>, or dl")
+	check := fl.Bool("check", false, "make the index, refusing what the change would, and sign and write nothing")
 	_ = fl.Parse(args)
-	if *version == "" || *to == "" || *ref == "" || (*add == "") == !*withdraw {
-		return indexChange{}, errors.New("channel-index: -version, -o and -key, and -add or -withdraw")
+	if *version == "" || *to == "" || (*ref == "" && !*check) || (*add == "") == !*withdraw {
+		return indexChange{}, errors.New("channel-index: -version, -o and -key (but with -check), and -add or -withdraw")
 	}
 	// A channel is new only when someone says so: an index that could not be fetched, taken as
 	// empty, would be replaced by one listing a single release, and the versions machines fall
 	// back to would be gone.
-	if (*current == "") == !*first {
+	switch {
+	case (*bucket == "") != (*at == ""):
+		return indexChange{}, errors.New("channel-index: -bucket and -at together")
+	case *bucket != "" && *current != "":
+		return indexChange{}, errors.New("channel-index: -bucket reads the index at -at, not -current")
+	case *bucket == "" && (*current == "") == !*first:
 		return indexChange{}, errors.New("channel-index: -current, or -new for a channel's first index")
 	}
 	kind, ok := indexKinds[*kindName]
 	if !ok {
 		return indexChange{}, fmt.Errorf("channel-index: -kind %q is neither channel nor dl", *kindName)
 	}
-	return indexChange{kind: kind, current: *current, add: *add, version: *version, out: *to, key: *ref, withdraw: *withdraw}, nil
+	return indexChange{kind: kind, current: *current, add: *add, version: *version, out: *to, key: *ref,
+		bucket: *bucket, at: *at, withdraw: *withdraw, first: *first, check: *check}, nil
 }
 
 // writeIndex makes c's index, each index it reads held to pubring's key, and signs it with c's
@@ -264,6 +284,9 @@ func writeIndex(c indexChange, pubring string) error {
 			return fmt.Errorf("%s is older than the %d versions the index keeps", c.version, indexVersions)
 		}
 	}
+	if c.check {
+		return nil
+	}
 	if err := os.MkdirAll(c.out, 0o755); err != nil {
 		return err
 	}
@@ -282,4 +305,158 @@ func writeIndex(c indexChange, pubring string) error {
 		b.WriteString(f + "\n")
 	}
 	return os.WriteFile(filepath.Join(c.out, "dropped"), []byte(b.String()), 0o644)
+}
+
+// indexTries is how many times putIndex reads an index and makes its change before it gives up:
+// once more each time another change went up between its read and its write, or the index it read
+// was between its writer's two puts.
+const indexTries = 6
+
+// indexPause is how long putIndex waits before it reads again an index its signature is not over,
+// doubled each time: the other writer's put of a signature, a kilobyte, takes well under the
+// pauses' 3 s.
+var indexPause = 100 * time.Millisecond
+
+// putIndex makes c's change to the index the bucket holds at c.at and puts it up only over the
+// index it was made from, with S3's conditional writes: a change made from an index another change
+// replaced meanwhile - a withdrawal, a release published or promoted at once - would undo that
+// change, so it is made again from the index that replaced it. SHA256SUMS goes up first, on that
+// condition, and its signature after it: a reader between the two gets a pair that does not
+// verify, which a machine refuses and tries again later, and which putIndex reads again until it
+// does. A channel's first index (-new) goes up only where there is none. dl's sticks the index no
+// longer names go once it and its signature are up.
+func putIndex(c indexChange, pubring string) error {
+	raw, err := os.ReadFile(pubring)
+	if err != nil {
+		return err
+	}
+	keys, err := update.ParseKeyring(raw)
+	if err != nil {
+		return fmt.Errorf("%s: %w", pubring, err)
+	}
+	if err := os.MkdirAll(c.out, 0o755); err != nil {
+		return err
+	}
+	where := "s3://" + c.bucket + "/" + c.at
+	sums, sig := path.Join(c.at, update.SumsFile), path.Join(c.at, update.SignatureFile)
+	pause := indexPause
+	for attempt := 1; ; attempt++ {
+		again := attempt < indexTries
+		condition := []string{"--if-none-match", "*"}
+		if !c.first {
+			c.current = filepath.Join(c.out, "current")
+			etag, err := readBucketIndex(c.bucket, sums, sig, c.current, keys)
+			if errors.Is(err, errUnsigned) && again {
+				time.Sleep(pause)
+				pause *= 2
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("%s: %w", where, err)
+			}
+			condition = []string{"--if-match", etag}
+		}
+		if err := writeIndex(c, pubring); err != nil || c.check {
+			return err
+		}
+		err := s3Put(c.bucket, sums, filepath.Join(c.out, update.SumsFile), condition...)
+		if errors.Is(err, errIndexChanged) {
+			if c.first {
+				return fmt.Errorf("%s has an index: -new is a channel's first", where)
+			}
+			// Read again at once: the index that replaced it is up, its signature at most a put
+			// behind it.
+			if again {
+				continue
+			}
+		}
+		if err != nil {
+			return err
+		}
+		if err := s3Put(c.bucket, sig, filepath.Join(c.out, update.SignatureFile)); err != nil {
+			return err
+		}
+		if !c.kind.owns {
+			return nil
+		}
+		dropped, err := os.ReadFile(filepath.Join(c.out, "dropped"))
+		if err != nil {
+			return err
+		}
+		for _, f := range strings.Fields(string(dropped)) {
+			if err := s3Delete(c.bucket, path.Join(c.at, f)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+// errUnsigned is an index in the bucket whose signature beside it is missing or not over it.
+var errUnsigned = errors.New("the index and its signature do not verify together")
+
+// readBucketIndex fetches the index at key sums and its signature at sig into file and file.gpg,
+// and answers the index's ETag once the signature is over it: an index another change replaced
+// after it was read has another.
+func readBucketIndex(bucket, sums, sig, file string, keys openpgp.KeyRing) (string, error) {
+	etag, found, err := s3Get(bucket, sums, file)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", errors.New("no index: -new for a channel's first")
+	}
+	if _, found, err := s3Get(bucket, sig, file+".gpg"); err != nil || !found {
+		return "", cmp.Or(err, fmt.Errorf("%w: no %s", errUnsigned, sig))
+	}
+	index, err := os.ReadFile(file)
+	if err != nil {
+		return "", err
+	}
+	signature, err := os.ReadFile(file + ".gpg")
+	if err != nil {
+		return "", err
+	}
+	if err := update.Verify(keys, index, signature); err != nil {
+		return "", fmt.Errorf("%w: %v", errUnsigned, err)
+	}
+	return etag, nil
+}
+
+// errIndexChanged is a put on a condition the object no longer met: S3's 412, or the 409 of a
+// conditional put that raced another.
+var errIndexChanged = errors.New("changed since it was read")
+
+// s3Get fetches s3://bucket/key into file and answers its ETag, and whether there is one.
+func s3Get(bucket, key, file string) (etag string, found bool, err error) {
+	said, err := output(exec.Command("aws", "s3api", "get-object", "--bucket", bucket, "--key", key, "--output", "json", file))
+	if err != nil {
+		if strings.Contains(err.Error(), "(NoSuchKey)") {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	var obj struct{ ETag string }
+	if err := json.Unmarshal([]byte(said), &obj); err != nil || obj.ETag == "" {
+		return "", false, fmt.Errorf("s3://%s/%s: no ETag in %q", bucket, key, said)
+	}
+	return obj.ETag, true, nil
+}
+
+// s3Put puts file at s3://bucket/key, on condition (aws s3api put-object's --if-match or
+// --if-none-match), or on none.
+func s3Put(bucket, key, file string, condition ...string) error {
+	args := append([]string{"s3api", "put-object", "--bucket", bucket, "--key", key, "--body", file, "--output", "json"}, condition...)
+	if _, err := output(exec.Command("aws", args...)); err != nil {
+		if strings.Contains(err.Error(), "(PreconditionFailed)") || strings.Contains(err.Error(), "(ConditionalRequestConflict)") {
+			return fmt.Errorf("s3://%s/%s: %w", bucket, key, errIndexChanged)
+		}
+		return err
+	}
+	return nil
+}
+
+func s3Delete(bucket, key string) error {
+	_, err := output(exec.Command("aws", "s3api", "delete-object", "--bucket", bucket, "--key", key, "--output", "json"))
+	return err
 }
