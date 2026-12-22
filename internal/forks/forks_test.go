@@ -54,6 +54,32 @@ func TestReadAndFind(t *testing.T) {
 	}
 }
 
+// A fork is a fork however its recipe writes valid YAML: the git-checkout's keys in another order,
+// the repository named from a var, the version quoted with a comment after it.
+func TestReadTakesAnyLayoutOfTheCheckout(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "gnome-shell-extension-dash-to-panel.yaml", `package:
+  name: gnome-shell-extension-dash-to-panel
+  version: "74" # upstream's v74
+  epoch: 8
+
+vars:
+  fork: dash-to-panel
+
+pipeline:
+  - uses: git-checkout
+    with:
+      expected-commit: 7e0a33a0be5fe84ce40b0b7660e0111ffedaf86e
+      branch: gnome-51
+      repository: https://github.com/Construct-Linux/${{vars.fork}}
+`)
+	pins, err := Read(dir)
+	if err != nil || len(pins) != 1 || pins[0].Name != "dash-to-panel" || pins[0].Branch != "gnome-51" || pins[0].Version != "74" || pins[0].Epoch != 8 ||
+		pins[0].Commit != "7e0a33a0be5fe84ce40b0b7660e0111ffedaf86e" {
+		t.Errorf("%+v, %v", pins, err)
+	}
+}
+
 // Move rewrites the commit, the version with its quotes and the epoch, and refuses a pin that
 // moves the commit alone.
 func TestMove(t *testing.T) {
