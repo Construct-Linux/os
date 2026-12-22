@@ -1,49 +1,17 @@
 package main
 
 import (
-	"bytes"
 	"encoding/binary"
-	"errors"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 
 	"golang.org/x/sys/unix"
-)
 
-// asRoot runs the calling test again as root in a user namespace of its own, the one place a test
-// can give a file capabilities, and reports how that run went. It answers true in that run and
-// false in the caller's, which then returns. A CI runner that cannot make the namespace fails the
-// test instead of skipping it: these checks are the setuid policy's.
-func asRoot(t *testing.T) bool {
-	t.Helper()
-	if os.Getenv("CONSTRUCT_TEST_USERNS") != "" {
-		return true
-	}
-	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
-	cmd.Env = append(os.Environ(), "CONSTRUCT_TEST_USERNS=1")
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Cloneflags:  syscall.CLONE_NEWUSER,
-		UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
-		GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
-	}
-	out, err := cmd.CombinedOutput()
-	var exit *exec.ExitError
-	switch {
-	case errors.As(err, &exit):
-		t.Fatalf("as root in a user namespace:\n%s", out)
-	case err != nil || bytes.Contains(out, []byte("--- SKIP")):
-		if os.Getenv("CI") != "" {
-			t.Fatalf("no user namespace that can give a file capabilities: %v\n%s", err, out)
-		}
-		t.Skipf("no user namespace that can give a file capabilities: %v\n%s", err, out)
-	}
-	return false
-}
+	"github.com/Construct-Linux/os/internal/testns"
+)
 
 // privilegedRoot is a root whose packages made every program the lists name privileged as Wolfi's
 // do: privileged's and unprivileged's setuid, capable's with a file capability.
@@ -108,7 +76,7 @@ func capabilities(t *testing.T, root, path string) bool {
 }
 
 func TestLimitPrivilegeClearsWhatTheImageDoesNotNeed(t *testing.T) {
-	if !asRoot(t) {
+	if !testns.As(t, 0, 0) {
 		return
 	}
 	root := privilegedRoot(t)
@@ -135,7 +103,7 @@ func TestLimitPrivilegeClearsWhatTheImageDoesNotNeed(t *testing.T) {
 // A program the image does not need privileged loses a capability a package gives it, as it loses
 // a setuid bit: it would otherwise run with more rights than its caller.
 func TestLimitPrivilegeClearsAnUnneededCapability(t *testing.T) {
-	if !asRoot(t) {
+	if !testns.As(t, 0, 0) {
 		return
 	}
 	root := privilegedRoot(t)
@@ -162,7 +130,7 @@ func TestLimitPrivilegeRefusesANewPrivilegedProgram(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if !asRoot(t) {
+			if !testns.As(t, 0, 0) {
 				return
 			}
 			root := privilegedRoot(t)
@@ -190,7 +158,7 @@ func TestLimitPrivilegeRefusesARightItsListDoesNotGrant(t *testing.T) {
 		}},
 	} {
 		t.Run(filepath.Base(tc.path), func(t *testing.T) {
-			if !asRoot(t) {
+			if !testns.As(t, 0, 0) {
 				return
 			}
 			root := privilegedRoot(t)
@@ -211,7 +179,7 @@ func TestLimitPrivilegeRefusesAStaleEntry(t *testing.T) {
 		"usr/bin/newuidmap": func(p string) error { return unix.Lremovexattr(p, "security.capability") },
 	} {
 		t.Run(filepath.Base(path), func(t *testing.T) {
-			if !asRoot(t) {
+			if !testns.As(t, 0, 0) {
 				return
 			}
 			root := privilegedRoot(t)
