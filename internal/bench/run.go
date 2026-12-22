@@ -35,10 +35,10 @@ type Result struct {
 	OOMKills  float64 `json:"oom_kills"`     // and what the kernel killed for it
 }
 
-// Run runs the three workloads under the settings in place - every CPU busy, a large write beside
-// small reads, more memory asked for than there is - and answers their numbers.
-// dir is where the I/O workload writes, on the disk being measured.
-func Run(ctx context.Context, dir string, seconds int) (Result, error) {
+// Run runs the three workloads on the machine under root, under the settings in place - every CPU
+// busy, a large write beside small reads, more memory asked for than there is - and answers their
+// numbers. dir is where the I/O workload writes, on the disk being measured.
+func Run(ctx context.Context, root, dir string, seconds int) (Result, error) {
 	var m Result
 	// Every CPU busy, then how long a woken thread waits for one.
 	load := exec.CommandContext(ctx, "stress-ng", "--cpu", "0", "--timeout", strconv.Itoa(seconds+5)+"s", "--quiet")
@@ -74,11 +74,11 @@ func Run(ctx context.Context, dir string, seconds int) (Result, error) {
 	}
 
 	// More memory asked for than there is: work done, and what the kernel killed for it.
-	total, err := memTotalBytes()
+	total, err := memTotalBytes(root)
 	if err != nil {
 		return Result{}, err
 	}
-	oomBefore, _ := vmstat("oom_kill")
+	oomBefore, _ := vmstat(root, "oom_kill")
 	yaml := filepath.Join(dir, "stress.yaml")
 	// In a scope of its own that outlives a kill: systemd stops a unit the kernel's OOM killer
 	// reached, and stress-ng's in the caller's took the terminal, or the SSH session, with it.
@@ -87,7 +87,7 @@ func Run(ctx context.Context, dir string, seconds int) (Result, error) {
 		"--timeout", strconv.Itoa(seconds)+"s", "--metrics-brief", "--yaml", yaml, "--quiet"); err != nil {
 		return Result{}, err
 	}
-	oomAfter, _ := vmstat("oom_kill")
+	oomAfter, _ := vmstat(root, "oom_kill")
 	m.OOMKills = float64(oomAfter - oomBefore)
 	b, err = os.ReadFile(yaml)
 	if err != nil {
@@ -105,7 +105,7 @@ func Use(ctx context.Context, root string, p Profile) error {
 	if err := apply(root, p); err != nil {
 		return err
 	}
-	if _, err := os.Stat(filepath.Join(root, "dev/zram0")); err == nil && p.Zram != ZramOn() {
+	if _, err := os.Stat(filepath.Join(root, "dev/zram0")); err == nil && p.Zram != ZramOn(root) {
 		// zram-generator's units own the device: stopping its setup turns the swap off and resets
 		// the device, which a second setup needs; starting the swap sets it up again.
 		args := []string{"stop", "systemd-zram-setup@zram0.service"}
@@ -116,7 +116,7 @@ func Use(ctx context.Context, root string, p Profile) error {
 		// nothing, the setup a start runs finds it busy. So the stop waits for that, and a start
 		// that still fails is tried again before it counts.
 		var err error
-		for try := 0; try < 5; try++ {
+		for range 5 {
 			if err = quiet.Run(ctx, "systemctl", args...); err == nil {
 				break
 			}
@@ -128,7 +128,7 @@ func Use(ctx context.Context, root string, p Profile) error {
 			return fmt.Errorf("%w; systemd-zram-setup: %s", err, strings.TrimSpace(log.String()))
 		}
 		if !p.Zram {
-			if err := zramEmpty(); err != nil {
+			if err := zramEmpty(root); err != nil {
 				return err
 			}
 		}
@@ -141,10 +141,10 @@ func Use(ctx context.Context, root string, p Profile) error {
 // not take - something held the device open the moment it was asked, and it stays set up: the next
 // setup then fails on its comp_algorithm (busy), and systemd retries it into start-limit-hit, a
 // failed unit and the journal's errors (test:usb, 2026-10-04).
-func zramEmpty() error {
-	const disksize, reset = "/sys/block/zram0/disksize", "/sys/block/zram0/reset"
-	for try := 0; try < 10; try++ {
-		for i := 0; i < 10; i++ {
+func zramEmpty(root string) error {
+	disksize, reset := filepath.Join(root, "sys/block/zram0/disksize"), filepath.Join(root, "sys/block/zram0/reset")
+	for range 10 {
+		for range 10 {
 			if fsx.ReadValue(disksize) == "0" {
 				return nil
 			}
@@ -155,9 +155,9 @@ func zramEmpty() error {
 	return fmt.Errorf("zram0 kept its %s bytes after it was stopped and reset", fsx.ReadValue(disksize))
 }
 
-// ZramOn says whether swap is zram's now.
-func ZramOn() bool {
-	b, _ := os.ReadFile("/proc/swaps")
+// ZramOn says whether swap is zram's now on the machine under root.
+func ZramOn(root string) bool {
+	b, _ := os.ReadFile(filepath.Join(root, "proc/swaps"))
 	return strings.Contains(string(b), "/dev/zram0")
 }
 
@@ -181,13 +181,13 @@ func Disks() ([]string, error) {
 	return disks, nil
 }
 
-func memTotalBytes() (uint64, error) {
-	b, err := os.ReadFile("/proc/meminfo")
+func memTotalBytes(root string) (uint64, error) {
+	b, err := os.ReadFile(filepath.Join(root, "proc/meminfo"))
 	if err != nil {
 		return 0, err
 	}
 	for _, line := range strings.Split(string(b), "\n") {
-		if f := strings.Fields(line); len(f) >= 2 && f[0] == "MemTotal:" {
+		if f := strings.Fields(line); len(f) >= 2 && f[0] == "MemTotal:" { //nomutant:conditionals-boundary the kernel writes MemTotal with its unit, three fields; it writes no line of two
 			kb, err := strconv.ParseUint(f[1], 10, 64)
 			return kb * 1024, err
 		}
@@ -195,8 +195,8 @@ func memTotalBytes() (uint64, error) {
 	return 0, errors.New("/proc/meminfo has no MemTotal")
 }
 
-func vmstat(key string) (uint64, error) {
-	b, err := os.ReadFile("/proc/vmstat")
+func vmstat(root, key string) (uint64, error) {
+	b, err := os.ReadFile(filepath.Join(root, "proc/vmstat"))
 	if err != nil {
 		return 0, err
 	}

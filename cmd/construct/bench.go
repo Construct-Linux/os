@@ -40,7 +40,7 @@ func benchCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	for _, d := range dropped {
 		fmt.Fprintf(stdout, "not compared: /%s, which this machine's kernel has not got\n", d)
 	}
-	construct, err := bench.Current("/", kernel, bench.ZramOn())
+	construct, err := bench.Current("/", kernel, bench.ZramOn("/"))
 	if err != nil {
 		return err
 	}
@@ -85,7 +85,7 @@ func compare(ctx context.Context, stdout io.Writer, root string, rounds, seconds
 				return nil, err
 			}
 			fmt.Fprintf(stdout, "round %d, %s settings...\n", r+1, p.Name)
-			res, err := bench.Run(ctx, benchDir, seconds)
+			res, err := bench.Run(ctx, root, benchDir, seconds)
 			if err != nil {
 				return nil, err
 			}
