@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Construct-Linux/os/internal/account"
+	"github.com/Construct-Linux/os/internal/testns"
 	"github.com/Construct-Linux/os/internal/update"
 )
 
@@ -143,17 +144,8 @@ func TestAMachineInstalledOnUSBGetsNoLiveUser(t *testing.T) {
 	writeFile(t, filepath.Join(sys, "class/block/dm-0/slaves/sda3"), nil)
 	writeFile(t, filepath.Join(sys, "class/block/dm-1/slaves/sda6"), nil)
 
-	// The account files of an /etc a factory reset made anew: the image's users and groups alone.
-	etc, varDir := t.TempDir(), t.TempDir()
-	for db, body := range map[string]string{
-		"passwd":  "root:x:0:0:root:/root:/bin/bash\n",
-		"shadow":  "root:!*:20000::::::\n",
-		"group":   "root:x:0:\nwheel:x:10:\ndocker:x:125:\nlpadmin:x:994:\n",
-		"gshadow": "root:!*::\nwheel:!*::\ndocker:!*::\nlpadmin:!*::\n",
-	} {
-		writeFile(t, filepath.Join(etc, db), []byte(body))
-	}
-	if err := liveCmd(sys, etc, varDir); err != nil {
+	etc, varDir := factoryFreshEtc(t), t.TempDir()
+	if err := liveCmd(sys, etc, varDir, filepath.Join(t.TempDir(), "installer.desktop")); err != nil {
 		t.Fatalf("construct live: %v", err)
 	}
 	if person, err := account.HasPerson(etc); err != nil || person {
@@ -163,5 +155,74 @@ func TestAMachineInstalledOnUSBGetsNoLiveUser(t *testing.T) {
 		if _, err := os.Stat(p); err == nil {
 			t.Errorf("construct live wrote %s on an installed machine", p)
 		}
+	}
+}
+
+// factoryFreshEtc is an /etc with the account files a factory reset makes anew, or a stick boots
+// with: the image's users and groups alone.
+func factoryFreshEtc(t *testing.T) string {
+	t.Helper()
+	etc := t.TempDir()
+	for db, body := range map[string]string{
+		"passwd":  "root:x:0:0:root:/root:/bin/bash\n",
+		"shadow":  "root:!*:20000::::::\n",
+		"group":   "root:x:0:\nwheel:x:10:\ndocker:x:125:\nlpadmin:x:994:\n",
+		"gshadow": "root:!*::\nwheel:!*::\ndocker:!*::\nlpadmin:!*::\n",
+	} {
+		writeFile(t, filepath.Join(etc, db), []byte(body))
+	}
+	return etc
+}
+
+// A stick nobody is installed from boots into the live user, logged in at boot, without a password
+// to sudo, in a home of its own with GNOME's first-login setup done and the installer offered; the
+// ext4 test disk, a root not verified, gets the same live user but no installer. It runs as the
+// live user's uid, which its files are made: a runner's own uid is no other.
+func TestAStickGetsTheLiveUser(t *testing.T) {
+	for name, stick := range map[string]bool{"a stick": true, "the test disk": false} {
+		t.Run(name, func(t *testing.T) {
+			if !testns.As(t, account.Live.UID, account.Live.UID) {
+				return
+			}
+			sys := t.TempDir()
+			if stick {
+				writeFile(t, filepath.Join(sys, "block/dm-0/dm/name"), []byte("root\n"))
+			}
+			etc, varDir := factoryFreshEtc(t), t.TempDir()
+			entry := filepath.Join(t.TempDir(), "io.github.construct_linux.Installer.desktop")
+			writeFile(t, entry, []byte("[Desktop Entry]\n"))
+			if err := liveCmd(sys, etc, varDir, entry); err != nil {
+				t.Fatalf("construct live: %v", err)
+			}
+			read := func(path string) string {
+				b, _ := os.ReadFile(path)
+				return string(b)
+			}
+			if person, err := account.HasPerson(etc); err != nil || !person {
+				t.Errorf("no person in passwd: %v %v\n%s", person, err, read(filepath.Join(etc, "passwd")))
+			}
+			if !strings.Contains(read(filepath.Join(etc, "passwd")), "\nlive:x:1000:1000:Live session:/var/home/live:") {
+				t.Errorf("passwd has no live user:\n%s", read(filepath.Join(etc, "passwd")))
+			}
+			if !strings.Contains(read(filepath.Join(etc, "gdm/custom.conf")), "\nAutomaticLogin=live\n") {
+				t.Errorf("GDM does not log the live user in:\n%s", read(filepath.Join(etc, "gdm/custom.conf")))
+			}
+			if !strings.Contains(read(filepath.Join(etc, "sudoers.d/50-live")), "NOPASSWD") {
+				t.Errorf("the live user is asked a password to sudo: %q", read(filepath.Join(etc, "sudoers.d/50-live")))
+			}
+			home := filepath.Join(varDir, "home", account.Live.Name)
+			if info, err := os.Stat(home); err != nil || info.Mode().Perm() != 0o700 {
+				t.Errorf("the live user's home: %v %v", info, err)
+			}
+			if read(filepath.Join(home, ".config/gnome-initial-setup-done")) != "yes" {
+				t.Error("GNOME's first-login setup is not done")
+			}
+			for _, dir := range []string{".local/share/applications", ".config/autostart"} {
+				_, err := os.Stat(filepath.Join(home, dir, filepath.Base(entry)))
+				if offered := err == nil; offered != stick {
+					t.Errorf("%s: the installer offered = %v, want %v", dir, offered, stick)
+				}
+			}
+		})
 	}
 }

@@ -236,8 +236,8 @@ const factoryEtc = "/usr/share/factory/etc"
 // (construct-live.service, before GDM), and the installer; a development root (the ext4 test
 // disk) gets the live user too. An installed machine, on whatever disk, has its person, written
 // by construct install, or after a factory reset left it nobody, GNOME's Initial Setup makes one:
-// it never gets the live user.
-func liveCmd(sys, etc, varDir string) error {
+// it never gets the live user. entry is the installer's desktop entry (installerEntry).
+func liveCmd(sys, etc, varDir, entry string) error {
 	if update.Installed(sys) {
 		return nil
 	}
@@ -268,7 +268,7 @@ func liveCmd(sys, etc, varDir string) error {
 	if !stick {
 		return nil
 	}
-	return offerInstaller(home, installerEntry, account.Live.UID)
+	return offerInstaller(home, entry, account.Live.UID)
 }
 
 // clearKeyring gives the home a login keyring without a password, as GNOME Keyring keeps one in
