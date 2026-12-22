@@ -32,13 +32,16 @@ func TestChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(root, channelFile))
-	if !strings.Contains(string(b), "SYSUPDATE_COMPONENT=--component=stable\n") || currentChannel(root) != "stable" {
-		t.Errorf("following stable: %q", b)
+	if ch, err := currentChannel(root); !strings.Contains(string(b), "SYSUPDATE_COMPONENT=--component=stable\n") || ch != "stable" || err != nil {
+		t.Errorf("following stable: %q %v", b, err)
 	}
 	if err := channelCmd([]string{"testing"}, &out, root); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(root, channelFile)); !os.IsNotExist(err) || currentChannel(root) != "testing" {
+	if ch, err := currentChannel(root); err != nil || ch != "testing" {
+		t.Errorf("back to testing: %s %v", ch, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, channelFile)); !os.IsNotExist(err) {
 		t.Errorf("back to testing: %v", err)
 	}
 }

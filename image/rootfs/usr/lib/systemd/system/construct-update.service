@@ -1,9 +1,8 @@
-# Downloads the newest release of the channel the machine follows (testing, the default sysupdate
-# component, or the one construct channel wrote into /etc/construct/channel) and writes it into the
-# slot the machine did not boot, once systemd-pull has checked the channel's signature and every
-# file. It never reboots: the person is told
-# (construct-reboot-notice), and the next boot starts it - three times at most until it comes
-# up, then back to this one.
+# Downloads the newest release of the channel the machine follows (testing, or the one construct
+# channel wrote into /etc/construct/channel) and writes it into the slot the machine did not boot,
+# once systemd-pull has checked the channel's signature and every file. It never reboots: the
+# person is told (construct-reboot-notice), and the next boot starts it - three times at most until
+# it comes up, then back to this one.
 [Unit]
 Description=Update from where releases are published
 Wants=network-online.target
@@ -13,11 +12,13 @@ ConditionPathExists=/dev/mapper/var
 
 [Service]
 Type=oneshot
-# SYSUPDATE_COMPONENT: --component=<channel>, or unset for testing.
-EnvironmentFile=-/etc/construct/channel
+# The default component, made the followed channel's as before systemd-sysupdated starts
+# (systemd-sysupdated.service.d): GNOME Software's updates and these follow the one channel
+# construct reads, and a channel file it did not write stops both.
+ExecStartPre=/usr/bin/construct channel --link
 # An update that stopped half way - a refused kernel image after its slot was written, a lost
 # network - is never booted (it has no kernel image), but systemd-sysupdate will not write that
 # version again until it is vacuumed.
-ExecStartPre=-/usr/lib/systemd/systemd-sysupdate $SYSUPDATE_COMPONENT vacuum
-ExecStart=/usr/lib/systemd/systemd-sysupdate $SYSUPDATE_COMPONENT update
+ExecStartPre=-/usr/lib/systemd/systemd-sysupdate vacuum
+ExecStart=/usr/lib/systemd/systemd-sysupdate update
 ExecStartPost=/usr/bin/construct pending --mark /run/construct/reboot-required

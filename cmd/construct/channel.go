@@ -4,23 +4,30 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/Construct-Linux/os/internal/fsx"
 	"github.com/Construct-Linux/os/internal/update"
 )
 
 // A machine follows a channel: testing, the default sysupdate component (usr/lib/sysupdate.d), or
-// another the image has transfers for (usr/lib/sysupdate.<channel>.d, cmd/image transfers.go).
-// construct-update.service reads which from channelFile: systemd-sysupdate's --component, or
-// nothing for testing. GNOME Software reads none of it: it updates through systemd-sysupdated's
-// host target, the default component, which linkDefault makes the followed channel's.
+// another the image has transfers for (usr/lib/sysupdate.<channel>.d, cmd/image transfers.go),
+// named in channelFile. Only construct reads the file: both updaters - construct-update.service,
+// and GNOME Software through systemd-sysupdated's host target - read the default component, which
+// linkDefault makes the followed channel's before each starts.
 
 const channelFile = "etc/construct/channel"
+
+// channelLine is how channelFile names the channel, the one line construct channel writes, in the
+// form machines that follow stable already keep in their /etc.
+const channelLine = "SYSUPDATE_COMPONENT=--component="
 
 // channelCmd prints the channel the machine follows and those it could, or, given one, follows it
 // from the next check on.
@@ -33,7 +40,11 @@ func channelCmd(args []string, w io.Writer, root string) error {
 		return err
 	}
 	if len(args) == 0 {
-		fmt.Fprintf(w, "%s (of %s)\n", currentChannel(root), strings.Join(available, ", "))
+		ch, err := currentChannel(root)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "%s (of %s)\n", ch, strings.Join(available, ", "))
 		return nil
 	}
 	ch := args[0]
@@ -50,10 +61,8 @@ func channelCmd(args []string, w io.Writer, root string) error {
 			return err
 		}
 	} else {
-		// construct-update.service reads it at every check: one cut short by a power cut would
-		// have the machine follow the default channel without a word.
-		body := "# Written by construct channel: the channel construct-update.service follows.\n" +
-			"SYSUPDATE_COMPONENT=--component=" + ch + "\n"
+		// Read before every check: one cut short by a power cut would stop the machine's updates.
+		body := "# Written by construct channel: the channel this machine's updates follow.\n" + channelLine + ch + "\n"
 		if err := fsx.WriteFile(file, []byte(body), 0o644); err != nil {
 			return err
 		}
@@ -80,18 +89,30 @@ func channelsOf(root string) ([]string, error) {
 	return chs, nil
 }
 
-// currentChannel is the channel channelFile names, the default without it.
-func currentChannel(root string) string {
-	b, err := os.ReadFile(filepath.Join(root, channelFile))
-	if err != nil {
-		return update.DefaultChannel
+// currentChannel is the channel channelFile names, the default without it. A file construct
+// channel did not write - a value in quotes, a second line, another setting - is refused, not read
+// as one channel or another.
+func currentChannel(root string) (string, error) {
+	file := filepath.Join(root, channelFile)
+	b, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return update.DefaultChannel, nil
 	}
+	if err != nil {
+		return "", err
+	}
+	var named []string
 	for _, line := range strings.Split(string(b), "\n") {
-		if v, ok := strings.CutPrefix(line, "SYSUPDATE_COMPONENT=--component="); ok && v != "" {
-			return v
+		if line != "" && !strings.HasPrefix(line, "#") {
+			named = append(named, line)
 		}
 	}
-	return update.DefaultChannel
+	if len(named) == 1 {
+		if ch, ok := strings.CutPrefix(named[0], channelLine); ok && ch != "" {
+			return ch, nil
+		}
+	}
+	return "", fmt.Errorf("%s is not as construct channel writes it: sudo construct channel <channel> writes it again", file)
 }
 
 // linkedDefault is where linkDefault puts the default component's transfers: /run's sysupdate.d,
@@ -106,9 +127,24 @@ var sysupdateDirs = []string{"etc", "run", "usr/local/lib", "usr/lib"}
 // linkDefault makes the default component - systemd-sysupdated's host target, which GNOME Software
 // updates through and downloads for by itself - the followed channel's transfers: in linkedDefault,
 // a link to each of the channel's, the one systemd-sysupdate reads for it, and one to /dev/null,
-// a mask, for each of the image's own the channel has not. systemd-sysupdated's drop-in runs it
-// before each start (construct channel --link), for the release booted.
+// a mask, for each of the image's own the channel has not. systemd-sysupdated's drop-in and
+// construct-update.service run it before each start (construct channel --link), for the release
+// booted.
 func linkDefault(root string) error {
+	at := filepath.Join(root, linkedDefault)
+	if err := os.MkdirAll(at, 0o755); err != nil {
+		return err
+	}
+	// systemd-sysupdated's start and construct-update.service's can link at the same moment: one
+	// at a time, the channel read and linked, or each removes the other's half-made link.
+	d, err := os.Open(at)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if err := unix.Flock(int(d.Fd()), unix.LOCK_EX); err != nil {
+		return err
+	}
 	links := map[string]string{}
 	for _, dir := range []string{"usr/local/lib", "usr/lib"} {
 		own, err := filepath.Glob(filepath.Join(root, dir, "sysupdate.d", "*.transfer"))
@@ -119,9 +155,13 @@ func linkDefault(root string) error {
 			links[filepath.Base(f)] = "/dev/null"
 		}
 	}
+	ch, err := currentChannel(root)
+	if err != nil {
+		return err
+	}
 	// The channel's from the last-ranked directory up: a name an earlier one has is the one read.
 	for i := len(sysupdateDirs) - 1; i >= 0; i-- {
-		dir := filepath.Join(sysupdateDirs[i], "sysupdate."+currentChannel(root)+".d")
+		dir := filepath.Join(sysupdateDirs[i], "sysupdate."+ch+".d")
 		files, err := filepath.Glob(filepath.Join(root, dir, "*.transfer"))
 		if err != nil {
 			return err
@@ -129,10 +169,6 @@ func linkDefault(root string) error {
 		for _, f := range files {
 			links[filepath.Base(f)] = "/" + filepath.Join(dir, filepath.Base(f))
 		}
-	}
-	at := filepath.Join(root, linkedDefault)
-	if err := os.MkdirAll(at, 0o755); err != nil {
-		return err
 	}
 	// Each link replaced whole: a systemd-sysupdate reading the directory meanwhile finds each
 	// transfer the old channel's or the new one's, never none.
