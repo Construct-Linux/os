@@ -24,7 +24,8 @@ type securityKey struct {
 // securityKeysFrom pairs the keys named on the command line with their PINs, one a line of
 // pinFile in the same order - a file, or - for the lines in after the password, which is how the
 // graphical installer gives them through pkexec - so no PIN is an argument another process could
-// read.
+// read. From standard input it reads a line a key and no more: what follows is the next answer,
+// the computer's name at a terminal.
 func securityKeysFrom(devices []string, pinFile string, in *bufio.Reader) ([]securityKey, error) {
 	if len(devices) == 0 {
 		if pinFile != "" {
@@ -35,22 +36,31 @@ func securityKeysFrom(devices []string, pinFile string, in *bufio.Reader) ([]sec
 	if pinFile == "" {
 		return nil, fmt.Errorf("--security-key needs --key-pin-file: its PIN, one a line")
 	}
-	var r io.Reader = in
-	if pinFile != "-" {
+	var pins []string
+	if pinFile == "-" {
+		for range devices {
+			pin, err := readSecret(in)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return nil, err
+			}
+			pins = append(pins, pin)
+		}
+	} else {
 		f, err := os.Open(pinFile)
 		if err != nil {
 			return nil, err
 		}
 		defer f.Close()
-		r = f
-	}
-	var pins []string
-	sc := bufio.NewScanner(r)
-	for sc.Scan() {
-		pins = append(pins, strings.TrimRight(sc.Text(), "\r"))
-	}
-	if err := sc.Err(); err != nil {
-		return nil, err
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			pins = append(pins, strings.TrimRight(sc.Text(), "\r"))
+		}
+		if err := sc.Err(); err != nil {
+			return nil, err
+		}
 	}
 	if len(pins) != len(devices) {
 		return nil, fmt.Errorf("%d security keys and %d PINs", len(devices), len(pins))
