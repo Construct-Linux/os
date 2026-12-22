@@ -37,6 +37,7 @@ const usage = `usage:
   construct install    [--disk DEV] [--yes] [--locale LANG] [--keyboard LAYOUT] [--hostname NAME]
                    [--user NAME --real-name NAME --password-file FILE|-]
                    [--security-key DEV ... --key-pin-file FILE] [--json]
+                   | --check [--user NAME] [--real-name NAME] [--hostname NAME]
   construct disks      [--json]
   construct boot-check
   construct pending    [--mark FILE]
@@ -186,8 +187,12 @@ func installCmd(ctx context.Context, args []string, in io.Reader, out io.Writer)
 	fl.Var(&keyDevices, "security-key", "a FIDO2 key's hidraw node that opens the disk too, with its PIN and a touch; twice for a backup key")
 	keyPINFile := fl.String("key-pin-file", "", "the security keys' PINs, one a line in --security-key's order: a file, or - for the lines after the password on standard input (pkexec passes no other descriptor)")
 	jsonOut := fl.Bool("json", false, "tell what is done as JSON lines on standard output, progress included: what the graphical installer reads")
+	check := fl.Bool("check", false, "install nothing: say as JSON {login, hostname, refused} what install refuses of --user, --real-name and --hostname, the login it suggests for --real-name and the computer's name it sets - what the graphical installer's form shows")
 	if err := fl.Parse(args); err != nil {
 		return err
+	}
+	if *check {
+		return installCheck(out, *user, *realName, *hostname)
 	}
 	log, progress := journal(), func(string, int64, int64) {}
 	if *jsonOut {

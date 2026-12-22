@@ -22,9 +22,6 @@ _ = gettext.translation("construct-installer", fallback=True).gettext
 
 APP_ID = "io.github.construct_linux.Installer"
 CLI = "/usr/bin/construct"
-# construct install's: one DNS label (cmd/construct hostname.go).
-DEFAULT_HOSTNAME = "construct"
-HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 
 # The step construct install says it is at, by its records' "step" (internal/update's Steps), as
 # the person reads it, and how far along that is. The records' words are the journal's. At "key"
@@ -79,11 +76,6 @@ def human_size(n):
         if n < 1000 or unit == "TB":
             return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
         n /= 1000
-
-
-def suggest_login(name):
-    first = name.strip().split(" ")[0].lower() if name.strip() else ""
-    return re.sub(r"[^a-z0-9_-]", "", first)
 
 
 class Installer(Adw.ApplicationWindow):
@@ -212,6 +204,25 @@ class Installer(Adw.ApplicationWindow):
         box = self.scrolled(self.form(group, next_button))
         return self.page(_("Disk"), box, "disk")
 
+    # What construct install refuses of the form, the login it suggests for the full name and the
+    # computer's name it sets (construct install --check): asked again only when what it checks
+    # changed.
+    def check(self, real_name="", login="", hostname=""):
+        asked = (real_name, login, hostname)
+        if getattr(self, "checked", (None, None))[0] != asked:
+            said = {"login": "", "hostname": "", "refused": {"": _("The installer could not check this form.")}}
+            try:
+                proc = Gio.Subprocess.new([CLI, "install", "--check", "--real-name", real_name, "--user", login,
+                                           "--hostname", hostname],
+                                          Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE)
+                _ok, out, _err = proc.communicate_utf8(None, None)
+                if proc.get_successful():
+                    said = json.loads(out)
+            except (GLib.Error, ValueError):
+                pass
+            self.checked = (asked, said)
+        return self.checked[1]
+
     def person_page(self):
         group = Adw.PreferencesGroup(title=_("Who uses this computer"),
                                      description=_("Your password unlocks your session and lets you change the system."))
@@ -221,7 +232,7 @@ class Installer(Adw.ApplicationWindow):
         self.again = Adw.PasswordEntryRow(title=_("Password again"))
         # The machine's name, as the network and Settings' About show it: construct's default, kept
         # unless changed.
-        self.hostname = Adw.EntryRow(title=_("Computer name"), text=DEFAULT_HOSTNAME)
+        self.hostname = Adw.EntryRow(title=_("Computer name"), text=self.check()["hostname"])
         self.name.connect("changed", self.on_name)
         self.login.connect("changed", lambda *args: setattr(self, "login_edited", self.login.has_focus()))
         for row in (self.name, self.login, self.password, self.again, self.hostname):
@@ -232,23 +243,23 @@ class Installer(Adw.ApplicationWindow):
         self.person_hint = Gtk.Label(css_classes=["dim-label"], wrap=True)
         return self.page(_("You"), self.scrolled(self.form(group, self.person_hint, self.person_next)), "person")
 
+    def checked_person(self):
+        return self.check(self.name.get_text().strip(), self.login.get_text(), self.hostname.get_text())
+
     def on_name(self, *args):
         if not self.login_edited:
-            self.login.set_text(suggest_login(self.name.get_text()))
+            self.login.set_text(self.checked_person()["login"])
 
+    # The first thing to fix, in the form's order: what construct install refuses, and the password
+    # this page asks twice.
     def check_person(self, *args):
-        hint = ""
-        # What construct install refuses in a full name: passwd's separators (account.ValidRealName).
-        if re.search(r"[:,\x00-\x1f\x7f-\x9f]", self.name.get_text()):
-            hint = _("A full name has no colon or comma.")
-        elif not re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}", self.login.get_text()):
-            hint = _("A login name is lowercase letters, digits, - and _, starting with a letter.")
-        elif not self.password.get_text():
-            hint = _("Choose a password.")
-        elif self.password.get_text() != self.again.get_text():
-            hint = _("The passwords do not match.")
-        elif not HOSTNAME.fullmatch(self.hostname.get_text().strip().lower()):
-            hint = _("A computer name is letters, digits and -, up to 63, not starting or ending with -.")
+        refused = self.checked_person()["refused"]
+        password = self.password.get_text()
+        hints = [refused.get("real_name"), refused.get("user"),
+                 "" if password else _("Choose a password."),
+                 "" if password == self.again.get_text() else _("The passwords do not match."),
+                 refused.get("hostname"), refused.get("")]
+        hint = next((h for h in hints if h), "")
         self.person_hint.set_text(hint)
         self.person_next.set_sensitive(hint == "" and self.name.get_text().strip() != "")
 
