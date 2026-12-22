@@ -39,7 +39,10 @@ func TestSecurityFindings(t *testing.T) {
 		{"vulnerability": {"id": "CVE-3", "severity": "Medium", "fix": {"versions": ["2"]}}, "artifact": {"name": "zlib", "version": "1"}},
 		{"vulnerability": {"id": "CVE-4", "severity": "High", "fix": {"versions": []}}, "artifact": {"name": "glibc", "version": "2.44"}},
 		{"vulnerability": {"id": "CVE-5", "severity": "High", "fix": {"versions": ["7.2.9"]}}, "artifact": {"name": "linux-kernel", "version": "7.2.8"}},
-		{"vulnerability": {"id": "CVE-6", "severity": "High", "fix": {"versions": ["51.1"]}}, "artifact": {"name": "gnome-shell", "version": "51.0"}}
+		{"vulnerability": {"id": "CVE-6", "severity": "High", "fix": {"versions": ["51.1"]}}, "artifact": {"name": "gnome-shell", "version": "51.0"}},
+		{"vulnerability": {"id": "CVE-11", "severity": "High", "fix": {"versions": ["2.15"]}}, "artifact": {"name": "libxml2", "version": "2.14"}},
+		{"vulnerability": {"id": "CVE-10", "severity": "High", "fix": {"versions": ["2.15"]}}, "artifact": {"name": "libxml2", "version": "2.14"}},
+		{"vulnerability": {"id": "CVE-12", "severity": "High", "fix": {"versions": ["2.15"]}, "epss": [{"epss": 0.1}]}, "artifact": {"name": "libxml2", "version": "2.14"}}
 	], "ignoredMatches": [
 		{"vulnerability": {"id": "CVE-7", "severity": "High", "fix": {"versions": []}}, "artifact": {"name": "curl", "version": "8"}, "appliedIgnoreRules": [{"fix-state": "unknown"}]},
 		{"vulnerability": {"id": "GHSA-8", "severity": "High", "fix": {"versions": ["9.0.21"]}}, "artifact": {"name": "Pkcs", "version": "9.0.5"}, "appliedIgnoreRules": [{"vulnerability": "GHSA-8", "reason": "only its vendor rebuilds it"}]}
@@ -51,8 +54,12 @@ func TestSecurityFindings(t *testing.T) {
 	for _, f := range fs {
 		by[f.key] = f
 	}
-	if len(fs) != 4 {
-		t.Fatalf("%d findings, want openssl, the kernel, gnome-shell and the kept Pkcs (a Medium and an unfixed High are none): %+v", len(fs), fs)
+	if len(fs) != 5 {
+		t.Fatalf("%d findings, want openssl, libxml2, the kernel, gnome-shell and the kept Pkcs (a Medium and an unfixed High are none): %+v", len(fs), fs)
+	}
+	// Of one severity, the likeliest exploited first, then by name.
+	if b := by["security:libxml2"].body; !strings.Contains(b, "| CVE-12 | High | 2.15 | 10.00% |\n| CVE-10 | High | 2.15 |  |\n| CVE-11 |") {
+		t.Errorf("libxml2's body:\n%s", b)
 	}
 	if k := by["security:Pkcs"]; !strings.Contains(k.body, "only its vendor rebuilds it") || !strings.Contains(k.body, "Drop the rule") {
 		t.Errorf("the kept one's body:\n%s", k.body)
@@ -204,6 +211,7 @@ func TestGnomeCheck(t *testing.T) {
 		want     string
 	}{
 		{"point releases and the next major's previews", []string{"50.5", "51.0", "51.1", "51.2", "52.alpha", "52.beta", "52.rc", "52.rc.1"}, ""},
+		{"the next major's previews alone", []string{"52.alpha"}, ""},
 		{"a new major", []string{"51.2", "52.alpha", "52.0", "52.1"}, "update: GNOME 51 -> 52"},
 	} {
 		src := serve(t, map[string]string{"/cache.json": gnomeCache(c.versions...)})
@@ -219,6 +227,18 @@ func TestGnomeCheck(t *testing.T) {
 		case c.want != "":
 			labelled(t, c.name, fs[0].labels, "update", "area:desktop")
 		}
+	}
+}
+
+// Of cache.json, the check reads its format and its files, and nothing after them.
+func TestGnomeCheckReadsTheFiles(t *testing.T) {
+	recipes := t.TempDir()
+	if err := os.WriteFile(filepath.Join(recipes, "gnome-shell.yaml"), []byte("package:\n  name: gnome-shell\n  version: \"51.0\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := serve(t, map[string]string{"/cache.json": `[4, {"gnome-shell": {"52.0": {}}}]`}).gnomeCheck(recipes).find(t.Context())
+	if err != nil || len(fs) != 1 || fs[0].title != "update: GNOME 51 -> 52" {
+		t.Errorf("%+v, %v", fs, err)
 	}
 }
 

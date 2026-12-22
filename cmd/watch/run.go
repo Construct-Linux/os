@@ -112,10 +112,10 @@ func byKey(issues []Issue) (open, closed map[string]Issue) {
 		}
 		if i.Open {
 			// Two open issues of one key are a person's doing; the older is the one kept current.
-			if cur, ok := open[key]; !ok || i.Number < cur.Number {
+			if cur, ok := open[key]; !ok || i.Number < cur.Number { //nomutant:conditionals-boundary an issue number is one issue's: no two are equal
 				open[key] = i
 			}
-		} else if cur, ok := closed[key]; !ok || i.Number > cur.Number {
+		} else if cur, ok := closed[key]; !ok || i.Number > cur.Number { //nomutant:conditionals-boundary an issue number is one issue's: no two are equal
 			closed[key] = i
 		}
 	}

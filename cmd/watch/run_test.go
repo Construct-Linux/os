@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -76,19 +78,55 @@ func TestMarkersFiledBefore(t *testing.T) {
 	}
 }
 
-// A finding that changed updates its open issue, keeping the labels a person added.
+// A finding that changed updates its open issue, keeping the labels a person added; one whose
+// body alone changed is updated too.
 func TestReconcileUpdates(t *testing.T) {
-	gh := &fakeGitHub{issues: []Issue{{Number: 7, Title: "old title", Open: true,
-		Body: "old\n\n<!-- watch:security:openssl -->\n", Labels: []string{"security", "agent-ready"}}}}
-	if err := reconcile(t.Context(), gh, []check{found("security", openssl)}, io.Discard); err != nil {
+	glibc := finding{key: "security:glibc", title: "security: glibc 2.44 - 1 fixable (High)", labels: []string{"security"}, body: "two High"}
+	gh := &fakeGitHub{issues: []Issue{
+		{Number: 7, Title: "old title", Open: true, Body: "old\n\n<!-- watch:security:openssl -->\n", Labels: []string{"security", "agent-ready"}},
+		{Number: 8, Title: glibc.title, Open: true, Body: "one High\n\n<!-- watch:security:glibc -->\n", Labels: glibc.labels},
+	}}
+	if err := reconcile(t.Context(), gh, []check{found("security", openssl, glibc)}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	i := gh.issues[0]
-	if len(gh.issues) != 1 || i.Title != openssl.title || !strings.HasPrefix(i.Body, "one High") {
+	if len(gh.issues) != 2 || i.Title != openssl.title || !strings.HasPrefix(i.Body, "one High") {
 		t.Fatalf("not updated: %+v", gh.issues)
 	}
 	if got := strings.Join(i.Labels, ","); got != "security,agent-ready,severity:high,area:packages" {
 		t.Errorf("labels %s", got)
+	}
+	if b := gh.issues[1].Body; !strings.HasPrefix(b, "two High") {
+		t.Errorf("the body alone changed, and the issue says %q", b)
+	}
+}
+
+// Of two open issues of one key the older is kept current, and of a key's closed issues the
+// newest says whether a person closed it as not planned.
+func TestReconcileTwoIssuesOfOneKey(t *testing.T) {
+	kernel := finding{key: "kernel", title: "update: kernel 7.2 -> 7.3", body: "newer"}
+	microcode := finding{key: "microcode", title: "security: Intel microcode", body: "newer"}
+	gh := &fakeGitHub{issues: []Issue{
+		{Number: 3, Open: true, Body: "old\n\n<!-- watch:security:openssl -->\n"},
+		{Number: 5, Open: true, Body: "old\n\n<!-- watch:security:openssl -->\n"},
+		{Number: 1, Body: "<!-- watch:kernel -->"},
+		{Number: 2, Body: "<!-- watch:kernel -->", NotPlanned: true},
+		{Number: 4, Body: "<!-- watch:microcode -->", NotPlanned: true},
+		{Number: 6, Body: "<!-- watch:microcode -->"},
+	}}
+	checks := []check{found("security", openssl), found("kernel", kernel), found("microcode", microcode)}
+	if err := reconcile(t.Context(), gh, checks, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if gh.issue(3).Title != openssl.title || gh.issue(5).Title != "" {
+		t.Errorf("updated %+v and %+v, want #3 alone", *gh.issue(3), *gh.issue(5))
+	}
+	var opened []string
+	for _, i := range gh.issues[6:] {
+		opened = append(opened, i.Title)
+	}
+	if len(opened) != 1 || opened[0] != microcode.title {
+		t.Errorf("opened %q, want the microcode's alone: its newest close was no person's not planned", opened)
 	}
 }
 
@@ -159,6 +197,83 @@ func TestReconcileDryRun(t *testing.T) {
 	for _, want := range []string{`would open "security: openssl`, "would close #1"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in\n%s", want, out.String())
+		}
+	}
+}
+
+// A run writes to the repository only when the environment names it and its token; a dry run
+// needs neither.
+func TestRepositoryFromEnv(t *testing.T) {
+	for _, c := range []struct {
+		repo, token string
+		ok          bool
+	}{{"o/r", "tok", true}, {"o/r", "", false}, {"", "tok", false}} {
+		t.Setenv("GITHUB_REPOSITORY", c.repo)
+		t.Setenv("GITHUB_TOKEN", c.token)
+		if _, err := repository(false, io.Discard); (err == nil) != c.ok {
+			t.Errorf("GITHUB_REPOSITORY=%q GITHUB_TOKEN=%q: %v", c.repo, c.token, err)
+		}
+		if _, err := repository(true, io.Discard); err != nil {
+			t.Errorf("a dry run, GITHUB_REPOSITORY=%q GITHUB_TOKEN=%q: %v", c.repo, c.token, err)
+		}
+	}
+}
+
+// watch run reads the pins from the checkout's build/ and, given Grype's report, files its
+// findings first; without one it leaves the security issues as they are. The context is cancelled
+// so that no upstream is asked: each of those checks fails, and leaves its issues.
+func TestRunCmd(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("GITHUB_REPOSITORY", "")
+	t.Setenv("GITHUB_TOKEN", "")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := runCmd(ctx, []string{"-dry-run"}, io.Discard); err == nil {
+		t.Error("no build/versions.env was no error")
+	}
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("build/versions.env", "KERNEL_VERSION=7.2.8\n")
+	if err := runCmd(ctx, []string{"-dry-run"}, io.Discard); err == nil {
+		t.Error("no build/host.env was no error")
+	}
+	write("build/host.env", "GO_VERSION=1.27.3\n")
+	if err := runCmd(ctx, nil, io.Discard); err == nil {
+		t.Error("a run with no repository to write was no error")
+	}
+	if err := runCmd(ctx, []string{"-no-such-flag"}, io.Discard); err == nil {
+		t.Error("an unknown flag was no error")
+	}
+	for _, root := range []string{"image", "image/initrd", "build/tools"} {
+		write(root+"/apko.lock.yaml", "contents:\n  packages:\n    # Wolfi's: as pinned, or at Wolfi's newest with task lock -- -all.\n    - zlib=1.3.1-r0\n")
+	}
+	write("grype.json", `{"matches": [{"vulnerability": {"id": "CVE-2", "severity": "High", "fix": {"versions": ["1.3.2-r0"]}}, "artifact": {"name": "zlib", "version": "1.3.1-r0"}}]}`)
+	for _, c := range []struct {
+		args     []string
+		want     string
+		security bool
+	}{
+		{[]string{"-dry-run", "-grype", "grype.json", "-release", "v20261220.1"}, `would open "security: zlib 1.3.1-r0 - 1 fixable (High)"`, true},
+		{[]string{"-dry-run"}, "security: no Grype report given", false},
+	} {
+		var out strings.Builder
+		err := runCmd(ctx, c.args, &out)
+		if err == nil || !strings.Contains(err.Error(), "kernel") {
+			t.Errorf("%q: the kernel's check, its upstream not asked: %v", c.args, err)
+		}
+		said := out.String()
+		if !strings.Contains(said, c.want) || strings.Contains(said, "v20261220.1's SBOM") != c.security {
+			t.Errorf("%q said:\n%s", c.args, said)
+		}
+		if err != nil && strings.Contains(err.Error(), "security") {
+			t.Errorf("%q: %v", c.args, err)
 		}
 	}
 }

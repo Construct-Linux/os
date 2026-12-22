@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -126,5 +127,31 @@ func TestForksCheckUpstreamDown(t *testing.T) {
 	_, err := src.forksCheck(forkRecipes(t)).find(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "Vitals") {
 		t.Errorf("Vitals unanswered: %v", err)
+	}
+}
+
+// An issue lists the newest of upstream's commits, as many as listed, and points at the compare
+// for the rest.
+func TestForksCheckListsTheNewest(t *testing.T) {
+	var commits []string
+	for n := range listed + 1 {
+		commits = append(commits, commit(fmt.Sprintf("%07d%033d", n, 0), "2026-10-12", fmt.Sprintf("change %d", n), "a"))
+	}
+	src := serve(t, map[string]string{
+		"/repos/Construct-Linux/Vitals": `{"parent": {"full_name": "corecoding/Vitals", "default_branch": "main"}}`,
+		"/repos/Construct-Linux/Vitals/compare/f78845bf89b14272ceec46da4d5b370aa9bfee76...corecoding:main": `{"ahead_by": 51, "commits": [` + strings.Join(commits, ", ") + `]}`,
+	})
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "gnome-shell-extension-vitals.yaml"), []byte(vitalsRecipe), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := src.forksCheck(dir).find(t.Context())
+	if err != nil || len(fs) != 1 {
+		t.Fatalf("%+v, %v", fs, err)
+	}
+	b := fs[0].body
+	if strings.Count(b, "| 2026-10-12 |") != listed || strings.Contains(b, "| change 0 |") || !strings.Contains(b, fmt.Sprintf("| change %d |", listed)) ||
+		!strings.Contains(b, "... and the rest, at the compare") {
+		t.Errorf("the body:\n%s", b)
 	}
 }

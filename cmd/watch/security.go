@@ -75,9 +75,9 @@ func securityFindings(r grype.Report, release string, ours map[string]bool) []fi
 				return a
 			}
 			if a, b := ms[i].EPSS(), ms[j].EPSS(); a != b {
-				return a > b
+				return a > b //nomutant:conditionals-boundary the two differ, as the line above asked
 			}
-			return ms[i].Vulnerability.ID < ms[j].Vulnerability.ID
+			return ms[i].Vulnerability.ID < ms[j].Vulnerability.ID //nomutant:conditionals-boundary a package's vulnerabilities are one per ID, so no two IDs are equal
 		})
 		severity := ms[0].Vulnerability.Severity
 		var versions []string

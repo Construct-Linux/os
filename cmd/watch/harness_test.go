@@ -87,8 +87,12 @@ func TestHarnessLeavesWhatDidNotRun(t *testing.T) {
 		{Name: "journal errors", Status: harness.Pass},
 		{Name: "journal errors", Status: harness.Fail, Detail: "2 in journal-errors.txt"},
 	}}
-	if err := fileHarness(t.Context(), gh, []harnessRun{usb}, onBuilder("dddd444"), io.Discard); err != nil {
+	var out strings.Builder
+	if err := fileHarness(t.Context(), gh, []harnessRun{usb}, onBuilder("dddd444"), &out); err != nil {
 		t.Fatal(err)
+	}
+	if out.String() != "test:usb: 1 of 4 checks failed\n" {
+		t.Errorf("said %q", out.String())
 	}
 	for _, i := range gh.issues {
 		if !i.Open || (i.Number != 4 && len(gh.comments[i.Number]) > 0) {
@@ -131,8 +135,12 @@ func TestHarnessAfterClose(t *testing.T) {
 func TestHarnessStoppedBeforeItsReport(t *testing.T) {
 	gh := &fakeGitHub{}
 	stopped := harnessRun{task: "test:usb", dir: "_output/test", output: "task: Failed to run task \"usb\": exit status 1\n"}
-	if err := fileHarness(t.Context(), gh, []harnessRun{stopped}, onBuilder("eeee555"), io.Discard); err != nil {
+	var out strings.Builder
+	if err := fileHarness(t.Context(), gh, []harnessRun{stopped}, onBuilder("eeee555"), &out); err != nil {
 		t.Fatal(err)
+	}
+	if out.String() != "test:usb: stopped before its report\n" {
+		t.Errorf("said %q", out.String())
 	}
 	if len(gh.issues) != 1 || !strings.Contains(gh.issues[0].Title, "test:usb") || !strings.Contains(gh.issues[0].Body, `Failed to run task "usb"`) {
 		t.Fatalf("opened %+v", gh.issues)
@@ -148,8 +156,20 @@ func TestHarnessStoppedBeforeItsReport(t *testing.T) {
 
 // More fresh failures at once than maxNewIssues open one issue for the task, listing them, while
 // a failing check that has its issue is commented on; once fewer fail, each opens its own and the
-// task's closes.
+// task's closes. maxNewIssues of them still open one each.
 func TestHarnessTooManyFailuresOpenOne(t *testing.T) {
+	var most []harness.Check
+	for n := range maxNewIssues {
+		most = append(most, harness.Check{Name: fmt.Sprintf("lf: rule %d", n), Status: harness.Fail, Detail: "differs"})
+	}
+	each := &fakeGitHub{}
+	if err := fileHarness(t.Context(), each, []harnessRun{{task: "test:usb", dir: "_output/test", checks: most}}, onBuilder("1111aaa"), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if len(each.issues) != maxNewIssues {
+		t.Fatalf("%d fresh failures opened %+v", maxNewIssues, each.issues)
+	}
+
 	gh := &fakeGitHub{issues: []Issue{{Number: 1, Open: true, Body: "failed\n\n" + marker(verdictKey("test:usb", "shell")) + "\n"}}}
 	checks := []harness.Check{{Name: "shell", Status: harness.Fail, Detail: "Eval never answered"}}
 	for n := range maxNewIssues + 1 {

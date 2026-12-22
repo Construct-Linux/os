@@ -201,18 +201,15 @@ func (s sources) gnomeCheck(recipes string) check {
 			if err := json.Unmarshal(cache[1], &files); err != nil {
 				return nil, fmt.Errorf("gnome-shell's cache.json: %w", err)
 			}
-			newest, newestVersion := ours, ""
+			// Compare holds any version newer than none.
+			newestVersion := ""
 			for v := range files["gnome-shell"] {
-				sm := gnomeStable.FindStringSubmatch(v)
-				if sm == nil {
-					continue
-				}
-				major, _ := strconv.Atoi(sm[1])
-				if major > newest || (major == newest && newestVersion != "" && update.Compare(v, newestVersion) > 0) {
-					newest, newestVersion = major, v
+				if gnomeStable.MatchString(v) && update.Compare(v, newestVersion) > 0 { //nomutant:conditionals-boundary distinct versions Compare holds equal are taken in the map's order either way
+					newestVersion = v
 				}
 			}
-			if newestVersion == "" {
+			newest, _ := strconv.Atoi(strings.SplitN(newestVersion, ".", 2)[0])
+			if newest <= ours {
 				return nil, nil
 			}
 			body := fmt.Sprintf("recipes/gnome-shell.yaml builds GNOME %d (gnome-shell %s); GNOME %d is out (gnome-shell %s).\n\n"+
