@@ -137,3 +137,39 @@ func (r repo) patchIDs(ctx context.Context, rng string) (map[string]string, erro
 	}
 	return ids, nil
 }
+
+// pushOwn pushes commit to remote's branch, replacing what is there only when it is the pusher's
+// own: no branch yet, or a tip committed as this checkout commits, which is what propose pushed
+// before - the workflow commits as construct-forks. A tip of anyone else's is a person's work,
+// and refuses the push; so does one pushed between the look and the push, by the lease.
+func (r repo) pushOwn(ctx context.Context, remote, commit, branch string) error {
+	ref := "refs/heads/" + branch
+	tip, err := r.git(ctx, "ls-remote", remote, ref)
+	if err != nil {
+		return err
+	}
+	expect := ""
+	if f := strings.Fields(tip); len(f) > 0 {
+		expect = f[0]
+		if _, err := r.git(ctx, "fetch", "-q", remote, ref); err != nil {
+			return err
+		}
+		who, err := r.git(ctx, "log", "-1", "--format=%ce", expect)
+		if err != nil {
+			return err
+		}
+		// git var, not user.email: GIT_COMMITTER_EMAIL, when set, is who sync and pin committed as.
+		ident, err := r.git(ctx, "var", "GIT_COMMITTER_IDENT")
+		if err != nil {
+			return fmt.Errorf("no committer to know its own commits by: %w", err)
+		}
+		_, me, _ := strings.Cut(ident, "<")
+		me, _, _ = strings.Cut(me, ">")
+		if who != me {
+			return fmt.Errorf("%s's %s is at %s, committed by %s: left as it is; delete the branch, or merge or close its pull request, for the next run to propose again",
+				remote, branch, short(expect), who)
+		}
+	}
+	_, err = r.git(ctx, "push", "-q", "--force-with-lease="+ref+":"+expect, remote, commit+":"+ref)
+	return err
+}

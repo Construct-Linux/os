@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -47,15 +48,18 @@ func proposeCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// A fork whose branch a person holds is theirs this week; the others are proposed.
+	var errs []error
 	for _, o := range results {
 		if o.Result != "merged" {
 			continue
 		}
 		if err := propose(ctx, w, repo{top}, rel, o, out); err != nil {
-			return fmt.Errorf("%s: %w", o.Fork, err)
+			fmt.Fprintf(out, "%s: %v\n", o.Fork, err)
+			errs = append(errs, fmt.Errorf("%s: %w", o.Fork, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // propose pushes o's merge to its fork's upstream-merge, and pins it in a worktree of checkout's
@@ -63,7 +67,7 @@ func proposeCmd(ctx context.Context, args []string, out io.Writer) error {
 // checkout stays as it was: a person may run this from theirs.
 func propose(ctx context.Context, w where, checkout repo, rel string, o outcome, out io.Writer) error {
 	fork := repo{filepath.Join(w.forks, o.Fork)}
-	if _, err := fork.git(ctx, "push", "-q", "-f", "origin", o.Commit+":refs/heads/upstream-merge"); err != nil {
+	if err := fork.pushOwn(ctx, "origin", o.Commit, "upstream-merge"); err != nil {
 		return err
 	}
 	wt, err := os.MkdirTemp("", "fork-propose-")
@@ -94,7 +98,7 @@ func propose(ctx context.Context, w where, checkout repo, rel string, o outcome,
 		return err
 	}
 	branch := "fork/" + o.Fork
-	if _, err := tree.git(ctx, "push", "-q", "-f", "origin", "HEAD:refs/heads/"+branch); err != nil {
+	if err := tree.pushOwn(ctx, "origin", "HEAD", branch); err != nil {
 		return err
 	}
 	create := exec.CommandContext(ctx, "gh", "pr", "create", "--title", title, "--body", body, "--base", "main", "--head", branch, "--label", "update")
