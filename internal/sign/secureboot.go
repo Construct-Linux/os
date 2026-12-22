@@ -6,19 +6,23 @@ import (
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"embed"
+	"encoding/binary"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"math/big"
 	"time"
+	"unicode/utf16"
 
 	"github.com/foxboron/go-uefi/authenticode"
 	"github.com/foxboron/go-uefi/efi/signature"
 	"github.com/foxboron/go-uefi/efi/util"
 	"github.com/foxboron/go-uefi/efivar"
+	"github.com/foxboron/go-uefi/pkcs7"
 )
 
 // Secure Boot: the firmware runs only EFI binaries a certificate in its db signed. The keys are
@@ -75,7 +79,25 @@ func microsoftCerts(names []string) ([]*x509.Certificate, error) {
 
 // SecureBootVariables are the signed variables SecureBootKeySet makes, by file name, in the order
 // they are enrolled. A function, so no caller can reorder or drop one for every other caller.
-func SecureBootVariables() []string { return []string{"PK.auth", "KEK.auth", "db.auth"} }
+func SecureBootVariables() []string {
+	var files []string
+	for _, v := range secureBootVars() {
+		files = append(files, v.file)
+	}
+	return files
+}
+
+// secureBootVar is one of the signed variables: its file, the variable it is, and whether PK
+// signs it - PK signs itself and KEK, and KEK signs db.
+type secureBootVar struct {
+	file string
+	v    efivar.Efivar
+	byPK bool
+}
+
+func secureBootVars() []secureBootVar {
+	return []secureBootVar{{"PK.auth", efivar.PK, true}, {"KEK.auth", efivar.KEK, true}, {"db.auth", efivar.Db, false}}
+}
 
 // owner is the owner GUID of the signatures Construct adds.
 var owner = *util.StringToGUID("0239b3ac-9f59-4d16-84ae-cdd4977061a5")
@@ -106,22 +128,18 @@ func SecureBootKeySet(pk, kek, db SecureBootKey) (map[string][]byte, error) {
 		return nil, err
 	}
 	vars := map[string][]byte{}
-	for _, v := range []struct {
-		file string
-		v    efivar.Efivar
-		by   SecureBootKey
-	}{
-		{"PK.auth", efivar.PK, pk},
-		{"KEK.auth", efivar.KEK, pk},
-		{"db.auth", efivar.Db, kek},
-	} {
+	for _, v := range secureBootVars() {
+		by := kek
+		if v.byPK {
+			by = pk
+		}
 		list := signature.NewSignatureDatabase()
 		for _, c := range lists[v.file] {
 			if err := list.Append(signature.CERT_X509_GUID, owner, c.Raw); err != nil {
 				return nil, err
 			}
 		}
-		_, signed, err := signature.SignEFIVariable(v.v, list, v.by.Key, v.by.Cert)
+		_, signed, err := signature.SignEFIVariable(v.v, list, by.Key, by.Cert)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", v.file, err)
 		}
@@ -152,15 +170,18 @@ func secureBootLists(pk, kek, db *x509.Certificate) (map[string][]*x509.Certific
 // VerifySecureBootKeySet checks the signed variables vars (by file name) as the firmware does
 // when it enrolls them: each holds exactly what SecureBootKeySet puts in it under the
 // certificates pk, kek and db, in that order, and is signed by its signer's - PK by itself, KEK
-// by PK, db by KEK. What a build ships for machines to enroll is checked with it against the
-// certificates the releases are signed under.
+// by PK, db by KEK - over its own name, GUID, attributes, time and list. What a build ships for
+// machines to enroll is checked with it against the certificates the releases are signed under.
 func VerifySecureBootKeySet(vars map[string][]byte, pk, kek, db *x509.Certificate) error {
 	lists, err := secureBootLists(pk, kek, db)
 	if err != nil {
 		return err
 	}
-	signer := map[string]*x509.Certificate{"PK.auth": pk, "KEK.auth": pk, "db.auth": kek}
-	for _, name := range SecureBootVariables() {
+	for _, v := range secureBootVars() {
+		name, signer := v.file, kek
+		if v.byPK {
+			signer = pk
+		}
 		raw, ok := vars[name]
 		if !ok {
 			return fmt.Errorf("%s: missing", name)
@@ -168,6 +189,9 @@ func VerifySecureBootKeySet(vars map[string][]byte, pk, kek, db *x509.Certificat
 		b := bytes.NewBuffer(raw)
 		auth, err := signature.ReadEFIVariableAuthencation2(b)
 		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		if err := signedOver(v.v, auth, b.Bytes()); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		sd, err := signature.ReadSignatureDatabase(b)
@@ -196,9 +220,38 @@ func VerifySecureBootKeySet(vars map[string][]byte, pk, kek, db *x509.Certificat
 				return fmt.Errorf("%s's certificate %d is %q, not %q", name, i, held[i].Subject.CommonName, want[i].Subject.CommonName)
 			}
 		}
-		if ok, err := auth.Verify(signer[name]); !ok || err != nil {
-			return fmt.Errorf("%s is not signed by %s: %v", name, signer[name].Subject.CommonName, err)
+		if ok, err := auth.Verify(signer); !ok || err != nil {
+			return fmt.Errorf("%s is not signed by %s: %v", name, signer.Subject.CommonName, err)
 		}
+	}
+	return nil
+}
+
+// signedOver checks that auth's one signature is over what the firmware checks it over, as
+// SignEFIVariable signs it: v's name in UTF-16 without its terminator, its GUID and attributes,
+// auth's time, and list. go-uefi's Verify checks the signature over the signed attributes, and
+// the attributes' digest against the content for Authenticode alone.
+func signedOver(v efivar.Efivar, auth *signature.EFIVariableAuthentication2, list []byte) error {
+	p, err := pkcs7.ParsePKCS7(auth.AuthInfo.CertData)
+	if err != nil {
+		return err
+	}
+	if len(p.SignerInfo) != 1 {
+		return fmt.Errorf("%d signatures, not one", len(p.SignerInfo))
+	}
+	si := p.SignerInfo[0]
+	if si.AuthenticatedAttributes == nil || si.DigestAlgorithm == nil || !si.DigestAlgorithm.Algorithm.Equal(pkcs7.OIDDigestAlgorithmSHA256) {
+		return errors.New("the signature is not over signed attributes with a SHA-256 digest")
+	}
+	h := sha256.New()
+	for _, d := range []any{utf16.Encode([]rune(v.Name)), *v.GUID, v.Attributes, auth.Time} {
+		if err := binary.Write(h, binary.LittleEndian, d); err != nil {
+			return err
+		}
+	}
+	h.Write(list)
+	if !bytes.Equal(si.AuthenticatedAttributes.MessageDigest, h.Sum(nil)) {
+		return errors.New("the signature is not over its own list and time")
 	}
 	return nil
 }
