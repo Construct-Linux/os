@@ -6,6 +6,7 @@ package testns
 import (
 	"bytes"
 	"errors"
+	"flag"
 	"os"
 	"os/exec"
 	"strconv"
@@ -23,7 +24,26 @@ func As(t *testing.T, uid, gid int) bool {
 	if os.Getenv(env) != "" {
 		return true
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
+	args := []string{"-test.run=^" + t.Name() + "$", "-test.v"}
+	// The run's coverage counters go where the caller's go, of which its profile is made once its
+	// tests end: otherwise what runs only here is covered by no test, and no mutant of it is ever
+	// run. go test names that directory; a binary given -test.coverprofile alone makes one only
+	// as it ends, so it is given one now, left behind since the profile is made after every
+	// cleanup.
+	if testing.CoverMode() != "" {
+		dir := flag.Lookup("test.gocoverdir").Value
+		if dir.String() == "" {
+			d, err := os.MkdirTemp("", "testns-cover-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := dir.Set(d); err != nil {
+				t.Fatal(err)
+			}
+		}
+		args = append(args, "-test.gocoverdir="+dir.String())
+	}
+	cmd := exec.Command(os.Args[0], args...)
 	cmd.Env = append(os.Environ(), env+"="+strconv.Itoa(uid))
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Cloneflags:  syscall.CLONE_NEWUSER,
