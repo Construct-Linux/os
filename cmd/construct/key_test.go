@@ -146,6 +146,28 @@ func TestAnInterruptedKeyAddLeavesNoSlot(t *testing.T) {
 	})
 }
 
+// A PIN a FIDO2 key refuses - fewer than 4 bytes or more than 63 (CTAP 2.1) - is refused before
+// the person is asked to touch the key, as install refuses it.
+func TestKeyAddRefusesAPINTheKeyWould(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, header := keyAddOnAFakeDisk(t, "")
+	var out bytes.Buffer
+	err = keyAdd(t.Context(), []string{"--name", "YubiKey", "--device", "/dev/hidraw-fake", "--user", me.Username, "--pin-file", "-"},
+		strings.NewReader("correct horse\n123\n"), &out, root)
+	if err == nil || !strings.Contains(err.Error(), "4 to 63") {
+		t.Errorf("a 3-byte PIN: %v", err)
+	}
+	if strings.Contains(out.String(), "touch") {
+		t.Errorf("asked to touch the key for a PIN it refuses: %q", out.String())
+	}
+	if b, _ := os.ReadFile(header); strings.TrimSpace(string(b)) != unenrolled {
+		t.Errorf("the header is %s", b)
+	}
+}
+
 // The Settings app runs construct key list --json as its person, whom device-mapper refuses
 // (cryptsetup status needs root): whether /var is encrypted - whether adding a key asks for the
 // password - is said all the same, from whether /dev/mapper/var is there.
