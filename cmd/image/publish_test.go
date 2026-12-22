@@ -1,0 +1,165 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Construct-Linux/os/internal/update"
+)
+
+// taskSteps are the commands task runs for name with vars, in order and with the tasks it calls
+// among them, as task --dry prints them: what the Taskfile does, read by task itself.
+func taskSteps(t *testing.T, name string, vars ...string) []string {
+	t.Helper()
+	if _, err := exec.LookPath("task"); err != nil {
+		t.Skip("task is not installed")
+	}
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("task", append([]string{"--dry", name}, vars...)...)
+	cmd.Dir = root
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("task --dry %s: %v\n%s", name, err, stderr.Bytes())
+	}
+	var steps []string
+	for _, line := range strings.Split(strings.TrimSpace(stderr.String()), "\n") {
+		if _, step, ok := strings.Cut(line, "] "); ok && strings.HasPrefix(line, "task: [") {
+			steps = append(steps, step)
+		} else if len(steps) > 0 {
+			steps[len(steps)-1] += "\n" + line
+		}
+	}
+	return steps
+}
+
+// signs is whether a step signs: an image command given a key.
+func signs(step string) bool {
+	args, ok := strings.CutPrefix(step, "go run ./cmd/image ")
+	return ok && strings.Contains(" "+args+" ", " -key ")
+}
+
+// publishes is whether a step puts something where machines or people take it from: a GitHub
+// Release, or a write to or a removal from the bucket. A copy from the bucket into the checkout -
+// an index to change - is not; any other use of aws s3 or gh release is taken for one.
+func publishes(step string) bool {
+	f := strings.Fields(step)
+	for i := 0; i+2 < len(f); i++ {
+		switch {
+		case f[i] == "gh" && f[i+1] == "release":
+			if f[i+2] != "list" && f[i+2] != "download" && f[i+2] != "view" {
+				return true
+			}
+		case f[i] == "aws" && f[i+1] == "s3":
+			var paths []string
+			for _, a := range f[i+3:] {
+				if !strings.HasPrefix(a, "-") {
+					paths = append(paths, a)
+				}
+			}
+			fetch := f[i+2] == "cp" && len(paths) == 2 && strings.HasPrefix(paths[0], "s3://") && !strings.HasPrefix(paths[1], "s3://")
+			if !fetch {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Publishing and promoting a release make each signature before they publish anything: a signing
+// step refused - a build the release key is not to sign, KMS unreachable - then leaves nothing
+// half published, such as a GitHub Release, a stick at dl or a release's files with no index that
+// lists them. A withdrawal is not held to it: each index it puts up offers the release to fewer.
+func TestReleaseTasksSignBeforeTheyPublish(t *testing.T) {
+	for name, vars := range map[string][]string{
+		"release:publish":            {"release:publish", "VERSION=20261004.1"},
+		"release:publish, the first": {"release:publish", "VERSION=20261004.1", "NEW=true"},
+		"release:promote":            {"release:promote", "VERSION=20261004.1", "CONSTRUCT_DIST_BUCKET=dist"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			steps := taskSteps(t, vars[0], vars[1:]...)
+			lastSign, firstPublish := -1, -1
+			for i, s := range steps {
+				if signs(s) {
+					lastSign = i
+				}
+				if publishes(s) && firstPublish < 0 {
+					firstPublish = i
+				}
+			}
+			if lastSign < 0 || firstPublish < 0 {
+				t.Fatalf("no step signs, or none publishes:\n%s", strings.Join(steps, "\n"))
+			}
+			if firstPublish < lastSign {
+				t.Errorf("%q publishes before %q signs", steps[firstPublish], steps[lastSign])
+			}
+		})
+	}
+}
+
+// release:publish's image steps, run in order on the release build task usb made - as the builder
+// runs them, but with no KMS to reach - get as far as the release key with the sticks' SHA256SUMS,
+// which dl's index lists: it is the build's own stick, compressed from the disk task usb laid,
+// and the signing step lets it by. The step goes on to read the release key's public half, which
+// this checkout lacks, and stops there.
+func TestReleasePublishSignsTheSticksSumsOfItsBuild(t *testing.T) {
+	const version = "20261004.1"
+	steps := taskSteps(t, "release:publish", "VERSION="+version, "NEW=true")
+	stageRelease(t, built{Version: version, Release: true, RootHash: testRootHash})
+	co, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk := []byte("the stick's disk, as usb-disk laid it")
+	writeFile(t, filepath.Join(out, "usb", "disk.raw"), disk)
+	// What release:publish's earlier steps read and make: the baked root's packages, its directory.
+	writeFile(t, filepath.Join(out, "usb", "root", "usr/lib/apk/db/installed"), []byte("P:glibc\nV:2.42-r0\n\n"))
+	if err := os.MkdirAll(filepath.Join(out, "publish"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var stopped, stderr string
+	for _, step := range steps {
+		args, ok := strings.CutPrefix(step, "go run ./cmd/image ")
+		if !ok {
+			continue
+		}
+		cmd := imageCommand(t, t.Context(), co, t.TempDir(), strings.Fields(args)...)
+		var b bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &b, &b
+		if err := cmd.Run(); err != nil {
+			stopped, stderr = step, b.String()
+			break
+		}
+	}
+	if !signs(stopped) || !strings.Contains(stopped, "-dir _output/stick") {
+		t.Fatalf("release:publish stopped at %q, not at the sticks' signature: %s", stopped, stderr)
+	}
+	if strings.Contains(stderr, "signed with a release's key") || !strings.Contains(stderr, "keys/release.pgp") {
+		t.Fatalf("%q is refused on the release build it publishes: %s", stopped, stderr)
+	}
+	sums, err := os.ReadFile(filepath.Join(out, "stick", update.SumsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stick := filepath.Join(out, "stick", update.ImageID+"_"+version+".raw.xz")
+	xz, err := os.ReadFile(stick)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(xz)
+	if want := hex.EncodeToString(sum[:]) + "  " + filepath.Base(stick) + "\n"; string(sums) != want {
+		t.Errorf("the sticks' SHA256SUMS is %q, want %q", sums, want)
+	}
+	if got, err := exec.Command("xz", "-dc", stick).Output(); err != nil || !bytes.Equal(got, disk) {
+		t.Errorf("%s is not the stage's disk compressed: %v", stick, err)
+	}
+}
