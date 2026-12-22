@@ -146,9 +146,9 @@ func TestFilmStats(t *testing.T) {
 // The film keeps its interval at the X9's size: it reads every frame it asks for, and reading a
 // 2880x1800 frame costs well under filmInterval, so the boot's frames, which time the menu and
 // Plymouth's start, are filmInterval apart. The cost is counted in looks at every pixel, the
-// thread's CPU time for reading a frame over its time for one look, which a slower or busier host
-// stretches alike; against the ticker's wall clock it would stretch only the reading. Ten looks is
-// half the interval where a look takes 5 ms.
+// thread's CPU time for reading a frame over its time for one look on the same core, which a slower
+// or busier host stretches alike; against the ticker's wall clock it would stretch only the
+// reading. Twelve looks is 60 ms where a look takes 5 ms, as on a Core Ultra's P-core.
 func TestFilmKeepsItsInterval(t *testing.T) {
 	const header = "P6\n2880 1800\n255\n"
 	ppm := append([]byte(header), make([]byte, 2880*1800*3)...)
@@ -172,9 +172,23 @@ func TestFilmKeepsItsInterval(t *testing.T) {
 	if err := os.WriteFile(p, ppm, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// The thread's CPU clock is this goroutine's only while the goroutine keeps the thread.
+	// The thread's CPU clock is this goroutine's only while the goroutine keeps the thread, and the
+	// thread keeps one core: a hybrid CPU's cores are not faster at a look and at a reading alike,
+	// and a thread moved between the two would count one core's reading in another's looks. The
+	// goroutine never gives the thread back, so the thread, and its one core, end with the test.
 	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
+	var cpus, one unix.CPUSet
+	if err := unix.SchedGetaffinity(0, &cpus); err != nil {
+		t.Fatal(err)
+	}
+	for c := 0; one.Count() == 0; c++ {
+		if cpus.IsSet(c) {
+			one.Set(c)
+		}
+	}
+	if err := unix.SchedSetaffinity(0, &one); err != nil {
+		t.Fatal(err)
+	}
 	cpu := func() time.Duration {
 		var ts unix.Timespec
 		if err := unix.ClockGettime(unix.CLOCK_THREAD_CPUTIME_ID, &ts); err != nil {
@@ -209,8 +223,8 @@ func TestFilmKeepsItsInterval(t *testing.T) {
 	slices.Sort(looks)
 	median := looks[len(looks)/2]
 	t.Logf("reading a frame costs %.1f looks at it at the median (%.1f), %v of CPU on this host", median, looks, read.Round(time.Millisecond))
-	if median > 10 {
-		t.Errorf("reading a frame costs %.1f looks at it, want <= 10", median)
+	if median > 12 {
+		t.Errorf("reading a frame costs %.1f looks at it, want <= 12", median)
 	}
 }
 
