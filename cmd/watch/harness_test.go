@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -214,15 +215,50 @@ func TestHarnessCmdReadsWhatReleaseCheckLeft(t *testing.T) {
 	}
 }
 
-// release:check keeps each harness task's output where harness reads it.
+// release:check keeps each harness task's output where harness reads it, and the task's status:
+// one of its own commands, not a comment or another task's.
 func TestReleaseCheckKeepsTheHarnessLogs(t *testing.T) {
-	b, err := os.ReadFile("../../Taskfile.yml")
+	cmds := taskCmds(t, "../../Taskfile.yml", "release:check")
+	for _, h := range harnessTasks {
+		if want := "set -o pipefail; task " + h.task + " 2>&1 | tee " + h.log; !slices.Contains(cmds, want) {
+			t.Errorf("release:check has no command %q; its commands:\n%s", want, strings.Join(cmds, "\n"))
+		}
+	}
+}
+
+// taskCmds are the one-line commands of a task in a Taskfile laid out as this repository's is: the
+// task a two-space key under tasks:, its cmds: at four, each command a "- " item at six. A command
+// of more lines, a task: or a defer: is left out, and so is a comment.
+func taskCmds(t *testing.T, file, task string) []string {
+	t.Helper()
+	b, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, h := range harnessTasks {
-		if want := "task " + h.task + " 2>&1 | tee " + h.log; !strings.Contains(string(b), want) {
-			t.Errorf("Taskfile.yml has no %q", want)
+	var cmds []string
+	inTasks, inTask, inCmds, found := false, false, false, false
+	for line := range strings.Lines(string(b)) {
+		line = strings.TrimRight(line, "\n")
+		switch {
+		case line == "tasks:":
+			inTasks = true
+		case !inTasks:
+		case strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") && strings.HasSuffix(line, ":"):
+			inTask = strings.TrimSuffix(strings.TrimSpace(line), ":") == task
+			found = found || inTask
+			inCmds = false
+		case !inTask:
+		case strings.HasPrefix(line, "    ") && !strings.HasPrefix(line, "     "):
+			inCmds = line == "    cmds:"
+		case inCmds && strings.HasPrefix(line, "      - "):
+			cmd := strings.TrimPrefix(line, "      - ")
+			if !strings.HasPrefix(cmd, "task:") && !strings.HasPrefix(cmd, "defer:") && cmd != ">-" {
+				cmds = append(cmds, cmd)
+			}
 		}
 	}
+	if !found {
+		t.Fatalf("%s has no task %s", file, task)
+	}
+	return cmds
 }
