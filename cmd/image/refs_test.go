@@ -58,6 +58,10 @@ func TestRefsOfAWholeRoot(t *testing.T) {
 		"usr/lib/systemd/system-preset/90-systemd.preset":   "enable systemd-homed.service\n",
 		"usr/lib/systemd/user/pipewire.socket":              "[Socket]\n",
 		"usr/lib/systemd/user-preset/10-construct.preset":   "# the session's\nenable pipewire.socket\ndisable *\n",
+		// The default locale, compiled as glibc names its directory.
+		"etc/locale.conf":                    "LANG=en_US.UTF-8\nLC_TIME=C.UTF-8\n",
+		"usr/lib/locale/en_US.utf8/LC_CTYPE": "",
+		"usr/lib/locale/C.utf8/LC_CTYPE":     "",
 	})
 	elfObject(t, root, "usr/bin/bluetoothctl", true, "", "libc.so.6")
 	elfObject(t, root, "usr/lib/libc.so.6", false, "")
@@ -94,6 +98,10 @@ func TestRefsFindWhatIsMissing(t *testing.T) {
 		// the line, and the service stays off.
 		"usr/lib/systemd/system-preset/10-construct.preset": "enable tailscaled.service\ndisable *\n",
 		"usr/lib/systemd/user-preset/10-construct.preset":   "enable wireplumber.service\ndisable *\n",
+		// a default locale whose glibc-locale-* the root does not install: glibc falls back to C,
+		// and the desktop speaks English whatever its catalogs.
+		"etc/locale.conf":                    "LANG=fr_FR.UTF-8\n",
+		"usr/lib/locale/en_US.utf8/LC_CTYPE": "",
 	})
 	// a program whose package did not declare the library it links: the loader refuses to start it.
 	elfObject(t, root, "usr/bin/geoclue-agent", true, "", "libgeoclue-2.so.0")
@@ -114,6 +122,7 @@ func TestRefsFindWhatIsMissing(t *testing.T) {
 		"usr/bin/geoclue-agent: libgeoclue-2.so.0",
 		"usr/lib/systemd/system-preset/10-construct.preset: enables tailscaled.service, which is not in the root",
 		"usr/lib/systemd/user-preset/10-construct.preset: enables wireplumber.service, which is not in the root",
+		"etc/locale.conf: LANG=fr_FR.UTF-8 is no locale the root has",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("not found: %q\nin:\n%s", want, got)
