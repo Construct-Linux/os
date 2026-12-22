@@ -76,6 +76,29 @@ func TestMissingInWaves(t *testing.T) {
 	}
 }
 
+// A recipe that needs another's subpackage builds in the wave after it, whatever the
+// subpackage is called: systemd's libudev-dev and NetworkManager's libnm start with neither
+// recipe's name. A subpackage named from the package's name or from a range of the recipe's
+// data counts too.
+func TestMissingInWavesAfterTheRecipeThatDeclaresANeed(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{
+		"systemd.yaml": "package:\n  name: systemd\n  version: 263\n  epoch: 0\n\ndata:\n  - name: standalone\n    items:\n      \"tmpfiles\": \"tmpfiles.standalone\"\n\n" +
+			"pipeline:\n  - name: build it\n    runs: make\n\nsubpackages:\n  - name: \"libudev-dev\"\n    pipeline:\n      - uses: split/dev\n" +
+			"  - range: standalone\n    name: ${{range.key}}-standalone\n",
+		"networkmanager.yaml": "package:\n  name: networkmanager\n  version: 1.56\n  epoch: 0\nenvironment:\n  contents:\n    packages:\n      - libudev-dev\n" +
+			"subpackages:\n  - name: libnm\n  - name: ${{package.name}}-tui\n",
+		"gnome-bluetooth.yaml": "package:\n  name: gnome-bluetooth\n  version: 48\n  epoch: 0\nenvironment:\n  contents:\n    packages:\n      - libudev-dev\n",
+		"vitals.yaml":          "package:\n  name: gnome-shell-extension-vitals\n  version: 72\n  epoch: 0\nenvironment:\n  contents:\n    packages:\n      - libnm\n      - tmpfiles-standalone\n",
+		"nmtui-theme.yaml":     "package:\n  name: nmtui-theme\n  version: 1\n  epoch: 0\nenvironment:\n  contents:\n    packages:\n      - networkmanager-tui\n",
+	})
+	recipes, err := readRecipes(dir)
+	must(t, err)
+	if got := fmt.Sprint(missingInWaves(recipes, nil)); got != "[[systemd] [gnome-bluetooth networkmanager] [nmtui-theme vitals]]" {
+		t.Errorf("waves %s", got)
+	}
+}
+
 // Prune keeps what the recipes make: a package's build at its recipe's version and epoch, and no
 // other - an older one, a newer one a recipe took back, or one of a recipe that is gone.
 func TestUnmade(t *testing.T) {
