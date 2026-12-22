@@ -541,3 +541,45 @@ func TestInitialSetupForTheNewPerson(t *testing.T) {
 		}
 	}
 }
+
+// What the person kept in /var and changed in /etc stays across an update and a rollback, and the
+// ESP shows v2 counted once it is written and v3 marked bad once its tries are spent.
+func TestKeptAndCountedAcrossUpdates(t *testing.T) {
+	v1, v2, v3 := lifeVersions["v1"], lifeVersions["v2"], lifeVersions["v3"]
+	for name, whole := range map[string]bool{"whole": true, "lost": false} {
+		t.Run(name, func(t *testing.T) {
+			kept, esp := "kept\nkept\n", "construct_"+v1+".efi\nconstruct_"+v2+"+3.efi\nconstruct_"+v3+"+0-3.efi\n"
+			if !whole {
+				kept, esp = "kept\ncat: /etc/construct-marker: No such file or directory\n", "construct_"+v1+".efi\nconstruct_"+v2+".efi\nconstruct_"+v3+".efi\n"
+			}
+			t.Chdir(t.TempDir())
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "v3.raw"), []byte("v3"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			fg := newFakeGuest(t, false,
+				[2]string{"os-release", v2 + "\n"},
+				[2]string{"construct-update@", "Finished Update from the release on sda2.\n"},
+				[2]string{"/proc/uptime", "1000.00\n"},
+				[2]string{"ls /boot/EFI/Linux/", esp},
+				[2]string{"marker", kept},
+				[2]string{"is-active", "active\n"})
+			fg.fm.boots = true
+			r := &report{dir: dir}
+			synctest.Test(t, func(t *testing.T) {
+				l := fakeLifeRun(t, dir, lifeVersions)
+				r.urlUpdate(l, &updateCDN{url: "http://10.0.2.2:1"})
+				v, g, _, err := r.rollback(l)
+				if err != nil || v == nil {
+					t.Fatalf("rollback: %v", err)
+				}
+				powerOff(v, g)
+			})
+			for _, c := range []string{"kept across the update", "v2 is counted on the ESP", "v3 is marked bad", "kept across the rollback"} {
+				if x, ok := checkOf(r, c); !ok || x.ok != whole {
+					t.Errorf("%s: %+v", c, x)
+				}
+			}
+		})
+	}
+}
