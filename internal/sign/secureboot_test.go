@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -124,6 +125,57 @@ func TestTheKeySetEnrollsAsTheFirmwareChecksIt(t *testing.T) {
 	}
 	if _, err := SecureBootKeySet(pk, kek, SecureBootKey{Key: db.Key, Cert: other.Cert}); err == nil {
 		t.Error("db's key under another's certificate: no error")
+	}
+}
+
+// A variable verifies only when its signature is over what the firmware checks it over: its name,
+// GUID, attributes, its own time and the list laid after it. go-uefi's check of a signature
+// stops at its signer for anything but Authenticode, so a signature its signer made over another
+// list - another db certificate, another KEK - laid before the set's own list verified, and so
+// did a variable whose time was not the one signed; the firmware refuses both.
+func TestAVariablesSignatureIsOverItsOwnList(t *testing.T) {
+	pk, kek, db := testKeys(t, 0)
+	_, otherKEK, otherDB := testKeys(t, 1)
+	own, err := SecureBootKeySet(pk, kek, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// headerLen is how much of a variable is its authentication header, before its list.
+	headerLen := func(raw []byte) int {
+		b := bytes.NewBuffer(raw)
+		if _, err := signature.ReadEFIVariableAuthencation2(b); err != nil {
+			t.Fatal(err)
+		}
+		return len(raw) - b.Len()
+	}
+	// signedOver is name with the header of the set signed under keys, before own's list.
+	signedOver := func(name string, pk, kek, db SecureBootKey) []byte {
+		theirs, err := SecureBootKeySet(pk, kek, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := headerLen(theirs[name])
+		return append(append([]byte(nil), theirs[name][:h]...), own[name][headerLen(own[name]):]...)
+	}
+	retimed := slices.Clone(own["db.auth"])
+	retimed[0]++ // EFI_TIME's year, the header's first field
+	for name, forged := range map[string]map[string][]byte{
+		"db.auth signed over another db":   {"db.auth": signedOver("db.auth", pk, kek, otherDB)},
+		"KEK.auth signed over another KEK": {"KEK.auth": signedOver("KEK.auth", pk, otherKEK, db)},
+		"db.auth at another time":          {"db.auth": retimed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			vars := maps.Clone(own)
+			maps.Copy(vars, forged)
+			for n, v := range forged {
+				if bytes.Equal(v, own[n]) {
+					t.Fatalf("%s is the set's own", n)
+				}
+			}
+			if err := VerifySecureBootKeySet(vars, pk.Cert, kek.Cert, db.Cert); err == nil {
+				t.Error("verified")
+			}
+		})
 	}
 }
 
