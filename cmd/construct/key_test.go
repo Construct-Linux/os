@@ -202,6 +202,58 @@ echo '/dev/hidraw7: vendor=0x20a0, product=0x42b1'`,
 	}
 }
 
+// fakeCredential puts on PATH a fido2-cred that makes a credential on a touched key and says of it
+// what a key says: an id, and its public key.
+func fakeCredential(t *testing.T) {
+	t.Helper()
+	creds := fakePrograms(t, map[string]string{"fido2-cred": `case "$1" in -M) : > "$5" ;; -V) cp "$d/verified" "$5" ;; *) exit 1 ;; esac`})
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified := base64.StdEncoding.EncodeToString([]byte("credential")) + "\n" + string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+	if err := os.WriteFile(filepath.Join(creds, "verified"), []byte(verified), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// systemd-cryptenroll wrote the key's slot, and the header, read to learn which slot that is,
+// cannot be read at once: the slot opens the disk with the key, so key add reads the header again
+// and records the key, and leaves no slot that construct key list does not show and construct key
+// remove cannot reach.
+func TestAKeyAddWhoseHeaderIsBusyAtFirstRecordsItsSlot(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, header := keyAddOnAFakeDisk(t, writeSlot3)
+	fakeCredential(t)
+	dir := filepath.Dir(header)
+	// luksDump fails once, the first time after the read before systemd-cryptenroll.
+	fakePrograms(t, map[string]string{"cryptsetup": `case "$1" in
+status) printf '  device:  /dev/fake-var\n' ;;
+luksDump) if [ -e "` + dir + `/dumped" ] && [ ! -e "` + dir + `/failed" ]; then : > "` + dir + `/failed"; echo "Device is busy" >&2; exit 1; fi
+	: > "` + dir + `/dumped"; cat "` + header + `" ;;
+*) exit 1 ;;
+esac`})
+	err = keyAdd(t.Context(), []string{"--name", "YubiKey", "--device", "/dev/hidraw-fake", "--user", me.Username, "--pin-file", "-"},
+		strings.NewReader("correct horse\n482913\n"), io.Discard, root)
+	if err != nil {
+		t.Fatalf("key add: %v", err)
+	}
+	keys, err := securitykey.Read(filepath.Join(root, "etc"))
+	if err != nil || len(keys) != 1 || keys[0].Name != "YubiKey" || keys[0].Slot != 3 {
+		t.Errorf("recorded %+v %v, want YubiKey in slot 3", keys, err)
+	}
+	if b, _ := os.ReadFile(header); strings.TrimSpace(string(b)) != enrolled {
+		t.Errorf("the header is %s", b)
+	}
+}
+
 // Two construct key adds at once take turns. One waits for a touch that never comes while the
 // other's key is plugged in and touched: if the second wrote its slot meanwhile, that slot was the
 // one new slot in the header when the first gave up, and the first took it back - the second's key
@@ -219,20 +271,7 @@ func TestConcurrentKeyAddsTakeTurns(t *testing.T) {
 esac
 	`+writeSlot3)
 	dir := filepath.Dir(header)
-	// What fido2-cred makes on the touched key, and says of it: an id, and its public key.
-	creds := fakePrograms(t, map[string]string{"fido2-cred": `case "$1" in -M) : > "$5" ;; -V) cp "$d/verified" "$5" ;; *) exit 1 ;; esac`})
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verified := base64.StdEncoding.EncodeToString([]byte("credential")) + "\n" + string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
-	if err := os.WriteFile(filepath.Join(creds, "verified"), []byte(verified), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	fakeCredential(t)
 	add := func(name, device string) <-chan error {
 		done := make(chan error, 1)
 		go func() {
