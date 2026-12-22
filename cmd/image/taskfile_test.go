@@ -2,162 +2,14 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 )
 
-// taskWorld runs the real task on a copy of Taskfile.yml, in a directory that holds what a test
-// puts there, with stand-ins on PATH for every program a task starts: what a task does is what it
-// asks of docker, go, task and the rest, and none of them may run for real in a test. The rest of
-// PATH is tools that only read and make files; a command that is neither fails the task. Worlds
-// share nothing, so their tests run in parallel.
-type taskWorld struct {
-	t        *testing.T
-	task     string
-	dir, bin string
-	log      string
-	env      []string
-}
-
-func newTaskWorld(t *testing.T) *taskWorld {
-	t.Helper()
-	task, err := exec.LookPath("task")
-	if err != nil {
-		t.Skip("no task on PATH; task check, which CI runs, has it")
-	}
-	root := t.TempDir()
-	w := &taskWorld{t: t, task: task, dir: filepath.Join(root, "checkout"), bin: filepath.Join(root, "bin"), log: filepath.Join(root, "calls")}
-	w.env = []string{"PATH=" + w.bin, "HOME=" + filepath.Join(root, "home"), "TASK_LOG=" + w.log, "TEST_UID=1000", "TEST_GID=2000"}
-	if err := os.MkdirAll(w.bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range []string{"Taskfile.yml", "build/versions.env"} {
-		data, err := os.ReadFile(filepath.Join("../..", f))
-		if err != nil {
-			t.Fatal(err)
-		}
-		w.file(f, string(data))
-	}
-	for _, c := range []string{"basename", "bash", "cat", "cp", "dirname", "find", "flock", "head", "ls", "mkdir", "mv", "rm", "sed", "sh", "sort", "tail", "touch"} {
-		p, err := exec.LookPath(c)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(p, filepath.Join(w.bin, c)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, c := range []string{"aws", "gh", "git", "go", "openssl", "task", "xz"} {
-		w.stub(c, "")
-	}
-	// chown records each file it gives to an owner, every one beneath a path with -R, in the
-	// checkout as /work is.
-	w.env = append(w.env, "OWNED="+filepath.Join(root, "owned"))
-	w.stub("chown", `r=
-if [ "$1" = -R ]; then r=1; shift; fi
-owner=$1
-shift
-st=0
-for p in "$@"; do
-  p=${p#/work/}
-  [ -e "$p" ] || { echo "chown: no $p" >&2; st=1; continue; }
-  if [ -n "$r" ]; then find "$p"; else echo "$p"; fi | while read -r f; do printf '%s\t%s\n' "$owner" "$f"; done >> "$OWNED"
-done
-exit $st`)
-	w.stub("id", `case "$1" in -u) echo "$TEST_UID" ;; -g) echo "$TEST_GID" ;; *) exit 1 ;; esac`)
-	// A container of construct-tools, whose entrypoint is bash, or of wolfi-base runs its
-	// command here, in the checkout as /work is; any other image's is only recorded, but for
-	// melange's build of a recipe, which leaves an apk of it in its out-dir.
-	w.stub("docker", `[ "$1" = run ] || exit 0
-args=("$@")
-for i in "${!args[@]}"; do
-  case "${args[$i]}" in
-  construct-tools) exec bash "${args[@]:i+1}" ;;
-  *wolfi-base*) exec "${args[@]:i+1}" ;;
-  --out-dir) d=${args[$((i + 1))]} && mkdir -p "$d/x86_64" && touch "$d/x86_64/${d##*/}-1-r0.apk" ;;
-  esac
-done`)
-	return w
-}
-
-// file writes content to path under the checkout.
-func (w *taskWorld) file(path, content string) {
-	w.t.Helper()
-	p := filepath.Join(w.dir, path)
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		w.t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte(content), 0o755); err != nil {
-		w.t.Fatal(err)
-	}
-}
-
-// stub puts a stand-in for name on PATH that records its command line, then runs script.
-func (w *taskWorld) stub(name, script string) {
-	w.t.Helper()
-	if err := os.WriteFile(filepath.Join(w.bin, name), []byte(standIn+script+"\n"), 0o755); err != nil {
-		w.t.Fatal(err)
-	}
-}
-
-// standIn records a stand-in's name and arguments, \x1f after each and \x1e after the call, in
-// one write.
-const standIn = "#!/bin/bash\nrec=$(printf '%s\\x1f' \"${0##*/}\" \"$@\")\nprintf '%s\\x1e' \"$rec\" >> \"$TASK_LOG\"\n"
-
-// run runs task with args in the checkout, returning what it printed.
-func (w *taskWorld) run(args ...string) (string, error) {
-	w.t.Helper()
-	cmd := exec.Command(w.task, args...)
-	cmd.Dir = w.dir
-	cmd.Env = w.env
-	out, err := cmd.CombinedOutput()
-	return string(out), err
-}
-
-// calls is every recorded command line of the stand-in name, in order.
-func (w *taskWorld) calls(name string) [][]string {
-	w.t.Helper()
-	data, err := os.ReadFile(w.log)
-	if err != nil && !os.IsNotExist(err) {
-		w.t.Fatal(err)
-	}
-	var calls [][]string
-	for _, rec := range strings.Split(string(data), "\x1e") {
-		args := strings.Split(strings.TrimSuffix(rec, "\x1f"), "\x1f")
-		if args[0] == name {
-			calls = append(calls, args[1:])
-		}
-	}
-	return calls
-}
-
-// owners is who each file chown gave away belongs to now.
-func (w *taskWorld) owners() map[string]string {
-	w.t.Helper()
-	owned := ""
-	for _, e := range w.env {
-		if v, ok := strings.CutPrefix(e, "OWNED="); ok {
-			owned = v
-		}
-	}
-	data, err := os.ReadFile(owned)
-	if err != nil && !os.IsNotExist(err) {
-		w.t.Fatal(err)
-	}
-	owners := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-		if owner, path, ok := strings.Cut(line, "\t"); ok {
-			owners[path] = owner
-		}
-	}
-	return owners
-}
-
 // testKeys are the harness's throwaway keys, there already: keygen:test makes none.
-func (w *taskWorld) testKeys() {
+func (w *world) testKeys() {
 	for _, f := range []string{".cache/test-keys/release.pgp", ".cache/test-keys/pcr.pem", ".cache/test-keys/secureboot/db.crt"} {
 		w.file(f, "")
 	}
@@ -167,10 +19,10 @@ func (w *taskWorld) testKeys() {
 // end of its build's log, as task build shows a recipe's, and nothing after it runs.
 func TestALifecycleReleaseThatFailsToBuildShowsItsLog(t *testing.T) {
 	t.Parallel()
-	w := newTaskWorld(t)
+	w := newWorld(t)
 	w.testKeys()
 	w.stub("task", `for ((i = 1; i <= 60; i++)); do echo "usb line $i"; done; exit 1`)
-	out, err := w.run("test:lifecycle")
+	out, err := w.task("test:lifecycle")
 	if err == nil {
 		t.Fatalf("test:lifecycle passed with a release that does not build:\n%s", out)
 	}
@@ -188,7 +40,7 @@ func TestALifecycleReleaseThatFailsToBuildShowsItsLog(t *testing.T) {
 // stick is what task usb reads before it runs cmd/image: the package key (task keygen), the
 // public keys in SIGNING_HOME, keys here, and cmd/image itself, which task tools builds: a
 // stand-in that writes what each of its commands writes and fails as IMAGE_FAIL says.
-func (w *taskWorld) stick() {
+func (w *world) stick() {
 	for _, f := range []string{"melange.rsa.pub", "build/dbx.auth", "keys/release.pgp", "keys/secureboot/PK.crt", "keys/secureboot/KEK.crt", "keys/secureboot/db.crt", "keys/secureboot/PK.auth", "keys/secureboot/KEK.auth", "keys/secureboot/db.auth"} {
 		w.file(f, "")
 	}
@@ -245,7 +97,7 @@ func TestWhatAContainerWroteIsGivenBack(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			w := newTaskWorld(t)
+			w := newWorld(t)
 			w.testKeys()
 			w.stick()
 			// What test:lifecycle copies of each release task usb built.
@@ -256,7 +108,7 @@ func TestWhatAContainerWroteIsGivenBack(t *testing.T) {
 				w.file(f, "")
 			}
 			w.env = append(w.env, "IMAGE_FAIL="+c.fail)
-			out, err := w.run(c.task...)
+			out, err := w.task(c.task...)
 			if c.fail == "" && err != nil {
 				t.Fatalf("task %s: %v\n%s", c.task[0], err, out)
 			}
