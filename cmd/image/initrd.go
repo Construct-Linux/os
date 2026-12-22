@@ -17,9 +17,9 @@ import (
 var initrdTar = filepath.Join(out, "initrd.tar")
 
 // initrdTrim is what the initrd carries from its packages and never reads: documentation,
-// translations, hwdb's sources (udev in the initrd needs no hardware database), the shell completions, tpm2-tss's FAPI library, which systemd does not
-// load (it loads ESYS, RC and MU) and which alone links libcurl, every face of Adwaita but the
-// one Plymouth writes in, and the keyboard layouts' descriptions for settings screens, which
+// translations, hwdb's sources (udev in the initrd needs no hardware database), the shell
+// completions, tpm2-tss's FAPI library, which systemd does not load (it loads ESYS, RC and MU)
+// and which alone links libcurl, every face of Adwaita but the one Plymouth writes in, and the keyboard layouts' descriptions for settings screens, which
 // xkbcommon does not read, and libfido2's udev rule, which hands security keys to a plugdev group
 // nobody declares (systemd's 60-fido-id and uaccess rules give them to the seat; image/rootfs
 // replaces it in the root). And what systemd brings for a running system: PAM's modules (nothing
