@@ -72,8 +72,7 @@ def suggest_login(name):
 class Installer(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title=_("Install Construct"), default_width=640, default_height=620)
-        self.disks = self.read_disks()
-        self.disk = next((d for d in self.disks if d["default"]), self.disks[0] if self.disks else None)
+        self.read_disks_again()
         self.login_edited = False
         self.installing = False
         self.nav = Adw.NavigationView()
@@ -100,6 +99,12 @@ class Installer(Adw.ApplicationWindow):
     def stop(self):
         self.installing = False
         self.close()
+
+    # construct's list says which disks an install takes, and which it picks: the person chooses
+    # any other.
+    def read_disks_again(self):
+        self.disks = self.read_disks()
+        self.disk = next((d for d in self.disks if d["default"]), None)
 
     # construct's disk list: never the stick this runs from.
     def read_disks(self):
@@ -135,25 +140,45 @@ class Installer(Adw.ApplicationWindow):
         )
         # No disk is a state with a way out, not a dead end (the design review's round 1): what is
         # missing, what to do, and the one action that helps - looking again once a disk is in.
-        if self.disk is None:
-            status.set_description(_("This computer has no disk to install Construct on, other than the "
-                                     "stick it is running from. Connect one and look again, or close this "
-                                     "window and keep trying Construct."))
+        refused = [d for d in self.disks if d["refused"]]
+        if len(refused) == len(self.disks):
+            text = _("This computer has no disk to install Construct on, other than the stick it is running "
+                     "from. Connect one and look again, or close this window and keep trying Construct.")
+            if refused:
+                text = "\n".join([_("No disk of this computer can take Construct:")]
+                                 + [f'{d["model"] or d["path"]}: {d["refused"]}' for d in refused]
+                                 + [_("Connect another and look again, or close this window and keep trying "
+                                      "Construct.")])
+            status.set_description(text)
             status.set_child(self.button(_("Look Again"), "suggested-action", self.look_again))
         else:
             status.set_child(self.button(_("Install…"), "suggested-action", lambda *args: self.nav.push(self.disk_page())))
         return self.page(_("Welcome"), status, "welcome")
 
     def look_again(self, *args):
-        self.disks = self.read_disks()
-        self.disk = next((d for d in self.disks if d["default"]), self.disks[0] if self.disks else None)
+        self.read_disks_again()
         self.nav.replace([self.welcome_page()])
 
+    # A disk construct refuses is listed with why - unmounted, one in use can be taken once looked
+    # at again - and cannot be chosen.
     def disk_page(self):
         group = Adw.PreferencesGroup(
             title=_("Where to install"),
             description=_("Everything on the disk you choose is erased."),
         )
+        refresh = Gtk.Button(icon_name="view-refresh-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
+                             tooltip_text=_("Look again for disks"))
+        refresh.connect("clicked", lambda *args: (self.read_disks_again(),
+                                                  self.nav.replace([self.welcome_page(), self.disk_page()])))
+        group.set_header_suffix(refresh)
+        next_button = self.button(_("Next"), "suggested-action", lambda *args: self.nav.push(self.person_page()))
+        next_button.set_sensitive(self.disk is not None)
+
+        def choose(check, d):
+            if check.get_active():
+                self.disk = d
+                next_button.set_sensitive(True)
+
         first = None
         for d in self.disks:
             check = Gtk.CheckButton(active=d is self.disk)
@@ -161,15 +186,13 @@ class Installer(Adw.ApplicationWindow):
                 first = check
             else:
                 check.set_group(first)
-            check.connect("toggled", lambda c, d=d: c.get_active() and setattr(self, "disk", d))
-            row = Adw.ActionRow(
-                title=d["model"] or d["path"],
-                subtitle=f'{human_size(d["size"])} · {d["path"]}' + (" · " + _("removable") if d["removable"] or d["usb"] else ""),
-                activatable_widget=check,
-            )
+            check.connect("toggled", choose, d)
+            subtitle = f'{human_size(d["size"])} · {d["path"]}' + (" · " + _("removable") if d["removable"] or d["usb"] else "")
+            row = Adw.ActionRow(title=d["model"] or d["path"], activatable_widget=check, sensitive=not d["refused"],
+                                subtitle="\n".join([subtitle] + ([d["refused"]] if d["refused"] else [])))
             row.add_prefix(check)
             group.add(row)
-        box = self.scrolled(self.form(group, self.button(_("Next"), "suggested-action", lambda *args: self.nav.push(self.person_page()))))
+        box = self.scrolled(self.form(group, next_button))
         return self.page(_("Disk"), box, "disk")
 
     def person_page(self):

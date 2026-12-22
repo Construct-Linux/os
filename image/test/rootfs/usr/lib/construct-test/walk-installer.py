@@ -47,7 +47,7 @@ w = m.Installer(app)
 # A VM with the stick alone has no disk to install on: one stands in, as construct disks lists them.
 if w.disk is None:
     w.disk = {"path": "/dev/nvme0n1", "model": "Test disk", "size": 64 << 30, "serial": "",
-              "removable": False, "usb": False, "default": True}
+              "removable": False, "usb": False, "refused": "", "default": True}
     w.disks = [w.disk]
 w.nav.push(w.disk_page())
 w.nav.push(w.person_page())
