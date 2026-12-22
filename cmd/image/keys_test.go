@@ -599,28 +599,11 @@ func TestACertificateMadeAgainFailsOnAPushToMain(t *testing.T) {
 // writes after over before. It answers the clone, and the commit before the push.
 func pushedRepo(t *testing.T, before, after map[string][]byte) (clone, base string) {
 	t.Helper()
-	git := func(dir string, args ...string) string {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=test", "-c", "user.email=test@construct", "-c", "commit.gpgsign=false"}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	pushed := t.TempDir()
-	git(pushed, "init", "-q", "-b", "main")
-	for _, files := range []map[string][]byte{before, after} {
-		for p, b := range files {
-			writeFile(t, filepath.Join(pushed, p), b)
-		}
-		git(pushed, "add", "-A")
-		git(pushed, "commit", "-q", "-m", "a commit")
-	}
+	pushed := gitRepo(t, before)
+	commitFiles(t, pushed, after, "a commit")
 	clone = filepath.Join(t.TempDir(), "clone")
-	git(pushed, "clone", "-q", pushed, clone)
-	return clone, git(clone, "rev-parse", "HEAD~1")
+	gitIn(t, pushed, "clone", "-q", pushed, clone)
+	return clone, gitIn(t, clone, "rev-parse", "HEAD~1")
 }
 
 // release-key makes release.pgp once, of an Ed25519 key: an RSA key is refused, and a release.pgp
