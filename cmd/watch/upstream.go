@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Construct-Linux/os/internal/melange"
 	"github.com/Construct-Linux/os/internal/update"
 )
 
@@ -177,9 +178,6 @@ func (s sources) kernelCheck(pinned string) check {
 	}
 }
 
-// recipeVersion is the package's version in a melange recipe.
-var recipeVersion = regexp.MustCompile(`(?m)^  version: *"?([0-9][^"\s]*)"?\s*$`)
-
 // gnomeStable is a GNOME release, not an alpha, beta or release candidate (51.alpha, 51.rc).
 var gnomeStable = regexp.MustCompile(`^([0-9]+)(\.[0-9]+)+$`)
 
@@ -190,17 +188,13 @@ func (s sources) gnomeCheck(recipes string) check {
 		scope: "gnome",
 		gone:  "recipes/gnome-shell.yaml builds GNOME's newest major: closing.",
 		find: func(ctx context.Context) ([]finding, error) {
-			b, err := os.ReadFile(filepath.Join(recipes, "gnome-shell.yaml"))
+			r, err := melange.Read(filepath.Join(recipes, "gnome-shell.yaml"))
 			if err != nil {
 				return nil, err
 			}
-			m := recipeVersion.FindSubmatch(b)
-			if m == nil {
-				return nil, errors.New("recipes/gnome-shell.yaml: no version")
-			}
-			ours, err := strconv.Atoi(strings.SplitN(string(m[1]), ".", 2)[0])
+			ours, err := strconv.Atoi(strings.SplitN(r.Version, ".", 2)[0])
 			if err != nil {
-				return nil, fmt.Errorf("recipes/gnome-shell.yaml: version %q", m[1])
+				return nil, fmt.Errorf("recipes/gnome-shell.yaml: version %q", r.Version)
 			}
 			// cache.json is [format, {module: {version: files}}, {module: [versions]}, ...].
 			var cache []json.RawMessage
@@ -230,7 +224,7 @@ func (s sources) gnomeCheck(recipes string) check {
 			}
 			body := fmt.Sprintf("recipes/gnome-shell.yaml builds GNOME %d (gnome-shell %s); GNOME %d is out (gnome-shell %s).\n\n"+
 				"A new major moves the shell, mutter and their kin together, and Orchis and the extensions with them.\n",
-				ours, m[1], newest, newestVersion)
+				ours, r.Version, newest, newestVersion)
 			return []finding{{key: "gnome", title: fmt.Sprintf("update: GNOME %d -> %d", ours, newest),
 				labels: []string{"update", "area:desktop"}, body: body}}, nil
 		},

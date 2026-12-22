@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/Construct-Linux/os/internal/melange"
 )
 
 // Pin is one recipe's git-checkout of a Construct-Linux repository, with the package's version
@@ -26,12 +28,12 @@ type Pin struct {
 	Epoch   int
 }
 
-// checkout is a recipe's git-checkout of a Construct-Linux repository: melange's three lines,
-// in the order the recipes write them.
 var (
-	checkout = regexp.MustCompile(`(?m)^[ \t]+repository: https://github\.com/Construct-Linux/([^\s/]+?)(?:\.git)?[ \t]*\n[ \t]+branch: (\S+)[ \t]*\n[ \t]+expected-commit: ([0-9a-f]{40})[ \t]*$`)
-	version  = regexp.MustCompile(`(?m)^  version: *("?)([^"\s]+)"?[ \t]*$`)
-	epoch    = regexp.MustCompile(`(?m)^  epoch: *([0-9]+)[ \t]*$`)
+	// The lines Move rewrites: the package's version, its quotes kept, and its epoch.
+	version = regexp.MustCompile(`(?m)^  version: *("?)([^"\s]+)"?[ \t]*$`)
+	epoch   = regexp.MustCompile(`(?m)^  epoch: *([0-9]+)[ \t]*$`)
+	// full is a full commit hash: a pin follows the commit a git-checkout expects, never a ref.
+	full = regexp.MustCompile(`^[0-9a-f]{40}$`)
 )
 
 // Read is every fork the recipes in dir build from, in the recipes' order.
@@ -52,22 +54,20 @@ func Read(dir string) ([]Pin, error) {
 	return pins, nil
 }
 
+// read is the pins of the recipe at path: each git-checkout of a branch of a Construct-Linux
+// repository at the full commit it expects, as melange reads the recipe.
 func read(path string) ([]Pin, error) {
-	b, err := os.ReadFile(path)
+	r, err := melange.Read(path)
 	if err != nil {
 		return nil, err
 	}
-	s := string(b)
 	var pins []Pin
-	for _, m := range checkout.FindAllStringSubmatch(s, -1) {
-		p := Pin{Recipe: path, Name: m[1], Branch: m[2], Commit: m[3]}
-		if v := version.FindStringSubmatch(s); v != nil {
-			p.Version = v[2]
+	for _, c := range r.Checkouts {
+		name, ok := strings.CutPrefix(strings.TrimSuffix(c.Repository, ".git"), "https://github.com/Construct-Linux/")
+		if !ok || strings.Contains(name, "/") || c.Branch == "" || !full.MatchString(c.Commit) {
+			continue
 		}
-		if e := epoch.FindStringSubmatch(s); e != nil {
-			p.Epoch, _ = strconv.Atoi(e[1])
-		}
-		pins = append(pins, p)
+		pins = append(pins, Pin{Recipe: path, Name: name, Branch: c.Branch, Commit: c.Commit, Version: r.Version, Epoch: r.Epoch})
 	}
 	return pins, nil
 }

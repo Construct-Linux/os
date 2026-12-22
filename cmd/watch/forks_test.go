@@ -23,7 +23,11 @@ pipeline:
       expected-commit: f78845bf89b14272ceec46da4d5b370aa9bfee76
 `
 
-const brandRecipe = `pipeline:
+const brandRecipe = `package:
+  name: construct-brand
+  version: 1
+
+pipeline:
   - uses: git-checkout
     with:
       repository: https://github.com/Construct-Linux/brand
@@ -31,7 +35,11 @@ const brandRecipe = `pipeline:
       expected-commit: 32b719201ebc44bf6971c0b875d920cec041bd80
 `
 
-const caffeineRecipe = `pipeline:
+const caffeineRecipe = `package:
+  name: gnome-shell-extension-caffeine
+  version: 58
+
+pipeline:
   - uses: git-checkout
     with:
       repository: https://github.com/Construct-Linux/gnome-shell-extension-caffeine.git
