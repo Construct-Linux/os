@@ -1,16 +1,19 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -843,10 +846,17 @@ func TestShellIcons(t *testing.T) {
 	if res := resultNamed(t, l.r, "lf: css shell"); res.ok {
 		t.Errorf("no stylesheet passed: %+v", res)
 	}
-	s.Icons = append(s.Icons, struct{ ID, Icon, File string }{"x.desktop", "x", "/usr/share/icons/Adwaita/scalable/apps/x.svg"})
-	l.shell(s)
-	if res := resultNamed(t, l.r, "lf: icons apps"); res.ok || !strings.Contains(res.detail, "x.desktop") {
-		t.Errorf("Adwaita's icon passed: %+v", res)
+	// hicolor is a brand tile's only for the brand's own icons, and a brand's icon only in hicolor.
+	for _, f := range []string{"/usr/share/icons/Adwaita/scalable/apps/x.svg", "/usr/share/icons/hicolor/48x48/apps/x.png",
+		"/usr/share/pixmaps/io.github.construct_linux.x.png"} {
+		l.shell(shellSeen{ToggleOn: true, Background: s.Background, Icons: append(slices.Clone(s.Icons), struct{ ID, Icon, File string }{"x.desktop", "x", f})})
+		if res := resultNamed(t, l.r, "lf: icons apps"); res.ok || !strings.Contains(res.detail, "x.desktop") {
+			t.Errorf("%s passed: %+v", f, res)
+		}
+	}
+	l.shell(shellSeen{ToggleOn: true, Background: s.Background})
+	if res := resultNamed(t, l.r, "lf: icons apps"); res.ok {
+		t.Errorf("no app shown passed: %+v", res)
 	}
 }
 
@@ -998,5 +1008,140 @@ func TestSweep(t *testing.T) {
 	fill(marks, pixels.Rect{X: 800, Y: 400, W: 96, H: 96}, tAccent)
 	if areas, _ := sweep(marks); areas.ok {
 		t.Errorf("two areas passed: %+v", areas)
+	}
+}
+
+// guestFiles' answers, by a word of each command it runs in the guest: what a guest whose
+// settings and files are the theme's prints.
+var guestFilesOK = [][2]string{
+	{"font-name", "'Adwaita Sans 11'\n'Adwaita Mono 11'\nAdwaita Mono\nAdwaita Sans\nAdwaita Sans\n"},
+	{"dconf read", "'#00E5FF'\n16\nfalse\n'#00E5FF'\ntrue\n"},
+	{"stylesheet.css", "#panel { color: #E6EDF2; }\n"},
+	{"--accent-color", "--accent-color: #00646d\n"},
+	{"readlink", "Orchis-Construct-Light\ngtk-3.0\n"},
+	{"cat /var/home/live/.config/gtk-4.0", "label { font-weight: 700; }\n"},
+	{"+validate-config", "themes\nseed\n\nrc=0\nconfig.ghostty\n"},
+	{"construct-theme", "3\n"},
+	{"applications/*.desktop", ""},
+}
+
+// The settings and files other parts install pass as the guest reads them, each check on its own:
+// a guest that prints anything else for one fails that one. GTK's CSS or an extension's sheet
+// that is not there fails its check too.
+func TestGuestFiles(t *testing.T) {
+	checks := []string{"fonts G4", "extensions G5 settings", "extensions G5 dash-to-panel@jderose9.github.com", "extensions G5 Vitals@CoreCoding.com",
+		"gtk4 light accent", "css weights G6 gtk", "firefox theme Orchis-Construct", "ghostty themes and seed", "vscode construct-theme", "entries icons and wolfi"}
+	guestFiles := func(answers [][2]string, fails ...string) {
+		t.Helper()
+		newFakeVM(t, func(script string) (string, int) {
+			for _, a := range answers {
+				if strings.Contains(script, a[0]) {
+					if a[1] == "exit 1" {
+						return "", 1
+					}
+					return a[1], 0
+				}
+			}
+			t.Errorf("a command the guest does not know: %s", script)
+			return "", 1
+		})
+		l := testLF(t, 1)
+		l.g = &guest{cid: 3}
+		l.guestFiles()
+		for _, c := range checks {
+			if res := resultNamed(t, l.r, "lf: "+c); res.ok == slices.Contains(fails, c) {
+				t.Errorf("%s: %+v, want it to fail %v", c, res, slices.Contains(fails, c))
+			}
+		}
+	}
+	guestFiles(guestFilesOK)
+	with := func(word, answer string) [][2]string {
+		return append([][2]string{{word, answer}}, guestFilesOK...)
+	}
+	for _, c := range []struct {
+		word, answer, fails string
+	}{
+		{"font-name", "'Cantarell 11'\n'Adwaita Mono 11'\nAdwaita Mono\nAdwaita Sans\nAdwaita Sans\n", "fonts G4"},
+		{"dconf read", "'#00E5FF'\n0\nfalse\n'#00E5FF'\ntrue\n", "extensions G5 settings"},
+		{"Vitals@CoreCoding.com", "exit 1", "extensions G5 Vitals@CoreCoding.com"},
+		{"--accent-color", "--accent-color: #3584e4\n", "gtk4 light accent"},
+		{"cat /var/home/live/.config/gtk-4.0", "exit 1", "css weights G6 gtk"},
+		{"readlink", "Orchis-Construct-Dark\ngtk-3.0\n", "firefox theme Orchis-Construct"},
+		{"+validate-config", "themes\n\nrc=0\n", "ghostty themes and seed"},
+		{"+validate-config", "themes\nseed\n\nrc=1\n", "ghostty themes and seed"},
+		{"construct-theme", "2\n", "vscode construct-theme"},
+		{"applications/*.desktop", "icon:/usr/share/applications/x.desktop\n", "entries icons and wolfi"},
+	} {
+		guestFiles(with(c.word, c.answer), c.fails)
+	}
+}
+
+// lfScreen is a QEMU's QMP socket whose every screendump is screen's picture at that moment.
+func lfScreen(t *testing.T, screen func() image.Image) *qemu.VM {
+	t.Helper()
+	// A unix socket's path has a hundred bytes or so: t.TempDir's, under a long test name, can be
+	// longer.
+	dir, err := os.MkdirTemp("", "qmp")
+	must(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "qmp.sock")
+	l, err := net.Listen("unix", sock)
+	must(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			enc, dec := json.NewEncoder(c), json.NewDecoder(c)
+			_ = enc.Encode(map[string]any{"QMP": map[string]any{}})
+			for {
+				var cmd struct {
+					Execute   string
+					Arguments struct{ Filename string }
+				}
+				if dec.Decode(&cmd) != nil {
+					break
+				}
+				if cmd.Execute == "screendump" {
+					_ = pixels.WritePNG(cmd.Arguments.Filename, screen())
+				}
+				_ = enc.Encode(map[string]any{"return": map[string]any{}})
+			}
+			_ = c.Close()
+		}
+	}()
+	return qemu.Attach(sock, 3)
+}
+
+// A button's state is shot once GTK has drawn it: awaitButton asks for the screen every 200 ms, not
+// in a busy loop, until the button is drawn in another colour than in the shot before, and stops
+// at the first screen that shows it.
+func TestAwaitButton(t *testing.T) {
+	l := testLF(t, 1)
+	btn := pixels.Rect{X: 100, Y: 100, W: 80, H: 30}
+	rest := solid(640, 400, tG)
+	must(t, pixels.WritePNG(filepath.Join(l.r.dir, "rest.png"), rest))
+	pressed := solid(640, 400, tG)
+	fill(pressed, btn, tAccent)
+	drawn := time.Now().Add(500 * time.Millisecond)
+	var mu sync.Mutex
+	before, after := 0, 0
+	v := lfScreen(t, func() image.Image {
+		mu.Lock()
+		defer mu.Unlock()
+		if time.Now().Before(drawn) {
+			before++
+			return rest
+		}
+		after++
+		return pressed
+	})
+	l.awaitButton(v, "rest", btn)
+	mu.Lock()
+	defer mu.Unlock()
+	if after != 1 || before > 5 {
+		t.Errorf("asked for the screen %d times before the button was drawn and %d after; want a few, and once", before, after)
 	}
 }
