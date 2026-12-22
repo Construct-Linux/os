@@ -66,6 +66,9 @@ func Read(path string) (Recipe, error) {
 	data := map[string][]string{} // the keys of each of the recipe's data ranges, by its name
 	var top, list, dataRange string
 	var cur map[string]string // the git-checkout, patch step or var-transform being read
+	// The lists of what the recipe needs, by the top-level key they are under: its package's
+	// runtime dependencies and its build's environment.
+	needs := map[string]string{"package": "runtime:", "environment": "packages:"}
 	// The steps whose inputs the reader takes, by the pipeline they use.
 	steps := map[string]*[]map[string]string{"git-checkout": &checkouts, "patch": &patches}
 	// block is the column of the key whose block scalar's text is being passed over; 0, where no
@@ -113,12 +116,12 @@ func Read(path string) (Recipe, error) {
 			if r.Epoch, err = strconv.Atoi(value); err != nil {
 				return Recipe{}, fmt.Errorf("%s: epoch %q", path, value)
 			}
-		case (top == "package" && indent == 4 && trimmed == "runtime:") || (top == "environment" && indent == 4 && trimmed == "packages:"):
+		case indent == 4 && trimmed == needs[top]: //nomutant:invert-logical melange's schema has a package's runtime: and an environment's packages: at indent 4 alone
 			list = top
 		case list != "" && indent == 6 && item:
 			// A constraint (name=version, name>=version) names the same package.
 			name := scalar(strings.TrimPrefix(trimmed, "- "))
-			if i := strings.IndexAny(name, "=<>~"); i > 0 {
+			if i := strings.IndexAny(name, "=<>~"); i >= 0 {
 				name = name[:i]
 			}
 			r.Needs = append(r.Needs, name)
@@ -167,7 +170,7 @@ func Read(path string) (Recipe, error) {
 		vals["vars."+t["to"]] = re.ReplaceAllString(subst(t["from"]), t["replace"])
 	}
 	for i, need := range r.Needs {
-		if r.Needs[i] = subst(need); strings.Contains(r.Needs[i], "${{") {
+		if r.Needs[i] = subst(need); r.Needs[i] == "" || strings.Contains(r.Needs[i], "${{") {
 			return Recipe{}, fmt.Errorf("%s: need %q is not a name this reader makes", path, need)
 		}
 	}
@@ -218,15 +221,13 @@ func Read(path string) (Recipe, error) {
 // comment after it.
 func scalar(raw string) string {
 	v := strings.TrimSpace(raw)
-	if len(v) > 1 && (v[0] == '"' || v[0] == '\'') {
+	if len(v) > 0 && (v[0] == '"' || v[0] == '\'') {
 		if end := strings.IndexByte(v[1:], v[0]); end >= 0 {
 			return v[1 : 1+end]
 		}
 	}
-	if i := strings.Index(v, " #"); i >= 0 {
-		v = strings.TrimSpace(v[:i])
-	}
-	return v
+	v, _, _ = strings.Cut(v, " #")
+	return strings.TrimSpace(v)
 }
 
 // ReadDir reads every recipe in dir, in the order of their files' names.

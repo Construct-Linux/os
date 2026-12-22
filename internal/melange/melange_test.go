@@ -21,22 +21,27 @@ func write(t *testing.T, body string) string {
 // dependencies and build environment, constraints and comments dropped, vars substituted; what it
 // makes from its package and the subpackages it declares, named literally, from the package's
 // name or once for each item of a data range, whichever key comes first; its sources from each
-// git-checkout, var-transforms applied, whichever key of its step comes first. A pipeline step's
-// name is no package, and the text of a block scalar is no structure, whatever it looks like,
-// even as an item's first key.
+// git-checkout, var-transforms applied, whichever key of its step comes first, a later step's
+// inputs its own; its patches from each patch step. A pipeline step's name is no package, and the
+// text of a block scalar is no structure, whatever it looks like, even as an item's first key.
 func TestRead(t *testing.T) {
 	r, err := Read(write(t, `# A header comment.
 package:
   name: gdm
+  description: >-
+    The GNOME display manager
   version: "51.0" # GNOME 51
   epoch: 3
   dependencies:
     runtime:
       - gnome-shell
       - glib>=2.80
+    provides:
+      - display-manager=51.0
 
 vars:
   py: "3.13"
+  abi: ""
 
 var-transforms:
   - from: ${{package.version}}
@@ -54,7 +59,7 @@ environment:
   contents:
     packages:
       - accountsservice-dev # for the user list
-      - py${{vars.py}}-docutils
+      - py${{vars.py}}${{vars.abi}}-docutils
 
 pipeline:
   - uses: git-checkout
@@ -72,6 +77,14 @@ pipeline:
     with:
       branch: gnome-51
       repository: https://github.com/Construct-Linux/gdm-theme
+  - uses: oci/push
+    with:
+      tag: latest
+  - runs: |
+      - uses: git-checkout
+  - uses: patch
+    with:
+      patches: ${{package.name}}-wayland.patch  fix-x11.patch
 
 subpackages:
   - name: "${{package.name}}-dev"
@@ -85,6 +98,11 @@ subpackages:
   - description: |
       The manual.
     name: gdm-doc
+
+test:
+  pipeline:
+    - name: version
+      runs: gdm --version
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -105,10 +123,49 @@ subpackages:
 	if len(r.Checkouts) != len(want) || r.Checkouts[0] != want[0] || r.Checkouts[1] != want[1] {
 		t.Errorf("checkouts: %+v, want %+v", r.Checkouts, want)
 	}
+	if got := strings.Join(r.Patches, ","); got != "gdm-wayland.patch,fix-x11.patch" {
+		t.Errorf("patches: %q", got)
+	}
+}
+
+// The package's name, version and epoch are its block's, in whatever order the recipe and the
+// block hold their keys, and whatever else in the recipe is named so.
+func TestReadPackageBlock(t *testing.T) {
+	for _, body := range []string{`vars:
+  name: glib
+  version: "2.80"
+data:
+  - name: greeters
+    items:
+      wayland: the Wayland greeter
+subpackages:
+  - range: greeters
+    name: gdm-greeter-${{range.key}}
+package:
+  epoch: 3
+  version: "51.0"
+  name: gdm
+`, `package:
+  epoch: 3
+  version: "51.0"
+  name: gdm
+vars:
+  epoch: 1
+`} {
+		r, err := Read(write(t, body))
+		if err != nil || r.Name != "gdm" || r.PkgVer() != "51.0-r3" {
+			t.Errorf("%s: %+v, %v", body, r, err)
+		}
+	}
+}
+
+// A layout the reader does not take is no crash: subpackages indented past melange's two spaces.
+func TestReadOddLayout(t *testing.T) {
+	_, _ = Read(write(t, "package:\n  name: gdm\n  version: 51.0\nsubpackages:\n    - name: gdm-dev\n"))
 }
 
 // What the reader cannot make, it refuses instead of guessing: a name or a source with a ${{...}}
-// it does not substitute, a range the recipe's data does not hold, a git-checkout with no
+// it does not substitute or none at all, a range the recipe's data does not hold, a git-checkout with no
 // repository or with both a branch and a tag, no package name, an epoch that is no number.
 func TestReadRefuses(t *testing.T) {
 	const pkg = "package:\n  name: gdm\n  version: 51.0\n  epoch: 0\n"
@@ -116,6 +173,7 @@ func TestReadRefuses(t *testing.T) {
 		"a subpackage's name":        pkg + "subpackages:\n  - name: gdm-${{build.arch}}\n",
 		"a range with no data":       pkg + "subpackages:\n  - range: none\n    name: gdm-${{range.key}}\n",
 		"a need":                     pkg + "environment:\n  contents:\n    packages:\n      - py${{vars.py}}\n",
+		"a need with no name":        pkg + "environment:\n  contents:\n    packages:\n      - =1.0\n",
 		"a branch":                   pkg + "pipeline:\n  - uses: git-checkout\n    with:\n      repository: https://x\n      branch: ${{vars.branch}}\n",
 		"a branch and a tag":         pkg + "pipeline:\n  - uses: git-checkout\n    with:\n      repository: https://x\n      branch: main\n      tag: v1\n",
 		"a checkout's repository":    pkg + "pipeline:\n  - uses: git-checkout\n    with:\n      branch: main\n",
