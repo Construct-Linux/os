@@ -339,64 +339,80 @@ func TestMergeLaysLaterLayersOver(t *testing.T) {
 func filepathDir(name string) string { return filepath.Dir(strings.TrimSuffix(name, "/")) }
 
 // A root built with the release key carries its keyring where construct install and
-// systemd-sysupdate read it, and nothing else task usb keeps beside it: the PCR key's public half
-// and the Secure Boot variables, a test stick's dbx among them, are the ESP's and the kernel
-// image's.
+// systemd-sysupdate read it, in place of the one Wolfi's systemd ships (Fedora's, Ubuntu's and
+// openSUSE's keys), and nothing else task usb keeps beside it: the PCR key's public half and the
+// Secure Boot variables, a test stick's dbx among them, are the ESP's and the kernel image's. A
+// root built without one - the ext4 test disk, never offered an update - carries no keyring at
+// all, and so trusts no distribution's key either.
 func TestTheRootCarriesTheReleaseKeyringAlone(t *testing.T) {
-	t.Chdir(t.TempDir())
-	emptyTar := func(p string) {
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	for _, withKey := range []bool{true, false} {
+		t.Chdir(t.TempDir())
+		rootTar := func(p string, files map[string]string) {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			f, err := os.Create(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tw := tar.NewWriter(f)
+			for name, body := range files {
+				if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: 0o644, Size: int64(len(body))}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := tw.Write([]byte(body)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			f.Close()
+		}
+		rootTar(filepath.Join(out, "rootfs.tar"), map[string]string{"usr/lib/systemd/import-pubring.pgp": "wolfi's keyring"})
+		rootTar(filepath.Join(out, "firmware", "firmware.tar"), nil)
+		for _, d := range []string{filepath.Join(out, "modules"), "image/rootfs", themeDir, cliDir, transfersDir} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := map[string]string{}
+		if withKey {
+			// What task usb leaves in keyDir.
+			writeFile(t, filepath.Join(keyDir, "release.pgp"), []byte("the keyring"))
+			writeFile(t, filepath.Join(keyDir, "pcr-public.pem"), []byte("pcr"))
+			for _, v := range []string{"PK", "KEK", "db", "dbx"} {
+				writeFile(t, filepath.Join(keyDir, "secureboot", v+".auth"), []byte(v))
+			}
+			want = map[string]string{update.KeyringPath: "the keyring", "usr/lib/systemd/import-pubring.pgp": "the keyring"}
+		}
+		dst := filepath.Join(t.TempDir(), "root.tar")
+		if err := merge(rootLayers(false), dst); err != nil {
 			t.Fatal(err)
 		}
-		f, err := os.Create(p)
+		f, err := os.Open(dst)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := tar.NewWriter(f).Close(); err != nil {
-			t.Fatal(err)
+		got := map[string]string{}
+		tr := tar.NewReader(f)
+		for {
+			h, err := tr.Next()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if h.Typeflag == tar.TypeReg {
+				b, _ := io.ReadAll(tr)
+				got[h.Name] = string(b)
+			}
 		}
 		f.Close()
-	}
-	emptyTar(filepath.Join(out, "rootfs.tar"))
-	emptyTar(filepath.Join(out, "firmware", "firmware.tar"))
-	for _, d := range []string{filepath.Join(out, "modules"), "image/rootfs", themeDir, cliDir, transfersDir} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
+		if !maps.Equal(got, want) {
+			t.Errorf("with the release key %v, the root's files: %q, want %q", withKey, got, want)
 		}
-	}
-	// What task usb leaves in keyDir.
-	writeFile(t, filepath.Join(keyDir, "release.pgp"), []byte("the keyring"))
-	writeFile(t, filepath.Join(keyDir, "pcr-public.pem"), []byte("pcr"))
-	for _, v := range []string{"PK", "KEK", "db", "dbx"} {
-		writeFile(t, filepath.Join(keyDir, "secureboot", v+".auth"), []byte(v))
-	}
-	dst := filepath.Join(t.TempDir(), "root.tar")
-	if err := merge(rootLayers(false), dst); err != nil {
-		t.Fatal(err)
-	}
-	f, err := os.Open(dst)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	got := map[string]string{}
-	tr := tar.NewReader(f)
-	for {
-		h, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if h.Typeflag == tar.TypeReg {
-			b, _ := io.ReadAll(tr)
-			got[h.Name] = string(b)
-		}
-	}
-	want := map[string]string{update.KeyringPath: "the keyring", "usr/lib/systemd/import-pubring.pgp": "the keyring"}
-	if !maps.Equal(got, want) {
-		t.Errorf("the root's files from %s: %q, want %q", keyDir, got, want)
 	}
 }
 
