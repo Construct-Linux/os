@@ -306,17 +306,27 @@ func startTPM(dir string) (sock string, stop func(), err error) {
 	if err := cmd.Start(); err != nil {
 		return "", nil, fmt.Errorf("swtpm: %w", err)
 	}
+	var ended error
 	done := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(done) }()
+	go func() { ended = cmd.Wait(); close(done) }()
 	stop = func() {
 		_ = cmd.Process.Kill() // fails only when it already ended
 		<-done
 	}
+	// A socket, not any file, as build/qemu/qemu.sh waits for; an swtpm that cannot make one ends
+	// at once, and how it ended is why.
 	for range 100 {
-		if _, err := os.Stat(sock); err == nil {
+		if fi, err := os.Stat(sock); err == nil && fi.Mode().Type() == os.ModeSocket {
 			return sock, stop, nil
 		}
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-done:
+			if ended == nil {
+				ended = errors.New("exit status 0")
+			}
+			return "", nil, fmt.Errorf("swtpm ended with no socket at %s: %w", sock, ended)
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 	stop()
 	return "", nil, fmt.Errorf("swtpm made no socket at %s", sock)
