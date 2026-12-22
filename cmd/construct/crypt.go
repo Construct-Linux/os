@@ -69,19 +69,20 @@ func makeVar(ctx context.Context, log *slog.Logger, partition string, p person, 
 	if recovery == "" {
 		return "", errors.New("systemd-cryptenroll made no recovery key")
 	}
-	if err := (program.With{Stdin: pw}).Run(ctx, "cryptsetup", "open", "--key-file", "-", partition, installVar); err != nil {
-		return "", err
-	}
+	err = (program.With{Stdin: pw}).Run(ctx, "cryptsetup", "open", "--key-file", "-", partition, installVar)
 	dev := "/dev/mapper/" + installVar
 	// verity: containerd checks its content store with fs-verity, and ext4 takes it only from a
 	// file system made with the feature. A factory reset and a stick's first boot make /var so too.
-	err = program.Run(ctx, "mkfs.ext4", "-q", "-O", "verity", "-L", "var", dev)
+	if err == nil {
+		err = program.Run(ctx, "mkfs.ext4", "-q", "-O", "verity", "-L", "var", dev)
+	}
 	if err == nil {
 		log.Info("preparing /var", "step", update.StepPerson)
 		err = prepareVar(ctx, dev, p, registered)
 	}
-	// Closed though an interrupt cancelled ctx: an open /var holds the partition, and the next
-	// install fails as the kernel reads the new table.
+	// Closed though an interrupt cancelled ctx, and though open failed - an interrupt can end it
+	// once the mapping is made: an open /var holds the partition, and the next install fails as the
+	// kernel reads the new table.
 	cctx, cancel := program.Cleanup(ctx)
 	defer cancel()
 	if cerr := program.Run(cctx, "cryptsetup", "close", installVar); err == nil {

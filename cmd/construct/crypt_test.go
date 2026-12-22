@@ -39,6 +39,24 @@ func TestAnInterruptedInstallClosesItsVar(t *testing.T) {
 	}
 }
 
+// An interrupt that ends cryptsetup open once it has made /var's mapping, before it says so, leaves
+// the mapping all the same: it is closed though the open failed.
+func TestAnInstallInterruptedAsVarOpensClosesIt(t *testing.T) {
+	dir := fakePrograms(t, map[string]string{
+		"cryptsetup":          `echo "$@" >> "$d/ran"; cat > /dev/null; [ "$1" = open ] || exit 0; touch "$d/active"; exec sleep 60`,
+		"systemd-cryptenroll": `[ "$1" = --recovery-key ] && echo fake-recovery-key`,
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go cancelOnceWritten(ctx, cancel, filepath.Join(dir, "active"))
+	if _, err := makeVar(ctx, slog.New(slog.DiscardHandler), "/dev/fake-var", newPerson("ada", "Ada", "correct horse"), false); err == nil {
+		t.Fatal("an interrupted install made /var")
+	}
+	if ran, err := os.ReadFile(filepath.Join(dir, "ran")); err != nil || !strings.Contains(string(ran), "close "+installVar) {
+		t.Errorf("cryptsetup ran %q %v: /var stays open", ran, err)
+	}
+}
+
 // An install whose reader went away - the graphical installer's window closed, construct install
 // --json's records going to a pipe nobody reads - is interrupted as by Ctrl-C, and closes /var's
 // mapping all the same: the next install finds nothing holding the disk. It runs as a process of
