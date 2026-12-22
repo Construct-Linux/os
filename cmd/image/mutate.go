@@ -111,7 +111,7 @@ func mutateSince(dir, base, gremlins, reports string, pkgs []string, w io.Writer
 		if !slices.Contains(changed[path], name) {
 			continue
 		}
-		if batches == nil || size+len(m.ID)+1 > mutantArgs {
+		if batches == nil || size+len(m.ID) >= mutantArgs { //nomutant:conditionals-boundary the kernel takes any argument under 128 KiB; nothing holds mutantArgs to the byte
 			batches, size = append(batches, nil), 0
 		}
 		batches[len(batches)-1] = append(batches[len(batches)-1], m.ID)
@@ -255,11 +255,12 @@ func declSyntax(path string, src []byte) (map[string]string, error) {
 	}
 	decls := map[string]string{}
 	add := func(name string, n ast.Node) {
-		// The declaration's syntax without its positions or comments: what it says, not how it is
-		// laid out. init and _ can be declared more than once; a change to either is the name's.
+		// The declaration's syntax without its positions (parsed without its comments): what it
+		// says, not how it is laid out. init and _ can be declared more than once; a change to
+		// either is the name's.
 		var b strings.Builder
 		ast.Fprint(&b, nil, n, func(field string, v reflect.Value) bool {
-			return field != "Doc" && field != "Comment" && v.Type() != reflect.TypeFor[token.Pos]() && ast.NotNilFilter(field, v)
+			return v.Type() != reflect.TypeFor[token.Pos]() && ast.NotNilFilter(field, v)
 		})
 		decls[name] += b.String()
 	}
