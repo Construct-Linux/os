@@ -8,8 +8,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
+
+	"github.com/Construct-Linux/os/internal/github"
 )
 
 // proposeCmd (fork propose) puts each merge fork merge made cleanly, and check passed, before a
@@ -101,12 +102,5 @@ func propose(ctx context.Context, w where, checkout repo, rel string, o outcome,
 	if err := tree.pushOwn(ctx, "origin", "HEAD", branch); err != nil {
 		return err
 	}
-	create := exec.CommandContext(ctx, "gh", "pr", "create", "--title", title, "--body", body, "--base", "main", "--head", branch, "--label", "update")
-	create.Dir, create.Stdout = checkout.dir, out
-	if create.Run() == nil {
-		return nil
-	}
-	edit := exec.CommandContext(ctx, "gh", "pr", "edit", branch, "--body", body)
-	edit.Dir, edit.Stderr = checkout.dir, out
-	return edit.Run()
+	return github.Propose(ctx, checkout.dir, github.PR{Head: branch, Base: "main", Title: title, Body: body, Labels: []string{"update"}}, out)
 }

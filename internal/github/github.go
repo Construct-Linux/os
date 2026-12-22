@@ -1,6 +1,7 @@
-// Package github is how the repository's programs speak to GitHub's REST API: one client, so
-// every request asks for the same version of the API, with the same token, time limit and limit
-// on how much of an answer is read.
+// Package github is how the repository's programs speak to GitHub: its REST API through one
+// client, so every request asks for the same version of the API, with the same token, time limit
+// and limit on how much of an answer is read; and pull requests through gh (Propose), as whoever
+// it is logged in as.
 package github
 
 import (

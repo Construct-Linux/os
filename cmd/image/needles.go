@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -17,6 +18,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Construct-Linux/os/internal/github"
 	"github.com/Construct-Linux/os/internal/needle"
 	"github.com/Construct-Linux/os/internal/pixels"
 	"github.com/Construct-Linux/os/internal/qemu"
@@ -446,19 +448,9 @@ func needlesPropose(args []string) error {
 			return err
 		}
 		// A proposal run again for the same build updates its pull request, which the branch's
-		// push already did for the commit. By REST: gh pr edit asks GraphQL for classic projects,
-		// which GitHub refuses.
-		body := table + "\n" + reviewChecklist()
-		pr := exec.Command("gh", "pr", "create", "--title", title, "--body", body, "--head", branch, "--base", "main")
-		open := exec.Command("gh", "pr", "view", branch, "--json", "state,number", "--jq", `select(.state == "OPEN") | .number`)
-		open.Dir = *needles
-		if n, err := open.Output(); err == nil && strings.TrimSpace(string(n)) != "" {
-			pr = exec.Command("gh", "api", "-X", "PATCH", "--silent", "repos/{owner}/{repo}/pulls/"+strings.TrimSpace(string(n)),
-				"-f", "title="+title, "-f", "body="+body)
-		}
-		pr.Dir = *needles
-		pr.Stdout, pr.Stderr = os.Stdout, os.Stderr
-		if err := pr.Run(); err != nil {
+		// push already did for the commit.
+		pr := github.PR{Head: branch, Base: "main", Title: title, Body: table + "\n" + reviewChecklist()}
+		if err := github.Propose(context.Background(), *needles, pr, os.Stdout); err != nil {
 			return err
 		}
 	}
