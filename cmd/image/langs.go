@@ -12,10 +12,29 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Construct-Linux/os/internal/lock"
 )
 
-// wolfiIndex is the index of the Wolfi repository image/apko.yaml builds from.
-const wolfiIndex = "https://packages.wolfi.dev/os/x86_64/APKINDEX.tar.gz"
+// readWolfiIndex reads the index of the Wolfi repository the root is built from: image/apko.yaml's
+// https one, which the initrd's configuration names too, for the architecture the roots are.
+func readWolfiIndex() ([]apkPackage, error) {
+	repos, err := configList(lock.Roots["rootfs.tar"].Config, "repositories")
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range repos {
+		if strings.HasPrefix(r, "https://") {
+			idx := r + "/x86_64/APKINDEX.tar.gz"
+			pkgs, err := readIndex(idx)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", idx, err)
+			}
+			return pkgs, nil
+		}
+	}
+	return nil, fmt.Errorf("%s names no https repository", lock.Roots["rootfs.tar"].Config)
+}
 
 // checkSplits (image check-splits) fails when the root installs a package and not what Wolfi or
 // recipes/ split out of it that the desktop needs: its translations, <name>-lang, and a command's
@@ -29,14 +48,16 @@ func checkSplits(rootTar string) error {
 	if err != nil {
 		return err
 	}
-	var index []apkPackage
-	for _, src := range []string{wolfiIndex, filepath.Join("packages", "x86_64", "APKINDEX.tar.gz")} {
-		pkgs, err := readIndex(src)
-		if err != nil {
-			return fmt.Errorf("%s: %w", src, err)
-		}
-		index = append(index, pkgs...)
+	index, err := readWolfiIndex()
+	if err != nil {
+		return err
 	}
+	ours := filepath.Join("packages", "x86_64", "APKINDEX.tar.gz")
+	pkgs, err := readIndex(ours)
+	if err != nil {
+		return fmt.Errorf("%s: %w", ours, err)
+	}
+	index = append(index, pkgs...)
 	if missing := missingSplits(db, index); len(missing) > 0 {
 		return fmt.Errorf("the root lacks the translations or manuals of what it installs; add to image/apko.yaml (or a manual to docsLeftOut, with the reason):\n    - %s", strings.Join(missing, "\n    - "))
 	}

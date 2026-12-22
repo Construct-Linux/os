@@ -148,7 +148,7 @@ func TestLocksCoverConfigs(t *testing.T) {
 		if len(l.Pinned()) == 0 {
 			t.Fatalf("%s pins nothing: task lock", root.Lock)
 		}
-		names, err := configPackages(root.Config)
+		names, err := configList(root.Config, "packages")
 		if err != nil {
 			t.Fatal(err)
 		}

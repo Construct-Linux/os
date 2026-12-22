@@ -32,8 +32,8 @@ import (
 // later. image lock outdated, which the lock workflow runs every Monday, says what task lock -all
 // would move, and moves nothing.
 
-// configPackages are the packages a configuration names, in its order.
-func configPackages(path string) ([]string, error) {
+// configList is a list of a configuration's contents, packages or repositories, in its order.
+func configList(path, list string) ([]string, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -42,7 +42,7 @@ func configPackages(path string) ([]string, error) {
 	in := false
 	for _, line := range strings.Split(string(b), "\n") {
 		switch {
-		case line == "  packages:":
+		case line == "  "+list+":":
 			in = true
 		case strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "    "):
 			in = false
@@ -317,7 +317,7 @@ func lockCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		names, err := configPackages(root.Config)
+		names, err := configList(root.Config, "packages")
 		if err != nil {
 			return err
 		}
@@ -336,9 +336,9 @@ func lockCmd(args []string) error {
 
 // lockOutdated prints what outdated finds in each lock against Wolfi's index of now.
 func lockOutdated(roots []lock.Root) error {
-	index, err := readIndex(wolfiIndex)
+	index, err := readWolfiIndex()
 	if err != nil {
-		return fmt.Errorf("%s: %w", wolfiIndex, err)
+		return err
 	}
 	recipes, err := readRecipes("recipes")
 	if err != nil {
@@ -372,9 +372,9 @@ func lockOutdated(roots []lock.Root) error {
 // above the recipe's: apko then resolves Wolfi's in its place, and lock -all ends in a conflict
 // between the two (mesa-libgallium 26.3.1 beside our mesa 26.3.0) instead of naming the recipe.
 func lockPassed(roots []lock.Root) error {
-	index, err := readIndex(wolfiIndex)
+	index, err := readWolfiIndex()
 	if err != nil {
-		return fmt.Errorf("%s: %w", wolfiIndex, err)
+		return err
 	}
 	recipes, err := readRecipes("recipes")
 	if err != nil {
