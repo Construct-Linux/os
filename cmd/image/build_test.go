@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -255,6 +256,35 @@ func TestTransfersAreThisBuilds(t *testing.T) {
 	for _, f := range stale {
 		if _, err := os.Lstat(filepath.Join(transfersDir, f)); err == nil {
 			t.Errorf("%s, which this build does not write, is laid into the root", f)
+		}
+	}
+}
+
+// The root's transfers are writeTransfers' alone, which the tests above hold to url-file sources:
+// no other layer the repository lays into a root - image/rootfs, the test disk's, the broken
+// release's - has a file where systemd-sysupdate reads a component's transfers (sysupdate.d(5): in
+// /etc, /run, /usr/local/lib and /usr/lib) or construct-update@ the stick's. One there is read as
+// it is, a regular-file source written unchecked.
+func TestOnlyWriteTransfersLaysTransfers(t *testing.T) {
+	dirs := map[string]bool{}
+	for p := range writtenTransfers(t, noUpdates) {
+		dirs[filepath.Dir(p)] = true
+	}
+	component := regexp.MustCompile(`^(etc|run|usr/local/lib|usr/lib)/sysupdate(\.[^/]+)?\.d$`)
+	for _, layer := range []string{"image/rootfs", "image/test/rootfs", "image/test/broken"} {
+		top := filepath.Join("../..", layer)
+		err := filepath.WalkDir(top, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, err := filepath.Rel(top, p)
+			if at := filepath.Dir(rel); dirs[at] || component.MatchString(at) {
+				t.Errorf("%s lays %s, a transfer writeTransfers did not write", layer, rel)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 }
