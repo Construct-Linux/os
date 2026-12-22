@@ -154,15 +154,18 @@ func TestReleaseTasksChangeAnIndexOnlyWhereTheyReadIt(t *testing.T) {
 			}
 			n := len(steps)
 			if len(changes) != 2 || steps[n-2] != changes[0] || steps[n-1] != changes[1] ||
-				!strings.Contains(changes[0], "-at dl ") || !strings.Contains(changes[1], "-at updates/testing ") {
+				!strings.Contains(changes[0], " -kind dl ") || !strings.Contains(changes[1], " -channel testing ") {
 				t.Errorf("release:publish ends with %q; want dl's index changed, then testing's", steps[n-2:])
 			}
 			firstPublish := slices.IndexFunc(steps, publishes)
 			for _, c := range changes {
-				at := strings.Fields(c[strings.Index(c, " -at "):])[1]
+				at := " -kind dl "
+				if i := strings.Index(c, " -channel "); i >= 0 {
+					at = " -channel " + strings.Fields(c[i:])[1] + " "
+				}
 				if i := slices.IndexFunc(steps, func(s string) bool {
 					_, check := indexStep(s)
-					return check && strings.Contains(s, " -at "+at+" ")
+					return check && strings.Contains(s, at)
 				}); i < 0 || i > firstPublish {
 					t.Errorf("%s's index is not checked before anything is published", at)
 				}

@@ -775,7 +775,7 @@ tasks:
     requires: {vars: [VERSION, CHANNEL, CONSTRUCT_DIST_BUCKET]}
     cmds:
       - >-
-        go run ./cmd/image channel-index -bucket {{.CONSTRUCT_DIST_BUCKET}} -at {{if eq .CHANNEL "dl"}}dl -kind dl{{else}}updates/{{.CHANNEL}}{{end}}
+        go run ./cmd/image channel-index -bucket {{.CONSTRUCT_DIST_BUCKET}} {{if eq .CHANNEL "dl"}}-kind dl{{else}}-channel {{.CHANNEL}}{{end}}
         {{if eq .CHECK "true"}}-check{{else}}-key kms:{{.CONSTRUCT_KMS_RELEASE}}{{end}}{{if eq .NEW "true"}} -new{{end}}
         {{if eq .WITHDRAW "true"}}-withdraw{{else}}-add {{.ADD}}{{end}} -version {{.VERSION}} -o _output/channel/{{.CHANNEL}}
 

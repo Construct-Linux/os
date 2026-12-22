@@ -717,7 +717,7 @@ func newUpdateCDN(dir string, versions map[string]string, keyRef, pubring string
 			if i == 0 {
 				from = []string{"-new"}
 			}
-			c, err := indexArgs(append(from, "-key", keyRef, "-add", filepath.Join(dir, v+".release", "SHA256SUMS"), "-version", versions[v], "-o", at))
+			c, err := indexArgs(append(from, "-channel", ch, "-key", keyRef, "-add", filepath.Join(dir, v+".release", "SHA256SUMS"), "-version", versions[v], "-o", at))
 			if err == nil {
 				err = writeIndex(c, pubring)
 			}

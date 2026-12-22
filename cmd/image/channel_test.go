@@ -107,7 +107,7 @@ func TestChannelIndexReadsOnlySigned(t *testing.T) {
 	first := write("rel-20261004.1", releaseSums("20261004.1"))
 	rel.sign(t, first)
 	ch := filepath.Join(dir, "testing")
-	if err := rel.heldTo("-key", rel.key, "-new", "-add", first, "-version", "20261004.1", "-o", ch); err != nil {
+	if err := rel.heldTo("-channel", "testing", "-key", rel.key, "-new", "-add", first, "-version", "20261004.1", "-o", ch); err != nil {
 		t.Fatal(err)
 	}
 	current := filepath.Join(ch, "SHA256SUMS")
@@ -119,7 +119,7 @@ func TestChannelIndexReadsOnlySigned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readSignedIndex(current, keys, channelKind); err != nil {
+	if _, _, err := readSignedIndex(current, keys, channelKind); err != nil {
 		t.Errorf("the index channel-index wrote, read as a machine reads it: %v", err)
 	}
 	next := write("rel-20261005.1", releaseSums("20261005.1"))
@@ -128,7 +128,7 @@ func TestChannelIndexReadsOnlySigned(t *testing.T) {
 	index := func(cur, add string) (string, error) {
 		n++
 		out := filepath.Join(dir, fmt.Sprint("out", n))
-		return filepath.Join(out, "SHA256SUMS"), rel.heldTo("-key", rel.key, "-current", cur, "-add", add, "-version", "20261005.1", "-o", out)
+		return filepath.Join(out, "SHA256SUMS"), rel.heldTo("-channel", "testing", "-key", rel.key, "-current", cur, "-add", add, "-version", "20261005.1", "-o", out)
 	}
 	if _, err := index(current, next); err != nil {
 		t.Fatalf("a signed index and a signed release: %v", err)
@@ -175,7 +175,7 @@ func TestChannelIndexSignsOnlyWithTheReleaseKey(t *testing.T) {
 	writeFile(t, add, []byte(releaseSums("20261004.1")))
 	rel.sign(t, add)
 	ch := filepath.Join(t.TempDir(), "testing")
-	if err := rel.heldTo("-key", other.key, "-new", "-add", add, "-version", "20261004.1", "-o", ch); err == nil {
+	if err := rel.heldTo("-channel", "testing", "-key", other.key, "-new", "-add", add, "-version", "20261004.1", "-o", ch); err == nil {
 		t.Error("signed with another key")
 	}
 	if _, err := os.Stat(filepath.Join(ch, "SHA256SUMS.gpg")); err == nil {
@@ -204,7 +204,7 @@ func TestAnIndexAStrangerSignedReachesNoReleaseKey(t *testing.T) {
 	const kms = "kms:alias/construct-release"
 	index := func(name string) string { return filepath.Join(out, "channel", name) }
 	// The stranger's keyring named, then the index it made signed.
-	if _, err := runImage(t, co, "channel-index", "-pubring", stranger.pubring, "-new", "-add", add, "-version", "20261004.1", "-o", index("named")); err == nil {
+	if _, err := runImage(t, co, "channel-index", "-channel", "testing", "-pubring", stranger.pubring, "-new", "-add", add, "-version", "20261004.1", "-o", index("named")); err == nil {
 		// release.pgp is not there: a step let by stops at reading it, before the key.
 		said, err := runImage(t, co, "sign-release", "-key", kms, "-pubring", "release.pgp", "-index", "-dir", index("named"))
 		if err == nil || strings.Contains(said, "open release.pgp") {
@@ -212,7 +212,7 @@ func TestAnIndexAStrangerSignedReachesNoReleaseKey(t *testing.T) {
 		}
 	}
 	// The repository's key, which channel-index signs with as it writes.
-	if said, err := runImage(t, co, "channel-index", "-key", kms, "-new", "-add", add, "-version", "20261004.1", "-o", index("trusted")); err == nil {
+	if said, err := runImage(t, co, "channel-index", "-channel", "testing", "-key", kms, "-new", "-add", add, "-version", "20261004.1", "-o", index("trusted")); err == nil {
 		t.Errorf("channel-index took a stranger's release: %s", said)
 	}
 	if _, err := os.Stat(filepath.Join(index("trusted"), "SHA256SUMS")); err == nil {
@@ -247,11 +247,11 @@ func TestChannelIndexTakesOnlyReleases(t *testing.T) {
 	next := write("rel-20261005.1", releaseSums("20261005.1"))
 	for what, sums := range broken {
 		add := write("add", sums)
-		if err := key.index(t, []string{"-new", "-add", add, "-version", "20261004.1", "-o", filepath.Join(dir, "added")}); err == nil {
+		if err := key.index(t, []string{"-channel", "testing", "-new", "-add", add, "-version", "20261004.1", "-o", filepath.Join(dir, "added")}); err == nil {
 			t.Errorf("a release with %s: added", what)
 		}
 		current := write("current", sums)
-		if err := key.index(t, []string{"-current", current, "-add", next, "-version", "20261005.1", "-o", filepath.Join(dir, "joined")}); err == nil {
+		if err := key.index(t, []string{"-channel", "testing", "-current", current, "-add", next, "-version", "20261005.1", "-o", filepath.Join(dir, "joined")}); err == nil {
 			t.Errorf("an index listing a release with %s: taken", what)
 		}
 	}
@@ -275,7 +275,11 @@ func TestChannelIndexTakesOnlyBuiltVersions(t *testing.T) {
 			if err := os.WriteFile(add, []byte(sums), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			err := key.index(t, []string{"-new", "-kind", kind, "-add", add, "-version", v, "-o", filepath.Join(dir, "out", kind, v)})
+			args := []string{"-new", "-kind", kind, "-add", add, "-version", v, "-o", filepath.Join(dir, "out", kind, v)}
+			if kind == "channel" {
+				args = append(args, "-channel", "testing")
+			}
+			err := key.index(t, args)
 			if built && err != nil {
 				t.Errorf("%s's index refused %s: %v", kind, v, err)
 			} else if !built && err == nil {
@@ -303,12 +307,12 @@ func TestChannelIndex(t *testing.T) {
 		if i == 0 {
 			from = []string{"-new"}
 		}
-		if err := key.index(t, append(from, "-add", rel, "-version", v, "-o", ch)); err != nil {
+		if err := key.index(t, append(from, "-channel", "testing", "-add", rel, "-version", v, "-o", ch)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	b, _ := os.ReadFile(filepath.Join(ch, "SHA256SUMS"))
-	idx, err := parseIndex(b, channelKind)
+	idx, _, err := parseIndex(b, channelKind)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,28 +323,28 @@ func TestChannelIndex(t *testing.T) {
 		t.Errorf("the newest is not first:\n%s", b)
 	}
 	old := write("rel-20261003.1", releaseSums("20261003.1"))
-	if err := key.index(t, []string{"-current", filepath.Join(ch, "SHA256SUMS"), "-add", old, "-version", "20261003.1", "-o", ch}); err == nil {
+	if err := key.index(t, []string{"-channel", "testing", "-current", filepath.Join(ch, "SHA256SUMS"), "-add", old, "-version", "20261003.1", "-o", ch}); err == nil {
 		t.Error("a release older than every version kept: no error")
 	}
-	if err := key.index(t, []string{"-current", filepath.Join(ch, "SHA256SUMS"), "-withdraw", "-version", "20261005.1", "-o", ch}); err != nil {
+	if err := key.index(t, []string{"-channel", "testing", "-current", filepath.Join(ch, "SHA256SUMS"), "-withdraw", "-version", "20261005.1", "-o", ch}); err != nil {
 		t.Fatal(err)
 	}
 	b, _ = os.ReadFile(filepath.Join(ch, "SHA256SUMS"))
-	if idx, _ := parseIndex(b, channelKind); idx["20261005.1"] != nil || len(idx) != 2 {
+	if idx, _, _ := parseIndex(b, channelKind); idx["20261005.1"] != nil || len(idx) != 2 {
 		t.Errorf("after the withdrawal: %v", idx.versions())
 	}
 	short := write("short", strings.Join(strings.Split(releaseSums("20261006.1"), "\n")[:2], "\n"))
-	if err := key.index(t, []string{"-new", "-add", short, "-version", "20261006.1", "-o", ch}); err == nil {
+	if err := key.index(t, []string{"-channel", "testing", "-new", "-add", short, "-version", "20261006.1", "-o", ch}); err == nil {
 		t.Error("a release without its kernel image: no error")
 	}
 	// An index that could not be fetched is not a new channel: only -new starts one.
 	rel := write("rel-20261007.1", releaseSums("20261007.1"))
 	for _, from := range [][]string{{"-current", filepath.Join(dir, "missing")}, {}, {"-new", "-current", filepath.Join(ch, "SHA256SUMS")}} {
-		if err := key.index(t, append(from, "-add", rel, "-version", "20261007.1", "-o", ch)); err == nil {
+		if err := key.index(t, append(from, "-channel", "testing", "-add", rel, "-version", "20261007.1", "-o", ch)); err == nil {
 			t.Errorf("%v: no error", from)
 		}
 	}
-	if _, err := parseIndex([]byte(strings.Repeat("a", 64)+"  evil.sh\n"), channelKind); err == nil {
+	if _, _, err := parseIndex([]byte(strings.Repeat("a", 64)+"  evil.sh\n"), channelKind); err == nil {
 		t.Error("an index naming another file: no error")
 	}
 }
@@ -365,7 +369,7 @@ func TestDLIndex(t *testing.T) {
 		}
 	}
 	b, _ := os.ReadFile(filepath.Join(out, "SHA256SUMS"))
-	idx, err := parseIndex(b, dlKind)
+	idx, _, err := parseIndex(b, dlKind)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +379,7 @@ func TestDLIndex(t *testing.T) {
 	if d, _ := os.ReadFile(filepath.Join(out, "dropped")); string(d) != "construct_20261004.9.raw.xz\n" {
 		t.Errorf("dropped %q", d)
 	}
-	if _, err := parseIndex(b, channelKind); err == nil {
+	if _, _, err := parseIndex(b, channelKind); err == nil {
 		t.Error("a stick read as a channel's release: no error")
 	}
 }
@@ -402,10 +406,77 @@ func TestDLIndexWithdraws(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(out, "SHA256SUMS"))
-	if idx, err := parseIndex(b, dlKind); err != nil || strings.Join(idx.versions(), " ") != "20261004.1" {
+	if idx, _, err := parseIndex(b, dlKind); err != nil || strings.Join(idx.versions(), " ") != "20261004.1" {
 		t.Errorf("dl lists %v (%v) after the withdrawal", idx.versions(), err)
 	}
 	if d, _ := os.ReadFile(filepath.Join(out, "dropped")); string(d) != "construct_20261005.1.raw.xz\n" {
 		t.Errorf("dropped %q, want the withdrawn stick", d)
+	}
+}
+
+// Every channel's index is signed with the one release key, so the channel's name is in what it
+// signs: whoever may write the bucket could otherwise copy testing's index to stable's place,
+// where it verifies as well, and the next promotion would sign stable's from it with testing's
+// releases kept. An index made from another channel's is refused with nothing written; one that
+// names no channel, as every index signed before they named one, is testing's.
+func TestAChannelsIndexNamesItsChannel(t *testing.T) {
+	dir, key := t.TempDir(), newTestRelease(t)
+	pubring, err := os.ReadFile(key.pubring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := update.ParseKeyring(pubring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := func(v string) string {
+		p := filepath.Join(dir, "rel-"+v)
+		writeFile(t, p, []byte(releaseSums(v)))
+		return p
+	}
+	mk := func(channel string, from []string, v string) (string, error) {
+		out := filepath.Join(dir, channel+"-"+v)
+		args := append([]string{"-channel", channel, "-add", release(v), "-version", v, "-o", out}, from...)
+		return filepath.Join(out, update.SumsFile), key.index(t, args)
+	}
+	testingIdx, err := mk("testing", []string{"-new"}, "20261004.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stableIdx, err := mk("stable", []string{"-new"}, "20261003.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{testingIdx: "testing", stableIdx: "stable"} {
+		if _, got, err := readSignedIndex(path, keys, channelKind); err != nil || got != want {
+			t.Errorf("%s's index, read once its signature checks, names %q (%v)", want, got, err)
+		}
+	}
+	unbound := filepath.Join(dir, "unbound")
+	writeFile(t, unbound, []byte(releaseSums("20261002.1")))
+	for _, c := range []struct {
+		channel, current string
+		taken            bool
+	}{
+		{"stable", testingIdx, false}, {"testing", stableIdx, false}, {"stable", stableIdx, true},
+		{"testing", testingIdx, true}, {"testing", unbound, true}, {"stable", unbound, false},
+	} {
+		sums, err := mk(c.channel, []string{"-current", c.current}, "20261005.1")
+		_, serr := os.Stat(sums)
+		if taken := err == nil && serr == nil; taken != c.taken {
+			t.Errorf("%s's index made from %s: taken %v (%v), want %v", c.channel, c.current, taken, err, c.taken)
+		}
+	}
+	for what, sums := range map[string]string{
+		"two channels":                       emptySum + "  " + channelMarker + "testing\n" + emptySum + "  " + channelMarker + "stable\n",
+		"no such channel":                    emptySum + "  " + channelMarker + "nightly\n",
+		"a marker's digest that is a file's": strings.Repeat("a", 64) + "  " + channelMarker + "testing\n",
+	} {
+		if _, _, err := parseIndex([]byte(releaseSums("20261004.1")+sums), channelKind); err == nil {
+			t.Errorf("an index naming %s: taken", what)
+		}
+	}
+	if _, _, err := parseIndex([]byte(stickSums("20261004.1")+emptySum+"  "+channelMarker+"testing\n"), dlKind); err == nil {
+		t.Error("dl's index naming a channel: taken")
 	}
 }

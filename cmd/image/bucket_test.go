@@ -193,7 +193,7 @@ func (b fakeBucket) versionsIn(t *testing.T, r testRelease, at string, kind inde
 	if err := update.Verify(keys, sums, sig); err != nil {
 		t.Fatalf("%s's index does not verify: %v\n%s", at, err, sums)
 	}
-	idx, err := parseIndex(sums, kind)
+	idx, _, err := parseIndex(sums, kind)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestAnIndexChangeKeepsWhatWasPutUpMeanwhile(t *testing.T) {
 			b.put(t, "updates/testing/SHA256SUMS.gpg", tc.sig)
 			b.at(t, tc.point, tc.key, tc.meanwhile)
 			co, add := indexCheckout(t, key, releaseSums("20261006.1"))
-			if said, err := b.channelIndex(t, co, "-at", "updates/testing", "-key", key.key, "-add", add, "-version", "20261006.1", "-o", "testing"); err != nil {
+			if said, err := b.channelIndex(t, co, "-channel", "testing", "-key", key.key, "-add", add, "-version", "20261006.1", "-o", "testing"); err != nil {
 				t.Fatalf("channel-index: %v\n%s", err, said)
 			}
 			if got := b.versionsIn(t, key, "updates/testing", channelKind); got != tc.want {
@@ -260,7 +260,7 @@ func TestDLsIndexChangeKeepsAWithdrawalMadeMeanwhile(t *testing.T) {
 		"dl/SHA256SUMS": withdrawn, "dl/SHA256SUMS.gpg": withdrawnSig, "dl/" + stickName("20261006.1"): nil,
 	})
 	co, add := indexCheckout(t, key, stickSums("20261007.1"))
-	if said, err := b.channelIndex(t, co, "-at", "dl", "-kind", "dl", "-key", key.key, "-add", add, "-version", "20261007.1", "-o", "dl"); err != nil {
+	if said, err := b.channelIndex(t, co, "-kind", "dl", "-key", key.key, "-add", add, "-version", "20261007.1", "-o", "dl"); err != nil {
 		t.Fatalf("channel-index: %v\n%s", err, said)
 	}
 	if got := b.versionsIn(t, key, "dl", dlKind); got != "20261007.1 20261005.1 20261004.1" {
@@ -297,7 +297,7 @@ func TestAFirstIndexIsNotPutOverOneThatIsThere(t *testing.T) {
 	b.put(t, "updates/testing/SHA256SUMS", there)
 	b.put(t, "updates/testing/SHA256SUMS.gpg", thereSig)
 	co, add := indexCheckout(t, key, releaseSums("20261005.1"))
-	first := []string{"-at", "updates/testing", "-new", "-key", key.key, "-add", add, "-version", "20261005.1", "-o", "testing"}
+	first := []string{"-channel", "testing", "-new", "-key", key.key, "-add", add, "-version", "20261005.1", "-o", "testing"}
 	if said, err := b.channelIndex(t, co, first...); err == nil {
 		t.Errorf("a first index over testing's: %s", said)
 	}
@@ -324,7 +324,7 @@ func TestAnIndexCheckPutsNothingUp(t *testing.T) {
 	b.put(t, "updates/testing/SHA256SUMS.gpg", thereSig)
 	for v, ok := range map[string]bool{"20261007.1": true, "20261003.1": false} {
 		co, add := indexCheckout(t, key, releaseSums(v))
-		if said, err := b.channelIndex(t, co, "-at", "updates/testing", "-check", "-add", add, "-version", v, "-o", "testing"); (err == nil) != ok {
+		if said, err := b.channelIndex(t, co, "-channel", "testing", "-check", "-add", add, "-version", v, "-o", "testing"); (err == nil) != ok {
 			t.Errorf("-check of %s: %v\n%s", v, err, said)
 		}
 	}
@@ -353,7 +353,7 @@ func TestAnIndexThatNeverVerifiesIsRefused(t *testing.T) {
 	t.Setenv("PATH", b.bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	defer func(p time.Duration) { indexPause = p }(indexPause)
 	indexPause = time.Millisecond
-	err := channelIndex([]string{"-bucket", "dist", "-at", "updates/testing", "-key", key.key, "-add", add, "-version", "20261006.1", "-o", "testing"})
+	err := channelIndex([]string{"-bucket", "dist", "-channel", "testing", "-key", key.key, "-add", add, "-version", "20261006.1", "-o", "testing"})
 	if !errors.Is(err, errUnsigned) {
 		t.Errorf("an index its signature is not over: %v", err)
 	}
@@ -378,48 +378,49 @@ func TestAnIndexThatNeverVerifiesIsRefused(t *testing.T) {
 func TestAWithdrawnVersionIsInNoIndexSignedAgain(t *testing.T) {
 	key := newTestRelease(t)
 	for name, c := range map[string]struct {
-		at, sums string
-		args     []string
-		want     string // the versions at at once it is changed; "" when it is refused
+		channel, sums string
+		args          []string
+		want          string // the versions in the channel's index once it is changed; "" when it is refused
 	}{
-		"a release added":    {"updates/testing", releaseSums("20261007.1"), []string{"-add", "", "-version", "20261007.1", "-key", key.key}, ""},
-		"a release checked":  {"updates/testing", releaseSums("20261007.1"), []string{"-add", "", "-version", "20261007.1", "-check"}, ""},
-		"it promoted":        {"updates/stable", releaseSums("20261006.1"), []string{"-add", "", "-version", "20261006.1", "-key", key.key}, ""},
-		"it taken out again": {"updates/testing", "", []string{"-withdraw", "-version", "20261006.1", "-key", key.key}, "20261005.1 20261004.1"},
+		"a release added":    {"testing", releaseSums("20261007.1"), []string{"-add", "", "-version", "20261007.1", "-key", key.key}, ""},
+		"a release checked":  {"testing", releaseSums("20261007.1"), []string{"-add", "", "-version", "20261007.1", "-check"}, ""},
+		"it promoted":        {"stable", releaseSums("20261006.1"), []string{"-add", "", "-version", "20261006.1", "-key", key.key}, ""},
+		"it taken out again": {"testing", "", []string{"-withdraw", "-version", "20261006.1", "-key", key.key}, "20261005.1 20261004.1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newFakeBucket(t)
-			for at, versions := range map[string][]string{"updates/testing": {"20261006.1", "20261005.1", "20261004.1"}, "updates/stable": {"20261005.1", "20261004.1"}} {
-				var sums string
+			for ch, versions := range map[string][]string{"testing": {"20261006.1", "20261005.1", "20261004.1"}, "stable": {"20261005.1", "20261004.1"}} {
+				sums := emptySum + "  " + channelMarker + ch + "\n"
 				for _, v := range versions {
 					sums += releaseSums(v)
 				}
 				index, sig := key.signedIndex(t, sums)
-				b.put(t, at+"/SHA256SUMS", index)
-				b.put(t, at+"/SHA256SUMS.gpg", sig)
+				b.put(t, "updates/"+ch+"/SHA256SUMS", index)
+				b.put(t, "updates/"+ch+"/SHA256SUMS.gpg", sig)
 			}
 			co, add := indexCheckout(t, key, c.sums)
 			withdrawnIn(t, co, "20261006.1")
-			args := append([]string{"-at", c.at, "-o", "out"}, c.args...)
+			at := "updates/" + c.channel
+			args := append([]string{"-channel", c.channel, "-o", "out"}, c.args...)
 			if i := slices.Index(args, "-add"); i >= 0 {
 				args[i+1] = add
 			}
-			was := b.get(t, c.at+"/SHA256SUMS")
+			was := b.get(t, at+"/SHA256SUMS")
 			said, err := b.channelIndex(t, co, args...)
 			if c.want != "" {
 				if err != nil {
 					t.Fatalf("%v: %s", err, said)
 				}
-				if got := b.versionsIn(t, key, c.at, channelKind); got != c.want {
-					t.Errorf("%s lists %s, want %s", c.at, got, c.want)
+				if got := b.versionsIn(t, key, at, channelKind); got != c.want {
+					t.Errorf("%s lists %s, want %s", at, got, c.want)
 				}
 				return
 			}
 			if err == nil || !strings.Contains(said, "20261006.1") || !strings.Contains(said, "withdrawn") {
 				t.Errorf("not refused for 20261006.1, withdrawn: %v: %s", err, said)
 			}
-			if !bytes.Equal(b.get(t, c.at+"/SHA256SUMS"), was) {
-				t.Errorf("%s changed", c.at)
+			if !bytes.Equal(b.get(t, at+"/SHA256SUMS"), was) {
+				t.Errorf("%s changed", at)
 			}
 			for _, call := range b.calls(t) {
 				if !strings.HasPrefix(call, "s3api get-object ") {
@@ -436,12 +437,12 @@ func TestAWithdrawnVersionIsInNoIndexSignedAgain(t *testing.T) {
 func TestAnIndexChangeThatCannotBeMadeIsRefused(t *testing.T) {
 	key := newTestRelease(t)
 	for name, c := range map[string]struct {
-		at, sums string
-		args     []string
-		why      string
+		sums string
+		args []string
+		why  string
 	}{
-		"a version not listed withdrawn": {"updates/testing", "", []string{"-withdraw", "-version", "20261009.1"}, "does not list 20261009.1"},
-		"a kernel image at dl": {"dl", stickSums("20261007.1") + strings.Repeat("a", 64) + "  construct_20261007.1.efi\n",
+		"a version not listed withdrawn": {"", []string{"-channel", "testing", "-withdraw", "-version", "20261009.1"}, "does not list 20261009.1"},
+		"a kernel image at dl": {stickSums("20261007.1") + strings.Repeat("a", 64) + "  construct_20261007.1.efi\n",
 			[]string{"-kind", "dl", "-add", "", "-version", "20261007.1"}, `"construct_20261007.1.efi" is not a release's file`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -452,7 +453,7 @@ func TestAnIndexChangeThatCannotBeMadeIsRefused(t *testing.T) {
 				b.put(t, at+"/SHA256SUMS.gpg", sig)
 			}
 			co, add := indexCheckout(t, key, c.sums)
-			args := append([]string{"-at", c.at, "-key", key.key, "-o", "out"}, c.args...)
+			args := append([]string{"-key", key.key, "-o", "out"}, c.args...)
 			if i := slices.Index(args, "-add"); i >= 0 {
 				args[i+1] = add
 			}

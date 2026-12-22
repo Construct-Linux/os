@@ -20,7 +20,7 @@
 //	image release-version                       the next vYYYYMMDD.N, from the remote's tags (cmd/image/calver.go)
 //	image release-log [-id i-...] [-file f]     follow a builder's log in the logs bucket (cmd/image/releaselog.go)
 //	image release-notes -version v -packages f  a release's notes (cmd/image/notes.go)
-//	image channel-index -key ref -version v -add|-withdraw  a channel's index with a release added or withdrawn, signed (cmd/image/channel.go)
+//	image channel-index -channel c|-kind dl -key ref -version v -add|-withdraw  a channel's index with a release added or withdrawn, signed (cmd/image/channel.go)
 //	image packages missing|prune                the recipes packages/ lacks, a wave a line; builds no recipe makes out (cmd/image/packages.go)
 //	image packages sources                      every recipe's git-checkout branch and tag on its remote (cmd/image/sources.go)
 //	image lock write [-all] | index             the locks from apko's resolution, or Wolfi's lines bumped to its index (cmd/image/lock.go)
