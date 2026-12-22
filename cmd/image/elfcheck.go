@@ -38,7 +38,7 @@ func checkELF(root layer) ([]string, error) {
 			return nil
 		}
 		files[h.Name] = true
-		if h.Size < 64 {
+		if h.Size < 64 { //nomutant:conditionals-boundary a 64-byte ELF file is its header alone, with no dynamic section to need a library
 			return nil
 		}
 		br := bufio.NewReader(r)
@@ -78,7 +78,7 @@ func checkELF(root layer) ([]string, error) {
 		return nil, err
 	}
 	exists := func(name string) bool {
-		for i := 0; i < 16; i++ {
+		for range 16 {
 			if files[name] {
 				return true
 			}

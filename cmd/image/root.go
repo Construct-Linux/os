@@ -277,7 +277,7 @@ func merge(layers []layer, dst string) error {
 			if err := tw.WriteHeader(h); err != nil {
 				return err
 			}
-			if r != nil && h.Typeflag == tar.TypeReg {
+			if h.Typeflag == tar.TypeReg {
 				_, err := io.Copy(tw, r)
 				return err
 			}

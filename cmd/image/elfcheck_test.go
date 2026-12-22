@@ -143,3 +143,19 @@ func TestCheckELFRefusesARunpathOutsideTheImage(t *testing.T) {
 		})
 	}
 }
+
+// dlopen is libc's: an object that NEEDs no library loads none, so its RUNPATH finds nothing for
+// a plugin, and a plugin's library only that RUNPATH reaches is not found.
+func TestCheckELFRefusesAPluginWhoseOnlyHostNeedsNothing(t *testing.T) {
+	root := t.TempDir()
+	elfObject(t, root, "usr/lib/plug/libq.so", false, "")
+	elfObject(t, root, "usr/lib/other/host", false, "/usr/lib/plug")
+	elfObject(t, root, "usr/lib/other/plugin.so", false, "", "libq.so")
+	problems, err := checkELF(dirLayer{dir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"usr/lib/other/plugin.so: libq.so not found"}; !slices.Equal(problems, want) {
+		t.Fatalf("checkELF = %q, want %q", problems, want)
+	}
+}

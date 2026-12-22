@@ -59,7 +59,7 @@ func nextVersion(day time.Time, tags []string) string {
 	n := 0
 	for _, t := range tags {
 		d, k, err := parseCalVer(strings.TrimPrefix(strings.TrimPrefix(t, "refs/tags/"), "v"))
-		if err == nil && d.Format("20060102") == date && k > n {
+		if err == nil && d.Format("20060102") == date && k > n { //nomutant:conditionals-boundary k equal to n sets n to the value it holds
 			n = k
 		}
 	}

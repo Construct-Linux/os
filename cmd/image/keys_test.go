@@ -1073,3 +1073,31 @@ func TestSignReleaseRefusesAPubringMachinesWouldRefuse(t *testing.T) {
 		t.Error("SHA256SUMS.gpg written")
 	}
 }
+
+// sign-release names the flag it lacks: a key with no keyring to check its signature against,
+// or a keyring with no key, is a person's mistake, not a file that could not be read.
+func TestSignReleaseNeedsTheKeyAndItsPubring(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "SHA256SUMS"), []byte("sums\n"))
+	key := keyFile(t, newEd25519(t))
+	for _, args := range [][]string{{"-key", key}, {"-pubring", filepath.Join(dir, "release.pgp")}} {
+		if err := signRelease(append(args, "-dir", dir)); !refusedFor(err, "-key and -pubring are required") {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+}
+
+// packages-list writes the baked root's packages where -o says, and refuses without -o.
+func TestPackagesListWritesTheBakedRootsPackages(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := packagesList(nil); !refusedFor(err, "-o is required") {
+		t.Errorf("no -o: %v", err)
+	}
+	writeFile(t, filepath.Join(out, "usb", "root", apkDB), []byte("P:mesa\nV:26.2.1-r0\n\nP:gdm\nV:51.0-r3\n"))
+	if err := packagesList([]string{"-o", "packages.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile("packages.txt"); err != nil || string(got) != "gdm 51.0-r3\nmesa 26.2.1-r0\n" {
+		t.Errorf("packages.txt = %q, %v", got, err)
+	}
+}
