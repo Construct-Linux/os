@@ -56,17 +56,39 @@ const usage = `usage:
   construct 1password  install | update`
 
 // interruptible is the context every command runs on, cancelled by what ends a command early, so
-// that the command still undoes what it changed (program.Cleanup). SIGHUP too: a dropped SSH
-// session must still let a command undo what it changed (bench puts the machine's own settings
-// back), which a process killed by the signal never does. SIGPIPE too: the reader of its output
-// gone - the graphical installer's window closed - is a person who stopped it, and Go dies of the
-// signal at the next write to standard output unless it is caught, when the write fails instead.
-func interruptible() (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
+// that the command still undoes what it changed (program.Cleanup), and the standard output it
+// writes to. SIGHUP too: a dropped SSH session must still let a command undo what it changed
+// (bench puts the machine's own settings back), which a process killed by the signal never does.
+// The reader of its output gone - the graphical installer's window closed - is a person who
+// stopped it as well: a write to that standard output which finds its pipe broken cancels the
+// context. SIGPIPE is caught, else Go dies of it at that write, and goes no further: Go delivers it
+// for a broken pipe on any descriptor, and one to a program construct runs that ended before
+// reading all it was given is that program's business.
+func interruptible() (context.Context, io.Writer, context.CancelFunc) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	ctx, cancel := context.WithCancel(ctx)
+	pipe := make(chan os.Signal, 1)
+	signal.Notify(pipe, syscall.SIGPIPE)
+	return ctx, readerGone{os.Stdout, cancel}, func() { signal.Stop(pipe); cancel(); stop() }
+}
+
+// readerGone is a standard output that cancels the command's context when a write to it finds
+// its reader gone.
+type readerGone struct {
+	w      io.Writer
+	cancel context.CancelFunc
+}
+
+func (r readerGone) Write(p []byte) (int, error) {
+	n, err := r.w.Write(p)
+	if errors.Is(err, syscall.EPIPE) {
+		r.cancel()
+	}
+	return n, err
 }
 
 func main() {
-	ctx, stop := interruptible()
+	ctx, stdout, stop := interruptible()
 	defer stop()
 	// systemd-sleep runs its hooks by name: usr/lib/systemd/system-sleep/construct-power is this.
 	if filepath.Base(os.Args[0]) == "construct-power" {
@@ -85,35 +107,35 @@ func main() {
 	case "boot-check":
 		err = update.BootCheck(ctx, systemctl{}, update.Vars(update.EFIVars), journal())
 	case "install":
-		err = installCmd(ctx, os.Args[2:], os.Stdin, os.Stdout)
+		err = installCmd(ctx, os.Args[2:], os.Stdin, stdout)
 	case "disks":
-		err = disksCmd(os.Args[2:], os.Stdout)
+		err = disksCmd(os.Args[2:], stdout)
 	case "pending":
-		err = pendingCmd(ctx, os.Args[2:], os.Stdout, "/usr/lib/os-release")
+		err = pendingCmd(ctx, os.Args[2:], stdout, "/usr/lib/os-release")
 	case "theme":
-		err = themeCmd(os.Args[2:], os.Stdout)
+		err = themeCmd(os.Args[2:], stdout)
 	case "live":
 		err = liveCmd("/sys", "/etc", "/var", installerEntry)
 	case "firmware":
-		err = firmwareCmd(ctx, os.Args[2:], os.Stdout)
+		err = firmwareCmd(ctx, os.Args[2:], stdout)
 	case "firewall":
-		err = firewallCmd(ctx, os.Args[2:], os.Stdout)
+		err = firewallCmd(ctx, os.Args[2:], stdout)
 	case "power":
-		err = powerCmd(ctx, os.Args[2:], os.Stdout)
+		err = powerCmd(ctx, os.Args[2:], stdout)
 	case "bench":
-		err = benchCmd(ctx, os.Args[2:], os.Stdout)
+		err = benchCmd(ctx, os.Args[2:], stdout)
 	case "report":
-		err = reportCmd(ctx, os.Args[2:], os.Stdout)
+		err = reportCmd(ctx, os.Args[2:], stdout)
 	case "diagnose":
-		err = diagnoseCmd(ctx, os.Args[2:], os.Stdout)
+		err = diagnoseCmd(ctx, os.Args[2:], stdout)
 	case "channel":
-		err = channelCmd(os.Args[2:], os.Stdout, "/")
+		err = channelCmd(os.Args[2:], stdout, "/")
 	case "1password":
-		err = onePasswordCmd(ctx, os.Args[2:], os.Stdout)
+		err = onePasswordCmd(ctx, os.Args[2:], stdout)
 	case "key":
-		err = keyCmd(ctx, os.Args[2:], os.Stdin, os.Stdout)
+		err = keyCmd(ctx, os.Args[2:], os.Stdin, stdout)
 	case "kernel-profile":
-		err = kernelProfileCmd(ctx, os.Args[2:], os.Stdout)
+		err = kernelProfileCmd(ctx, os.Args[2:], stdout)
 	default:
 		err = fmt.Errorf("unknown command %q\n%s", os.Args[1], usage)
 	}

@@ -45,10 +45,10 @@ func TestAnInterruptedInstallClosesItsVar(t *testing.T) {
 // its own, since what a write to a broken standard output does is the process's.
 func TestAnInstallWhoseReaderWentAwayClosesItsVar(t *testing.T) {
 	if os.Getenv("CONSTRUCT_TEST_CHILD") == t.Name() {
-		ctx, stop := interruptible()
+		ctx, stdout, stop := interruptible()
 		defer stop()
-		// installCmd's --json logger.
-		log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{ReplaceAttr: dropTime}))
+		// installCmd's --json logger, on the standard output main gives it.
+		log := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{ReplaceAttr: dropTime}))
 		_, err := makeVar(ctx, log, "/dev/fake-var", newPerson("ada", "Ada", "correct horse"), false)
 		fmt.Fprintln(os.Stderr, "makeVar:", err)
 		os.Exit(0)
@@ -85,7 +85,7 @@ func TestAnInstallWhoseReaderWentAwayClosesItsVar(t *testing.T) {
 // that must not come.
 func TestABrokenPipeOtherThanStandardOutputDoesNotInterrupt(t *testing.T) {
 	if os.Getenv("CONSTRUCT_TEST_CHILD") == t.Name() {
-		ctx, stop := interruptible()
+		ctx, _, stop := interruptible()
 		defer stop()
 		err := (program.With{Stdin: bytes.Repeat([]byte("x"), 4<<20)}).Run(ctx, "true")
 		time.Sleep(200 * time.Millisecond)
