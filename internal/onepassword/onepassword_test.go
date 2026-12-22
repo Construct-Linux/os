@@ -190,3 +190,30 @@ func TestTwoInstallsAtOnceTakeTurns(t *testing.T) {
 		t.Error("a tarball 1Password did not sign was installed")
 	}
 }
+
+// An install never goes back: a signed tarball older than the tree installed - an old one a cache
+// or a mirror serves again - is refused and the installed tree kept. Older by version, not by
+// name: 8.12.9 is older than 8.12.10. The same version again, or a newer one, installs.
+func TestAnOlderTarballDoesNotReplaceANewerOne(t *testing.T) {
+	a := app{dir: filepath.Join(t.TempDir(), "1Password")}
+	for _, step := range []struct {
+		version, installed string
+		refused            bool
+	}{
+		{"8.12.10", "8.12.10", false},
+		{"8.12.9", "8.12.10", true},
+		{"8.12.10", "8.12.10", false},
+		{"8.13.0", "8.13.0", false},
+		{"8.12.50", "8.13.0", true},
+	} {
+		_, err := a.put(tarball(t, []entry{{name: "1password-" + step.version + ".x64/1password", mode: 0o755}}), `"`+step.version+`"`)
+		if (err != nil) != step.refused {
+			t.Errorf("%s over the installed: %v, want refused %v", step.version, err, step.refused)
+		}
+		// The test's tarball writes each file's name as its content.
+		b, _ := os.ReadFile(filepath.Join(a.dir, "1password"))
+		if want := "1password-" + step.installed + ".x64/1password"; string(b) != want {
+			t.Errorf("after %s, the installed tree is %q, want %s's", step.version, b, step.installed)
+		}
+	}
+}
