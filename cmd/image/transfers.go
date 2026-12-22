@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 
@@ -25,9 +26,15 @@ const noUpdates = "https://updates.construct.invalid"
 // make systemd-sysupdate (through systemd-pull) check SHA256SUMS.gpg against import-pubring.pgp
 // and each file against SHA256SUMS as it copies it - a regular-file source is taken unchecked.
 // updates is where machines check for updates: the update CDN (infra updates.tf), each channel's
-// index at <updates>/<channel>/, or noUpdates. The directory is made whole each time: the root
+// index at <updates>/<channel>/, or noUpdates: one https URL and nothing else, refused otherwise -
+// http is fetched in the clear, and after a newline systemd-sysupdate reads settings of the
+// source's own, a Type=regular-file among them. The directory is made whole each time: the root
 // lays all of it in, and what an earlier build wrote would ship with this one.
 func writeTransfers(updates string) error {
+	if u, err := url.Parse(updates); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.String() != updates {
+		return fmt.Errorf("updates at %q (CONSTRUCT_UPDATE_URL): not one https URL with no user, query or fragment", updates)
+	}
 	if err := os.RemoveAll(transfersDir); err != nil {
 		return err
 	}
