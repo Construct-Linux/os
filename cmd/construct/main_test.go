@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -27,6 +29,34 @@ func TestAnInstallAsksForTheDisksName(t *testing.T) {
 		if err := confirm(bufio.NewReader(strings.NewReader(typed)), &out, disk); err == nil {
 			t.Errorf("%q was taken for the disk's name", typed)
 		}
+	}
+}
+
+// pending reads the kernel images on the ESP the machine booted from, wherever systemd mounted it
+// (bootctl, as systemd-sysupdate's PathRelativeTo=esp finds it): gpt-auto takes /boot when the
+// root leaves it empty, /efi otherwise.
+func TestPendingReadsTheESPSystemdBootedFrom(t *testing.T) {
+	esp := filepath.Join(t.TempDir(), "efi")
+	for _, name := range []string{update.ImageID + "_20261211.1.efi", update.ImageID + "_20261212.1+3-0.efi"} {
+		if err := os.MkdirAll(filepath.Join(esp, "EFI/Linux"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(esp, "EFI/Linux", name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fakePrograms(t, map[string]string{"bootctl": `[ "$1" = --print-esp-path ] || exit 1; echo ` + esp})
+	osRelease := filepath.Join(t.TempDir(), "os-release")
+	if err := os.WriteFile(osRelease, []byte("ID=construct\nIMAGE_VERSION=20261211.1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mark := filepath.Join(t.TempDir(), "reboot-required")
+	var out bytes.Buffer
+	if err := pendingCmd(t.Context(), []string{"--mark", mark}, &out, osRelease); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(mark); out.String() != "20261212.1\n" || string(b) != "20261212.1\n" {
+		t.Errorf("pending said %q and marked %q, want 20261212.1", out.String(), b)
 	}
 }
 

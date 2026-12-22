@@ -89,7 +89,7 @@ func main() {
 	case "disks":
 		err = disksCmd(os.Args[2:], os.Stdout)
 	case "pending":
-		err = pendingCmd(os.Args[2:], os.Stdout)
+		err = pendingCmd(ctx, os.Args[2:], os.Stdout, "/usr/lib/os-release")
 	case "theme":
 		err = themeCmd(os.Args[2:], os.Stdout)
 	case "live":
@@ -268,13 +268,11 @@ func installCmd(ctx context.Context, args []string, in io.Reader, out io.Writer)
 		return err
 	}
 	defer func() { _ = unmount() }() // read-only
-	// systemd-boot, signed for Secure Boot, and the keys to enroll: the ESP this booted from -
-	// the stick's - which systemd mounts (gpt-auto) and bootctl finds.
-	var espPath bytes.Buffer
-	if err := (program.With{Stdout: &espPath}).Run(ctx, "bootctl", "--print-esp-path"); err != nil {
+	// systemd-boot, signed for Secure Boot, and the keys to enroll: the stick's ESP.
+	esp, err := bootedESP(ctx)
+	if err != nil {
 		return err
 	}
-	esp := strings.TrimSpace(espPath.String())
 	// The kernel's own word on what Disks read of it: an exclusive open fails while anything has
 	// a partition - mounted, swap, under another device. Read-only: closing a disk opened for
 	// writing has udev look at it again. Not held, as mkfs and cryptsetup open the new partitions
@@ -466,22 +464,37 @@ func (systemctl) Reboot(ctx context.Context) error {
 	return program.Run(ctx, "systemctl", "reboot")
 }
 
+// bootedESP is where the ESP this machine booted from is mounted: gpt-auto mounts it at /boot or
+// /efi, both on the root, and bootctl says which, as systemd-sysupdate finds it to write kernel
+// images (PathRelativeTo=esp).
+func bootedESP(ctx context.Context) (string, error) {
+	var out bytes.Buffer
+	if err := (program.With{Stdout: &out}).Run(ctx, "bootctl", "--print-esp-path"); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out.String()), nil
+}
+
 // pendingCmd prints the version systemd-boot starts at the next boot when it is newer than the
-// running one, and with --mark writes it to that file - which the session turns into "restart to
-// update" - or removes the file when nothing waits. It reads the ESP, not the update's source: the
-// answer must not need the network, or the stick the update came from.
-func pendingCmd(args []string, out io.Writer) error {
+// running one, whose os-release is at osRelease, and with --mark writes it to that file - which
+// the session turns into "restart to update" - or removes the file when nothing waits. It reads
+// the ESP, not the update's source: the answer must not need the network, or the stick the
+// update came from.
+func pendingCmd(ctx context.Context, args []string, out io.Writer, osRelease string) error {
 	fl := flag.NewFlagSet("pending", flag.ContinueOnError)
 	mark := fl.String("mark", "", "write the pending version here, or remove this file when there is none")
 	if err := fl.Parse(args); err != nil {
 		return err
 	}
-	booted, err := update.BootedVersion("/usr/lib/os-release")
+	booted, err := update.BootedVersion(osRelease)
 	if err != nil {
 		return fmt.Errorf("the running version: %w", err)
 	}
-	// systemd's gpt-auto mounts the booted ESP at /boot.
-	entries, err := os.ReadDir("/boot/EFI/Linux")
+	esp, err := bootedESP(ctx)
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(filepath.Join(esp, "EFI/Linux"))
 	if err != nil {
 		return err
 	}
