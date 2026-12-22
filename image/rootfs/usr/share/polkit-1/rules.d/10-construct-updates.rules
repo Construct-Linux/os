@@ -1,0 +1,10 @@
+// A machine's channel is root's to change (sudo construct channel): the session updates the host
+// target alone - the default component, which construct channel --link makes the followed
+// channel's - as systemd-sysupdated's policy lets an active session. Every other target it offers,
+// each channel's own component among them, asks for an administrator, as installing a chosen
+// version does. Before the packages' rules, so that none of theirs lets one through.
+polkit.addRule(function (action, subject) {
+    if (action.id == "org.freedesktop.sysupdate1.update" && action.lookup("class") != "host") {
+        return polkit.Result.AUTH_ADMIN;
+    }
+});
