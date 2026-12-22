@@ -980,7 +980,7 @@ func (r *report) desktopViews(v *qemu.VM, g *guest, l *lf, sc screen) {
 	}
 	var title string
 	until(20*time.Second, time.Second, func() bool {
-		_ = g.evalJSON(`return Shell.AppSystem.get_default().lookup_app("org.gnome.Settings.desktop").get_windows()[0]?.get_title() ?? "";`, &title)
+		_ = g.evalJSON(`return lfAppWindow("org.gnome.Settings.desktop")?.get_title() ?? "";`, &title)
 		return title != ""
 	})
 	time.Sleep(3 * time.Second) // the panel fills in after the window maps
@@ -1380,7 +1380,7 @@ func (r *report) gtkViews(v *qemu.VM, g *guest, l *lf, light bool) {
 		return k
 	}
 	var frame struct{ X, Y, W, H int }
-	if err := g.evalJSON(fmt.Sprintf(`const w = Shell.AppSystem.get_default().lookup_app(%q).get_windows()[0];
+	if err := g.evalJSON(fmt.Sprintf(`const w = lfAppWindow(%q);
 		w.activate(global.get_current_time()); return lfWindow(w);`, id), &frame); err != nil {
 		r.add("view:gtk"+suffix, false, err.Error())
 		return
@@ -1416,7 +1416,7 @@ func (r *report) gtkViews(v *qemu.VM, g *guest, l *lf, light bool) {
 	l.buttonState("gtk-pressed"+suffix, "gtk-hover"+suffix, maxBtn)
 	_ = v.Button(false)
 	time.Sleep(time.Second)
-	_, _ = g.eval(fmt.Sprintf(`Shell.AppSystem.get_default().lookup_app(%q).get_windows()[0].unmaximize(); true`, id))
+	_ = g.evalJSON(fmt.Sprintf(`lfAppWindow(%q).unmaximize(); return true;`, id), new(bool))
 	_ = v.PointTo(16000, 30000)
 	time.Sleep(time.Second)
 	// The pointer over the headerbar's New Tab button, the second from the start, until GTK shows
@@ -1447,14 +1447,14 @@ func (r *report) gtkViews(v *qemu.VM, g *guest, l *lf, light bool) {
 	_ = v.Key("esc")
 	time.Sleep(time.Second)
 	// A window maximized: no ring, no radius, no shadow (S3).
-	if err := g.evalJSON(fmt.Sprintf(`const w = Shell.AppSystem.get_default().lookup_app(%q).get_windows()[0]; w.maximize(); return true;`, id), new(bool)); err != nil {
+	if err := g.evalJSON(fmt.Sprintf(`lfAppWindow(%q).maximize(); return true;`, id), new(bool)); err != nil {
 		r.add("view:gtk-maximized"+suffix, false, err.Error())
 	} else {
 		time.Sleep(2 * time.Second)
 		r.add("view:gtk-maximized"+suffix, true, "Text Editor maximized")
 		shot("gtk-maximized")
 		l.maximized(id, "gtk-maximized"+suffix)
-		_, _ = g.eval(fmt.Sprintf(`Shell.AppSystem.get_default().lookup_app(%q).get_windows()[0].unmaximize(); true`, id))
+		_ = g.evalJSON(fmt.Sprintf(`lfAppWindow(%q).unmaximize(); return true;`, id), new(bool))
 		time.Sleep(time.Second)
 	}
 	// A warning: a file the editor has open changes on disk, and it says so in a banner.
