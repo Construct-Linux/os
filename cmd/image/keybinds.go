@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 )
 
@@ -92,21 +91,4 @@ func keydConf(conf string) map[string]map[string]string {
 		sections[section][strings.TrimSpace(k)] = strings.TrimSpace(v)
 	}
 	return sections
-}
-
-// keydMods are keyd's modifier prefixes, by chordKey's name for each.
-var keydMods = map[string]string{"C": "ctrl", "S": "shift", "A": "alt", "M": "super"}
-
-// keydChordKey is what keyd sends for a binding ("C-insert") in chordKey's spelling, or the
-// binding itself, marked, when it is no chord (layer(control), macro(...)).
-func keydChordKey(sends string) string {
-	parts := strings.Split(sends, "-")
-	keys := []string{parts[len(parts)-1]}
-	for _, m := range parts[:len(parts)-1] {
-		keys = append(keys, keydMods[m])
-	}
-	if strings.ContainsAny(sends, "()") || slices.Contains(keys, "") {
-		return "keyd:" + sends
-	}
-	return chordKey(keys)
 }

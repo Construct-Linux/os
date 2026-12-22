@@ -520,18 +520,8 @@ func accelChord(accel string) string {
 // it sends instead.
 func keydMeta(conf string) map[string]string {
 	m := map[string]string{}
-	in := false
-	for _, line := range strings.Split(conf, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[") {
-			in = line == "[meta]"
-			continue
-		}
-		k, val, ok := strings.Cut(line, "=")
-		if !in || !ok || strings.HasPrefix(line, "#") {
-			continue
-		}
-		m[chordKey([]string{"super", strings.TrimSpace(k)})] = strings.TrimSpace(val)
+	for k, v := range keydConf(conf)["meta"] {
+		m[chordKey([]string{"super", k})] = v
 	}
 	return m
 }

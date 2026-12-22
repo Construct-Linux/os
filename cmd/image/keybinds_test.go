@@ -60,6 +60,23 @@ func keydStrays(table keysTable, conf string) []string {
 	return out
 }
 
+// keydMods are keyd's modifier prefixes, by chordKey's name for each.
+var keydMods = map[string]string{"C": "ctrl", "S": "shift", "A": "alt", "M": "super"}
+
+// keydChordKey is what keyd sends for a binding ("C-insert") in chordKey's spelling, or the
+// binding itself, marked, when it is no chord (layer(control), macro(...)).
+func keydChordKey(sends string) string {
+	parts := strings.Split(sends, "-")
+	keys := []string{parts[len(parts)-1]}
+	for _, m := range parts[:len(parts)-1] {
+		keys = append(keys, keydMods[m])
+	}
+	if strings.ContainsAny(sends, "()") || slices.Contains(keys, "") {
+		return "keyd:" + sends
+	}
+	return chordKey(keys)
+}
+
 // What keyd reads, not how the file spells it, is compared, and every part of the file: a
 // composite layer ([meta+shift]), a remap of the Super key itself in another layer or a file it
 // includes bind Super chords as surely as [meta] does.
