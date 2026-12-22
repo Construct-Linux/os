@@ -616,3 +616,42 @@ func TestLifecycleKeepsTheOneRelease(t *testing.T) {
 		}
 	}
 }
+
+// The forged sticks are refused in one boot: the first plugged in at boot, as a stick left in the
+// machine is, and the others into the running machine one after another, each pulled out once it
+// was refused - and each refusal read from its own stick's unit, not from the one before it.
+func TestForgedSticksAreRefusedInOneBoot(t *testing.T) {
+	t.Chdir(t.TempDir())
+	dir := t.TempDir()
+	forgedSticks(t, dir)
+	sg := newStickGuest(t, pullRefusals,
+		[2]string{"os-release", lifeVersions["v1"] + "\n"},
+		[2]string{"ls /boot/EFI/Linux/", "construct_" + lifeVersions["v1"] + ".efi\n"})
+	r := &report{dir: dir}
+	synctest.Test(t, func(t *testing.T) {
+		if _, err := r.refuseForged(fakeLifeRun(t, dir, lifeVersions)); err != nil {
+			t.Error(err)
+		}
+	})
+	if n := len(sg.fm.starts); n != 1 {
+		t.Errorf("%d boots", n)
+	}
+	var plugged, pulled []string
+	for _, c := range sg.fm.executed("device_add") {
+		plugged = append(plugged, filepath.Base(sg.nodes[c["arguments"].(map[string]any)["drive"].(string)]))
+	}
+	for _, c := range sg.fm.executed("device_del") {
+		pulled = append(pulled, c["arguments"].(map[string]any)["id"].(string))
+	}
+	if want := []string{"v2-badsig.raw", "v2-sums.raw", "v2-uki.raw"}; !slices.Equal(plugged, want) {
+		t.Errorf("plugged in %v, want %v", plugged, want)
+	}
+	if len(pulled) != len(plugged) {
+		t.Errorf("pulled out %v", pulled)
+	}
+	for forgery := range pullRefusals {
+		if x, ok := checkOf(r, "refuse a stick: "+forgery); !ok || !x.ok {
+			t.Errorf("%+v", x)
+		}
+	}
+}
