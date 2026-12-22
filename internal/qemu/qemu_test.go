@@ -2,6 +2,7 @@ package qemu
 
 import (
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,22 +25,46 @@ func TestGPU(t *testing.T) {
 	}
 }
 
-// fakeSwtpm puts first on PATH an swtpm that makes its control socket only when socket is set,
-// then waits as swtpm does for a QEMU; it answers the file its process id is written to.
-func fakeSwtpm(t *testing.T, socket bool) string {
+// fakeSwtpm puts first on PATH an swtpm, this test binary, that makes what makes names where
+// swtpm's control socket goes: a "socket", then waits as swtpm does for a QEMU; a plain "file", or
+// "nothing", then ends as an swtpm that could not start does, with status 3. It answers the file
+// its process id is written to.
+func fakeSwtpm(t *testing.T, makes string) string {
 	t.Helper()
-	dir := t.TempDir()
-	pidFile := filepath.Join(dir, "pid")
-	script := "#!/bin/sh\necho $$ > " + pidFile + "\n"
-	if socket {
-		script += `for a; do case $a in type=unixio,path=*) : > "${a#type=unixio,path=}";; esac; done` + "\n"
-	}
-	script += "exec sleep 1000\n"
-	if err := os.WriteFile(filepath.Join(dir, "swtpm"), []byte(script), 0o755); err != nil {
+	exe, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
+	dir := t.TempDir()
+	if err := os.Symlink(exe, filepath.Join(dir, "swtpm")); err != nil {
+		t.Fatal(err)
+	}
+	pidFile := filepath.Join(dir, "pid")
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKE_SWTPM", makes)
+	t.Setenv("FAKE_SWTPM_PID", pidFile)
 	return pidFile
+}
+
+// fakeSwtpmMain is the swtpm fakeSwtpm puts on PATH.
+func fakeSwtpmMain(makes string) {
+	_ = os.WriteFile(os.Getenv("FAKE_SWTPM_PID"), []byte(strconv.Itoa(os.Getpid())), 0o644)
+	var path string
+	for _, a := range os.Args[1:] {
+		if p, ok := strings.CutPrefix(a, "type=unixio,path="); ok {
+			path = p
+		}
+	}
+	switch makes {
+	case "socket":
+		if l, err := net.Listen("unix", path); err == nil {
+			time.Sleep(time.Hour)
+			_ = l.Close()
+		}
+	case "file":
+		_ = os.WriteFile(path, nil, 0o600)
+	}
+	os.Exit(3)
 }
 
 // gone fails t when the process whose id is in pidFile still runs.
@@ -58,10 +83,11 @@ func gone(t *testing.T, pidFile string) {
 	}
 }
 
-// A swtpm whose QEMU never comes is stopped, not left running until the harness exits: one that
-// made no socket, and one stopped because QEMU did not start.
+// A swtpm whose QEMU never comes is stopped, not left running until the harness exits; one that
+// ends before it makes its socket is refused as it ends, with how it ended, and so is one that
+// leaves a file that is no socket where its socket goes.
 func TestAnSwtpmNoQEMUUsesIsStopped(t *testing.T) {
-	pidFile := fakeSwtpm(t, true)
+	pidFile := fakeSwtpm(t, "socket")
 	sock, stop, err := startTPM(t.TempDir())
 	if err != nil || !strings.HasSuffix(sock, "swtpm.sock") {
 		t.Fatalf("startTPM = %q, %v", sock, err)
@@ -69,11 +95,14 @@ func TestAnSwtpmNoQEMUUsesIsStopped(t *testing.T) {
 	stop()
 	gone(t, pidFile)
 
-	pidFile = fakeSwtpm(t, false)
-	if _, _, err := startTPM(t.TempDir()); err == nil {
-		t.Fatal("an swtpm without a socket was taken")
+	for _, makes := range []string{"nothing", "file"} {
+		pidFile = fakeSwtpm(t, makes)
+		var ended *exec.ExitError
+		if _, _, err := startTPM(t.TempDir()); !errors.As(err, &ended) || ended.ExitCode() != 3 {
+			t.Errorf("an swtpm that made %s and ended: %v", makes, err)
+		}
+		gone(t, pidFile)
 	}
-	gone(t, pidFile)
 }
 
 // fakeQEMU puts first on PATH a qemu-system-x86_64 that makes no QMP socket and then runs then, a
