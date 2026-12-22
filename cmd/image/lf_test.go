@@ -336,6 +336,42 @@ func TestCSSChecks(t *testing.T) {
 	}
 }
 
+// G1 bans the stock shell's black at 65% however the sheet writes it, and only where a rule uses
+// it: a comment that names it is not the colour, nor is black at another alpha or white at 65%.
+func TestStockBlack(t *testing.T) {
+	var sheet strings.Builder
+	for _, s := range cssBars {
+		sheet.WriteString(s + " { background-color: #172028; border: 1px solid #2A3843; }\n")
+	}
+	for _, s := range slices.Concat(cssLevel2, cssLevel3) {
+		sheet.WriteString(s + " { background-color: #1F2A33; border: 1px solid #2A3843; }\n")
+	}
+	for _, s := range cssRingsOnly {
+		sheet.WriteString(s + " { border: 1px solid #2A3843; }\n")
+	}
+	for _, c := range []struct {
+		rule string
+		ok   bool
+	}{
+		{`.overview-tile { background-color: rgba(0, 0, 0, 0.65); }`, false},
+		{`.overview-tile { background-color: rgba(0, 0, 0, .65); }`, false},
+		{`.overview-tile { background-color: rgba(0, 0, 0, 65%); }`, false},
+		{`.overview-tile { box-shadow: 0 2px 4px #000000a6; }`, false},
+		{`/* was rgba(0, 0, 0, 0.65) */ .overview-tile { background-color: #1f2a33; }`, true},
+		{`.overview-tile { background-color: rgba(0, 0, 0, 0.5); color: rgba(255, 255, 255, 0.65); }`, true},
+	} {
+		l := testLF(t, 1)
+		l.shell(shellSeen{CSS: sheet.String() + c.rule})
+		i := slices.IndexFunc(l.r.results, func(x result) bool { return x.name == "lf: css contract G1" })
+		if i < 0 {
+			t.Fatalf("%s: no G1", c.rule)
+		}
+		if x := l.r.results[i]; x.ok != c.ok {
+			t.Errorf("%s: G1 %v, want %v: %s", c.rule, x.ok, c.ok, x.detail)
+		}
+	}
+}
+
 // C1 as G3 reads it: the accent and white at an alpha over a surface, written opaque, are the
 // palette's; a mix of the accent and the error colour, or a grey, are not.
 func TestComposite(t *testing.T) {
