@@ -166,8 +166,8 @@ func factoryFreshEtc(t *testing.T) string {
 	for db, body := range map[string]string{
 		"passwd":  "root:x:0:0:root:/root:/bin/bash\n",
 		"shadow":  "root:!*:20000::::::\n",
-		"group":   "root:x:0:\nwheel:x:10:\ndocker:x:125:\nlpadmin:x:994:\n",
-		"gshadow": "root:!*::\nwheel:!*::\ndocker:!*::\nlpadmin:!*::\n",
+		"group":   "root:x:0:\nwheel:x:10:\ndocker:x:125:\nlpadmin:x:994:\nconstruct-live:x:993:\n",
+		"gshadow": "root:!*::\nwheel:!*::\ndocker:!*::\nlpadmin:!*::\nconstruct-live:!*::\n",
 	} {
 		writeFile(t, filepath.Join(etc, db), []byte(body))
 	}

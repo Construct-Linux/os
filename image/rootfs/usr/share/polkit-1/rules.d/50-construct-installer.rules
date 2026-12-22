@@ -1,10 +1,12 @@
 // The live session runs construct install from the graphical installer (construct-installer) without
-// a password: the live user exists only on a stick nobody is installed from (construct live), and is
-// root's already through sudo. Only construct, only from the active local session.
+// a password: its user is in construct-live, which only construct live gives, to the live user of a
+// root nobody is installed on (internal/account), who is root's already through sudo. Not the name
+// live: Settings or Initial Setup can make a user of that name on an installed machine. Only
+// construct, only from the active local session.
 polkit.addRule(function (action, subject) {
     if (action.id == "org.freedesktop.policykit.exec" &&
         action.lookup("program") == "/usr/bin/construct" &&
-        subject.user == "live" && subject.local && subject.active) {
+        subject.isInGroup("construct-live") && subject.local && subject.active) {
         return polkit.Result.YES;
     }
 });

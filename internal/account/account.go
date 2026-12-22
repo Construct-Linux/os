@@ -48,8 +48,10 @@ const FirstUID = 1000
 // (recipes/accountsservice, extra_admin_groups). logind gives the session its devices.
 var Groups = []string{"wheel", "docker", "lpadmin"}
 
-// Live is the user a root with nobody installed boots into.
-var Live = User{Name: "live", RealName: "Live session", UID: FirstUID, Groups: Groups, SudoNoPassword: true}
+// Live is the user a root with nobody installed boots into. construct-live (image/rootfs's
+// sysusers.d) is what the installer's polkit rule trusts, not the name: a user named live can be
+// made on an installed machine, and nothing but construct live gives the group.
+var Live = User{Name: "live", RealName: "Live session", UID: FirstUID, Groups: slices.Concat(Groups, []string{"construct-live"}), SudoNoPassword: true}
 
 var validName = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,30}$`)
 
