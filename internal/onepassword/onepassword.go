@@ -36,6 +36,8 @@ const (
 	// etagFile records the ETag of the tarball installed: an update asks for the headers alone
 	// and downloads 200 MB only when they changed.
 	etagFile = ".construct-etag"
+	// versionFile records the version installed, below which no tarball installs.
+	versionFile = ".construct-version"
 )
 
 // An app is where 1Password comes from, the key file its signature is checked against, and the
@@ -106,7 +108,9 @@ func (a app) install(ctx context.Context) (string, error) {
 }
 
 // put installs tarball, which 1Password signed, as the tree served with etag: extracted beside the
-// installed tree, and swapped in whole.
+// installed tree, and swapped in whole, unless it is older than that tree. The signature says the
+// tarball is 1Password's, not that it is their newest: an old one a cache or a mirror serves
+// again would bring back what the newer one fixed.
 func (a app) put(tarball, etag string) (string, error) {
 	staged := a.dir + ".new"
 	if err := os.RemoveAll(staged); err != nil {
@@ -116,11 +120,17 @@ func (a app) put(tarball, etag string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if installed, err := os.ReadFile(filepath.Join(a.dir, versionFile)); err == nil && older(version, string(installed)) {
+		_ = os.RemoveAll(staged)
+		return "", fmt.Errorf("1Password %s is older than the %s installed", version, installed)
+	}
 	if err := permissions(staged); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(staged, etagFile), []byte(etag), 0o644); err != nil {
-		return "", err
+	for file, record := range map[string]string{etagFile: etag, versionFile: version} {
+		if err := os.WriteFile(filepath.Join(staged, file), []byte(record), 0o644); err != nil {
+			return "", err
+		}
 	}
 	old := a.dir + ".old"
 	_ = os.RemoveAll(old)
@@ -134,6 +144,33 @@ func (a app) put(tarball, etag string) (string, error) {
 	}
 	_ = os.RemoveAll(old)
 	return version, nil
+}
+
+// older is whether version v is below installed, compared number by number until one differs
+// (8.12.9 is below 8.12.10). Where v has no number to compare, it is older: what cannot be
+// ordered does not replace the installed tree. Where installed has none, nothing holds v back.
+func older(v, installed string) bool {
+	a, b := strings.Split(v, "."), strings.Split(installed, ".")
+	for i := range max(len(a), len(b)) {
+		x, y := 0, 0
+		var errX, errY error
+		if i < len(a) {
+			x, errX = strconv.Atoi(a[i])
+		}
+		if i < len(b) {
+			y, errY = strconv.Atoi(b[i])
+		}
+		if errY != nil {
+			return false
+		}
+		if errX != nil {
+			return true
+		}
+		if x != y {
+			return x < y
+		}
+	}
+	return false
 }
 
 // keyring is 1Password's code-signing key, refused unless it is the one pinned.
