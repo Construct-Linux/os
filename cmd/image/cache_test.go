@@ -142,3 +142,87 @@ func TestPackagesCacheIsKeyedByWhatEveryRecipeBuildShares(t *testing.T) {
 		}
 	}
 }
+
+// cacheBucket stands a directory for the bucket behind the aws cacheCheckout put on PATH:
+// head-object finds what cp stored there, cp copies either way, and sync fails when failSync.
+func cacheBucket(t *testing.T, calls string, failSync bool) {
+	t.Helper()
+	bucket := t.TempDir()
+	sync := ""
+	if failSync {
+		sync = "[ \"$2\" != sync ] || exit 1\n"
+	}
+	writeFile(t, filepath.Join(filepath.Dir(calls), "aws"), []byte("#!/bin/sh\necho aws \"$@\" >> "+calls+"\n"+sync+
+		"B="+bucket+"\n"+`case "$1 $2" in
+"s3api head-object") [ -f "$B/$6" ] && exit 0; echo 'An error occurred (404) when calling the HeadObject operation: Not Found' >&2; exit 254 ;;
+"s3 cp") case $4 in
+	s3://*) cp "$B/${4#s3://*/}" "$5" ;;
+	*) mkdir -p "$(dirname "$B/${5#s3://*/}")" && cp "$4" "$B/${5#s3://*/}" ;;
+	esac ;;
+esac
+`))
+	must(t, os.Chmod(filepath.Join(filepath.Dir(calls), "aws"), 0o755))
+}
+
+// What cache push stores of the outputs built, cache pull lays back where their builds wrote
+// them; an output not built is not stored, and one the bucket lacks is a miss.
+func TestCachePullLaysBackWhatPushStored(t *testing.T) {
+	env, err := os.ReadFile("../../build/versions.env")
+	must(t, err)
+	clone, calls := cacheCheckout(t, env, nil)
+	cacheBucket(t, calls, false)
+	t.Chdir(clone)
+	built := map[string]string{"_output/kernel/bzImage": "kernel", "_output/modules/m.ko": "module", "_output/firmware/firmware.tar": "firmware"}
+	for p, b := range built {
+		writeFile(t, p, []byte(b))
+	}
+	must(t, cacheCmd([]string{"push"}))
+	for _, d := range []string{"_output/kernel", "_output/modules", "_output/firmware"} {
+		must(t, os.RemoveAll(d))
+	}
+	must(t, cacheCmd([]string{"pull"}))
+	for p, want := range built {
+		if b, err := os.ReadFile(p); err != nil || string(b) != want {
+			t.Errorf("%s after pull: %q, %v; want %q", p, b, err, want)
+		}
+	}
+	if b, _ := os.ReadFile(calls); strings.Contains(string(b), "docker load") || strings.Contains(string(b), "docker save") {
+		t.Errorf("the QEMU image, neither built nor stored, went through docker:\n%s", b)
+	}
+}
+
+// A sync of packages/ that fails fails pull and push: a builder that went on would build every
+// recipe, or store outputs beside packages/ it did not store.
+func TestCacheFailsWithTheSyncOfPackages(t *testing.T) {
+	env, err := os.ReadFile("../../build/versions.env")
+	must(t, err)
+	for _, cmd := range []string{"pull", "push"} {
+		clone, calls := cacheCheckout(t, env, nil)
+		cacheBucket(t, calls, true)
+		t.Chdir(clone)
+		if err := cacheCmd([]string{cmd}); err == nil {
+			t.Errorf("cache %s passed a failed sync", cmd)
+		}
+	}
+}
+
+// cache takes pull or push alone, and the bucket from CONSTRUCT_PACKAGES_BUCKET; anything else is
+// refused before the bucket is asked.
+func TestCacheTakesPullOrPushAndABucket(t *testing.T) {
+	env, err := os.ReadFile("../../build/versions.env")
+	must(t, err)
+	clone, calls := cacheCheckout(t, env, nil)
+	t.Chdir(clone)
+	for _, args := range [][]string{{"pull", "push"}, {"fetch"}} {
+		if err := cacheCmd(args); err == nil {
+			t.Errorf("%q passed", args)
+		}
+	}
+	t.Setenv("CONSTRUCT_PACKAGES_BUCKET", "")
+	if err := cacheCmd([]string{"pull"}); err == nil {
+		t.Error("pull without a bucket passed")
+	}
+	if b, _ := os.ReadFile(calls); len(b) > 0 {
+		t.Errorf("the bucket was asked:\n%s", b)
+	}
+}
