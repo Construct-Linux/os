@@ -38,6 +38,7 @@
 //	image check-key <keyring>                   the release keyring holds Ed25519 signing keys only
 //	image check-lock rootfs.tar|initrd.tar      the root installs what its lock pins, and the recipes' packages, not Wolfi's
 //	image check-splits                          every package in the root comes with its translations, every command with its manual
+//	image growth                                no area grew since the base unless a commit's Grows: trailer says why (cmd/image/growth.go)
 //
 // A key is a reference (internal/sign): a PEM file, or kms:<key> for one in AWS KMS.
 package main
@@ -134,6 +135,8 @@ func main() {
 		} else {
 			err = checkLock(os.Args[2])
 		}
+	case "growth":
+		err = checkGrowth(".", os.Stdout)
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}

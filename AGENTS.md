@@ -223,6 +223,7 @@ the change when one applies.
 | changed | run | and look at |
 |---|---|---|
 | Go | `task check` (what CI runs on a pull request) | a test for the behaviour, not for the lines |
+| an area's lines (a `cmd/<x>`, an `internal/<pkg>`, Taskfile.yml, recipes, image, .github; code and tests apart, blank and comment lines aside) | `task check`, whose `image growth` fails an area grown since the base (`CONSTRUCT_BASE_REF`, else the merge-base with origin/main) | for each area that grew, a commit's `Grows: <area> <code\|tests> <lines> <why>` trailer: a line earns its place by a reason, as a rule here does |
 | a recipe | `task build -- <name>`, `task lock` (which builds both roots), `task disk -- -test` | the package's files, `.PKGINFO` depends/provides, and the lock's diff: the recipe's package and nothing of Wolfi's |
 | an affected image or package behaviour | `task test` (ext4 disk, kernel given directly) | the report and relevant screenshots in `_output/test`: a PASS means a window opened, not that it looks right |
 | a shell extension, or the shell itself | `task test` | `shell-startup.txt` (the session's shell from its unit to the last extension loaded, each extension's own load) and `idle.txt` (the session at rest: CPU, wakeups, what is busy), against the last build's: the run keeps the last one's in `_output/test.prev` and prints how each moved |
