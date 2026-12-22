@@ -415,8 +415,8 @@ func (r *report) factoryReset(l *lifeRun, g *guest) {
 	// Whether the guest answered is the last command's status: cat fails on the marker it should not find.
 	gone, err := g.run(`ls /var/home/; getent passwd `+lifecycleUser+`; cat /etc/construct-marker 2>&1; true`, "")
 	r.add("factory reset forgets the person", err == nil && !strings.Contains(gone, lifecycleUser) && !strings.Contains(gone, "kept"), oneLine(gone)+errText(err))
-	setup, _ := g.run(`for i in $(seq 60); do loginctl list-sessions --no-legend | grep -q gnome-initial-setup && break; sleep 2; done; loginctl list-sessions --no-legend | awk '{print $3}' | sort -u | tr '\n' ' '`, "")
-	r.add("initial setup for the new person", strings.Contains(setup, "gnome-initial-setup"), "sessions: "+setup)
+	setup, sessions := g.waitSession("gnome-initial-setup", 2*time.Minute)
+	r.add("initial setup for the new person", setup, "sessions: "+oneLine(sessions))
 }
 
 // lifecycleKeyPIN is the security key's PIN: another secret than the person's password, as a

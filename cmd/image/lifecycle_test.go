@@ -89,7 +89,7 @@ func TestFactoryResetRebootsOnlyWhenTheMachineWentDown(t *testing.T) {
 			newFakeGuest(t, stuck,
 				[2]string{"os-release", lifeVersions["v2"] + "\n"},
 				[2]string{"ls /var/home/", "cat: /etc/construct-marker: No such file or directory\n"},
-				[2]string{"loginctl", "gnome-initial-setup "})
+				[2]string{"loginctl list-sessions", "session c2 gnome-initial-setup user yes \n"})
 			r := &report{dir: t.TempDir()}
 			synctest.Test(t, func(t *testing.T) {
 				r.factoryReset(&lifeRun{versions: lifeVersions}, &guest{cid: 3})
@@ -242,6 +242,7 @@ func TestNoAnswerIsNoAbsence(t *testing.T) {
 					[2]string{"os-release", v1 + "\n"},
 					[2]string{"ls /var/home/", "cat: /etc/construct-marker: No such file or directory\n"},
 					[2]string{"ls /boot/EFI/Linux/", "construct_" + v1 + ".efi\n"},
+					[2]string{"loginctl list-sessions", "session c2 gnome-initial-setup user yes \n"},
 					[2]string{"is-active", "active\n"})
 				sg.fm.boots = s.boots
 				if !answered {
