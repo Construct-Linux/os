@@ -1,7 +1,10 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,5 +66,32 @@ func TestReportTimesEachCheck(t *testing.T) {
 	}
 	if took := time.Since(began).Seconds(); total > took {
 		t.Errorf("the checks' %.3f s are more than the run's %.3f s", total, took)
+	}
+}
+
+// A run that left core dumps and journal errors keeps the boot's whole journal and the errors'
+// context in it, from one fetch: the whole journal over ssh is the largest thing a run reads.
+func TestTheWholeJournalIsFetchedOnce(t *testing.T) {
+	bin := t.TempDir()
+	fetches := filepath.Join(bin, "fetches")
+	ssh := "#!/bin/sh\nfor a; do last=$a; done\ncase $last in\n" +
+		"'journalctl -b -q --no-pager -o short-monotonic') echo >> " + fetches + "; printf '[   11.000000] construct y[2]: before it\\n[   12.000000] construct x[1]: an error\\n' ;;\n" +
+		"'journalctl -b -p err -q --no-pager -o short-monotonic') echo '[   12.000000] construct x[1]: an error' ;;\n" +
+		"*'coredumpctl --no-pager --no-legend list'*) echo '      1 /usr/bin/gnome-shell' ;;\n" +
+		"esac\n"
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(ssh), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	r := &report{dir: t.TempDir()}
+	r.system(&guest{cid: 1})
+	b, _ := os.ReadFile(fetches)
+	if n := strings.Count(string(b), "\n"); n != 1 {
+		t.Errorf("the whole journal was fetched %d times", n)
+	}
+	for file, want := range map[string]string{"journal.txt": "before it", "journal-context.txt": "before it"} {
+		if b, err := os.ReadFile(filepath.Join(r.dir, file)); err != nil || !strings.Contains(string(b), want) {
+			t.Errorf("%s: %q, %v", file, b, err)
+		}
 	}
 }
