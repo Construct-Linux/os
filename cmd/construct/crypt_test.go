@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Construct-Linux/os/internal/program"
 )
 
 // An install interrupted while /var is made closes /var's mapping all the same: one left open
@@ -73,5 +76,26 @@ func TestAnInstallWhoseReaderWentAwayClosesItsVar(t *testing.T) {
 	}
 	if !strings.Contains(string(ran), "close "+installVar) {
 		t.Errorf("construct ended %v, cryptsetup ran %q: /var stays open", err, ran)
+	}
+}
+
+// A broken pipe that is not standard output's - a program construct runs that ends before it
+// reads all it is given - is the program's business: the command goes on, where an interrupt
+// would end it. A process of its own, as signals are the process's; the wait is for a signal
+// that must not come.
+func TestABrokenPipeOtherThanStandardOutputDoesNotInterrupt(t *testing.T) {
+	if os.Getenv("CONSTRUCT_TEST_CHILD") == t.Name() {
+		ctx, stop := interruptible()
+		defer stop()
+		err := (program.With{Stdin: bytes.Repeat([]byte("x"), 4<<20)}).Run(ctx, "true")
+		time.Sleep(200 * time.Millisecond)
+		fmt.Printf("ran: %v, interrupted: %v\n", err, ctx.Err())
+		os.Exit(0)
+	}
+	child := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	child.Env = append(os.Environ(), "CONSTRUCT_TEST_CHILD="+t.Name())
+	out, err := child.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "ran: <nil>, interrupted: <nil>") {
+		t.Errorf("a program that left its standard input unread: %v %s", err, out)
 	}
 }
