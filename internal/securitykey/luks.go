@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Encrypted says whether the running /var is LUKS2: whether systemd-cryptsetup opened it as
@@ -84,10 +85,19 @@ func Enroll(ctx context.Context, run, partition, password, device, pin string) (
 	// An interrupt can end systemd-cryptenroll after it wrote the slot, or Enroll just after
 	// systemd-cryptenroll finished: the header is read on a context the interrupt did not cancel,
 	// so that the slot is answered, or wiped when systemd-cryptenroll did not finish, since an
-	// error names no slot for the caller to take back.
+	// error names no slot for the caller to take back. It is read until it can be, for the minute
+	// that context lasts: only the header says which slot is new, and one neither answered nor
+	// wiped opens the disk with a key nothing lists or removes.
 	cctx, cancel := program.Cleanup(ctx)
 	defer cancel()
 	after, aerr := tokenSlots(cctx, partition)
+	for aerr != nil && cctx.Err() == nil {
+		select {
+		case <-cctx.Done():
+		case <-time.After(250 * time.Millisecond):
+			after, aerr = tokenSlots(cctx, partition)
+		}
+	}
 	if err != nil {
 		if slot, serr := newSlot(before, after); aerr == nil && serr == nil {
 			if werr := Wipe(cctx, partition, password, slot); werr != nil {
@@ -97,7 +107,7 @@ func Enroll(ctx context.Context, run, partition, password, device, pin string) (
 		return 0, notTouched(err)
 	}
 	if aerr != nil {
-		return 0, aerr
+		return 0, fmt.Errorf("the key's slot is written, and the disk's header, which says which slot it is, cannot be read: %w; the slot stays in the header", aerr)
 	}
 	return newSlot(before, after)
 }
