@@ -42,7 +42,14 @@ func TestAKernelImageNamesItsSlot(t *testing.T) {
 		fails string
 	}{
 		"its own": {image: peImage(t, map[string]string{".osrel": "IMAGE_VERSION=1.1\n", ".cmdline": good})},
+		// os-release(5) lets a value be quoted; the version is the same, and is read as the
+		// running system's is (BootedVersion).
+		"its own, quoted": {image: peImage(t, map[string]string{".osrel": "ID=construct\nIMAGE_VERSION=\"1.1\"\n", ".cmdline": good})},
 		"another version": {image: peImage(t, map[string]string{".osrel": "IMAGE_VERSION=1.10\n", ".cmdline": good}),
+			fails: "os-release"},
+		"another version, quoted": {image: peImage(t, map[string]string{".osrel": "IMAGE_VERSION='1.10'\n", ".cmdline": good}),
+			fails: "os-release"},
+		"a version in another field": {image: peImage(t, map[string]string{".osrel": "VERSION_ID=1.1\nX_IMAGE_VERSION=1.1\n", ".cmdline": good}),
 			fails: "os-release"},
 		"another slot": {image: peImage(t, map[string]string{".osrel": "IMAGE_VERSION=1.1\n", ".cmdline": strings.ReplaceAll(good, strings.ReplaceAll(verity, "-", ""), "3f3c0a487b275b3b73c2385422d45830")}),
 			fails: verity},
