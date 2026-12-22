@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/Construct-Linux/os/internal/github"
+	"github.com/Construct-Linux/os/internal/harness"
 	"github.com/Construct-Linux/os/internal/needle"
 	"github.com/Construct-Linux/os/internal/pixels"
 	"github.com/Construct-Linux/os/internal/qemu"
@@ -354,7 +355,7 @@ small{color:#9FB3C0}</style><h1>Look: this run against the needles</h1>`)
 // them.
 func needlesPropose(args []string) error {
 	fl := flag.NewFlagSet("needles-propose", flag.ExitOnError)
-	from := fl.String("from", filepath.Join(out, "test"), "the run")
+	from := fl.String("from", harness.TestDir, "the run")
 	needles := fl.String("needles", "", "the needles checkout (NEEDLES)")
 	_ = fl.Parse(args)
 	if *needles == "" {

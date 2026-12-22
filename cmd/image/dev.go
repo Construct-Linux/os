@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Construct-Linux/os/internal/account"
+	"github.com/Construct-Linux/os/internal/harness"
 	"github.com/Construct-Linux/os/internal/qemu"
 )
 
@@ -202,7 +203,7 @@ func themeDev(args []string) error {
 	}
 	fmt.Printf("built and loaded in %s\n", time.Since(start).Round(time.Second))
 
-	dir := filepath.Join(out, "test")
+	dir := harness.TestDir
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
@@ -245,7 +246,7 @@ func typeDev(args []string) error {
 		return err
 	}
 	v, g := qemu.Attach(d.QMP, d.CID), &guest{cid: d.CID}
-	dir := filepath.Join(out, "test")
+	dir := harness.TestDir
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}

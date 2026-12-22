@@ -18,8 +18,8 @@ import (
 // in, and the log release:check keeps of its output (Taskfile.yml tees it there). infra's builder
 // copies both to the logs bucket, the report's directory under its base name.
 var harnessTasks = []struct{ task, dir, log string }{
-	{"test:usb", "_output/test", "_output/logs/test-usb.log"},
-	{"test:lifecycle", "_output/lifecycle", "_output/logs/test-lifecycle.log"},
+	{"test:usb", harness.TestDir, "_output/logs/test-usb.log"},
+	{"test:lifecycle", harness.LifecycleDir, "_output/logs/test-lifecycle.log"},
 }
 
 // maxNewIssues is the most issues one task's run opens. A change that breaks many checks at

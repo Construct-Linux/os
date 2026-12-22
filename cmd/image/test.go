@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Construct-Linux/os/internal/account"
+	"github.com/Construct-Linux/os/internal/harness"
 	"github.com/Construct-Linux/os/internal/lock"
 	"github.com/Construct-Linux/os/internal/needle"
 	"github.com/Construct-Linux/os/internal/pixels"
@@ -83,7 +84,7 @@ func test(args []string) error {
 	defer d.Unlock()
 	// The boot check's seconds are the boot's.
 	start := time.Now()
-	dir := filepath.Join(out, "test")
+	dir := harness.TestDir
 	prev, err := keepLast(dir)
 	if err != nil {
 		return err

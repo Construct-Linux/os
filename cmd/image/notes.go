@@ -78,7 +78,7 @@ func releaseNotes(args []string) error {
 		}
 		in.Grype = &g
 	}
-	for _, dir := range []string{filepath.Join(out, "test"), filepath.Join(out, "lifecycle")} {
+	for _, dir := range []string{harness.TestDir, harness.LifecycleDir} {
 		if r, err := readTestRun(dir); err == nil {
 			in.Tests = append(in.Tests, r)
 		}

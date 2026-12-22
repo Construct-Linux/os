@@ -14,6 +14,15 @@ import (
 // File is the report's name in a run's directory.
 const File = "report.json"
 
+// The runs' directories, from the repository's root, where every program runs: the image's
+// tests' (task test, test:usb, with what they drew) and the lifecycle's (with the sticks
+// test:lifecycle makes). cmd/image writes them, cmd/watch and the release notes read them, and
+// infra's builder copies them under their base names.
+const (
+	TestDir      = "_output/test"
+	LifecycleDir = "_output/lifecycle"
+)
+
 // Status is what became of a check.
 type Status string
 

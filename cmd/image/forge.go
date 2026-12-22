@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Construct-Linux/os/internal/gpt"
+	"github.com/Construct-Linux/os/internal/harness"
 	"github.com/Construct-Linux/os/internal/update"
 )
 
@@ -18,7 +19,7 @@ import (
 // build/tools: no stick is built again.
 func forge(args []string) error {
 	fl := flag.NewFlagSet("forge", flag.ExitOnError)
-	src := fl.String("stick", filepath.Join(out, "lifecycle", "v2.raw"), "the release's stick")
+	src := fl.String("stick", filepath.Join(harness.LifecycleDir, "v2.raw"), "the release's stick")
 	_ = fl.Parse(args)
 
 	offset, err := partitionOffset(*src, update.StickPartition)

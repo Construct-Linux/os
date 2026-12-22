@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Construct-Linux/os/internal/account"
+	"github.com/Construct-Linux/os/internal/harness"
 	"github.com/Construct-Linux/os/internal/qemu"
 	"github.com/Construct-Linux/os/internal/update"
 )
@@ -27,7 +28,7 @@ import (
 func lifecycle(args []string) error {
 	fl := flag.NewFlagSet("lifecycle", flag.ExitOnError)
 	// Where v1.raw, v2.raw and v3.raw (broken) are, and the machine's disk and variables go.
-	dir := filepath.Join(out, "lifecycle")
+	dir := harness.LifecycleDir
 	keys := fl.String("keys", "", "the test keys the sticks were signed with (task keygen:test)")
 	_ = fl.Parse(args)
 	if *keys == "" {
@@ -127,7 +128,7 @@ func lifecycleRelease(args []string) error {
 	if len(args) != 1 || !slices.Contains(lifeReleases, args[0]) {
 		return fmt.Errorf("lifecycle-release: name one of %v", lifeReleases)
 	}
-	name, dir := args[0], filepath.Join(out, "lifecycle")
+	name, dir := args[0], harness.LifecycleDir
 	version, err := currentRelease()
 	if err != nil {
 		return err
