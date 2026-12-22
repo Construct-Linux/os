@@ -10,9 +10,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -709,6 +711,86 @@ func TestKeygenIsDoneOnlyWithBothHalvesOfTheKey(t *testing.T) {
 		if done := err == nil; done != c.done {
 			t.Errorf("%s: done = %v, want %v\n%s", name, done, c.done, out)
 		}
+	}
+}
+
+// Every task step that signs with a release's KMS key takes the key its role names - the one the
+// builder's CONSTRUCT_KMS_* says, or that key's alias when it says none - and no step names a key
+// of its own: task usb, the public keys of keys:kms, and the stick's and the channels' indexes in
+// release:publish and release:index.
+func TestEveryKMSStepSignsWithTheKeyItsRoleNames(t *testing.T) {
+	if _, err := exec.LookPath("task"); err != nil {
+		t.Skip("task is not installed")
+	}
+	taskfile, err := os.ReadFile(filepath.Join("..", "..", "Taskfile.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A copy, so a checkout's .env names no key.
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "Taskfile.yml"), taskfile)
+	// Each step's key by role, by the command and the flag that take it.
+	roles := map[string]string{
+		"release-key -key": "RELEASE", "sign-release -key": "RELEASE",
+		"public-key -key": "PCR", "sign-pcr -key": "PCR",
+		"sign-efi -key": "SECUREBOOT_DB", "usb-sign -key": "SECUREBOOT_DB", "secureboot-keys -db": "SECUREBOOT_DB",
+		"secureboot-keys -pk": "SECUREBOOT_PK", "secureboot-keys -kek": "SECUREBOOT_KEK",
+	}
+	aliases := map[string]string{
+		"RELEASE": "alias/construct-release", "PCR": "alias/construct-pcr",
+		"SECUREBOOT_PK": "alias/construct-secureboot-pk", "SECUREBOOT_KEK": "alias/construct-secureboot-kek",
+		"SECUREBOOT_DB": "alias/construct-secureboot-db",
+	}
+	steps := regexp.MustCompile(`go run \./cmd/image (\S+) (.*)`)
+	keys := regexp.MustCompile(`-(\w+) kms:(\S*)`)
+	for name, named := range map[string]bool{"the builder's": true, "the aliases": false} {
+		t.Run(name, func(t *testing.T) {
+			var env []string
+			for _, e := range os.Environ() {
+				if !strings.HasPrefix(e, "CONSTRUCT_KMS_") {
+					env = append(env, e)
+				}
+			}
+			want := maps.Clone(aliases)
+			if named {
+				for role := range want {
+					want[role] = "alias/builder-" + strings.ToLower(strings.ReplaceAll(role, "_", "-"))
+					env = append(env, "CONSTRUCT_KMS_"+role+"="+want[role])
+				}
+			}
+			seen := map[string]bool{}
+			for _, args := range [][]string{
+				{"keys:kms"},
+				{"usb", "KMS=true"},
+				{"release:publish", "VERSION=20261004.1"},
+				{"release:withdraw", "VERSION=20261004.1", "CHANNEL=testing", "CONSTRUCT_DIST_BUCKET=dist"},
+			} {
+				dry := exec.Command("task", append([]string{"--dry", "--force"}, args...)...)
+				dry.Dir, dry.Env = dir, env
+				out, err := dry.CombinedOutput()
+				if err != nil {
+					t.Fatalf("task %s: %v\n%s", strings.Join(args, " "), err, out)
+				}
+				for _, step := range steps.FindAllStringSubmatch(string(out), -1) {
+					for _, k := range keys.FindAllStringSubmatch(step[2], -1) {
+						role, ok := roles[step[1]+" -"+k[1]]
+						if !ok {
+							t.Errorf("%s: %s -%s signs with a key no role names", args[0], step[1], k[1])
+							continue
+						}
+						seen[role] = true
+						if k[2] != want[role] {
+							t.Errorf("%s: %s -%s signs with kms:%s, not %s's kms:%s", args[0], step[1], k[1], k[2], role, want[role])
+						}
+					}
+				}
+			}
+			for role := range want {
+				if !seen[role] {
+					t.Errorf("no step signs with %s's key", role)
+				}
+			}
+		})
 	}
 }
 
