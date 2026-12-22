@@ -147,7 +147,7 @@ func WriteSums(dir string) error {
 		if !e.Type().IsRegular() {
 			return fmt.Errorf("update: %s in %s is not a file", e.Name(), dir)
 		}
-		sum, err := fileSum(filepath.Join(dir, e.Name()))
+		sum, err := FileSum(filepath.Join(dir, e.Name()))
 		if err != nil {
 			return err
 		}
@@ -156,8 +156,8 @@ func WriteSums(dir string) error {
 	return os.WriteFile(filepath.Join(dir, SumsFile), sums.Bytes(), 0o644)
 }
 
-// fileSum is the hex SHA-256 of the file at path, as sha256sum(1) prints it.
-func fileSum(path string) (string, error) {
+// FileSum is the hex SHA-256 of the file at path, as sha256sum(1) prints it.
+func FileSum(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err

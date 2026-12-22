@@ -2,14 +2,11 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -357,12 +354,7 @@ func releaseOf(b built, dir string) error {
 
 // sumsDigest is the SHA-256 of the SHA256SUMS in dir.
 func sumsDigest(dir string) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, update.SumsFile))
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
+	return update.FileSum(filepath.Join(dir, update.SumsFile))
 }
 
 // releaseDir is where a version's release is written: what an update reads, and what the stick's
@@ -787,17 +779,10 @@ func verifiedRoot(root, img, tree, version string) (verity, error) {
 	if fi.Size()%verityBlock != 0 {
 		return verity{}, fmt.Errorf("the root image is %d bytes, not whole %d-byte blocks", fi.Size(), verityBlock)
 	}
-	f, err := os.Open(img)
+	salt, err := update.FileSum(img)
 	if err != nil {
 		return verity{}, err
 	}
-	h := sha256.New()
-	_, err = io.Copy(h, f)
-	f.Close()
-	if err != nil {
-		return verity{}, err
-	}
-	salt := hex.EncodeToString(h.Sum(nil))
 	if err := os.WriteFile(tree, nil, 0o644); err != nil {
 		return verity{}, err
 	}
