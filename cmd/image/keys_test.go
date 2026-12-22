@@ -199,18 +199,12 @@ func TestAReleasesKeySignsOnlyTheReleaseLastBuilt(t *testing.T) {
 			}
 		})
 	}
-	// What a release's key goes on to sign: the release usb-sign wrote, wherever it is, and an
-	// index. A file key signs any release. Each goes on to the signature, which needs release.pgp.
+	// What a release's key goes on to sign: the release usb-sign wrote, wherever it is, and the
+	// stick usb-xz made. A file key signs any release. Each goes on to the signature, which needs
+	// release.pgp.
 	written := stageRelease(t, built{Version: "20261004.1", Release: true, RootHash: testRootHash})
 	copied := filepath.Join(out, "copy")
 	if err := os.CopyFS(copied, os.DirFS(written)); err != nil {
-		t.Fatal(err)
-	}
-	channel := filepath.Join(out, "channel", "testing")
-	if err := os.MkdirAll(channel, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Link(filepath.Join(written, update.SumsFile), filepath.Join(channel, update.SumsFile)); err != nil {
 		t.Fatal(err)
 	}
 	other := filepath.Join(out, "lifecycle", "v1.release")
@@ -220,24 +214,22 @@ func TestAReleasesKeySignsOnlyTheReleaseLastBuilt(t *testing.T) {
 		"the release usb-sign wrote": {"-key", kms},
 		"a copy of it":               {"-key", kms, "-dir", copied},
 		"the stick usb-xz made":      {"-key", kms, "-dir", stick},
-		"a channel's index":          {"-key", kms, "-dir", channel, "-index"},
 		"another's, with a file key": {"-key", "release.pem", "-dir", other},
 	} {
 		if err := signRelease(append(args, "-pubring", "release.pgp")); !refusedFor(err, "release.pgp") {
 			t.Errorf("%s: not let by to be signed: %v", name, err)
 		}
 	}
-	// Another build's release, a stick usb-xz did not compress of the build, and a release passed
-	// as an index, are refused all the same.
+	// Another build's release, and a stick usb-xz did not compress of the build, are refused all
+	// the same.
 	forged := filepath.Join(out, "forged")
 	writeFile(t, filepath.Join(forged, update.SumsFile), []byte(strings.Repeat("0", 64)+"  construct_20261004.1.raw.xz\n"))
 	for name, c := range map[string]struct {
 		args []string
 		why  string
 	}{
-		"another build's":     {[]string{"-key", kms, "-dir", other}, "is not the release"},
-		"another stick":       {[]string{"-key", kms, "-dir", forged}, "nor its stick"},
-		"a release, as index": {[]string{"-key", kms, "-dir", other, "-index"}, "it is a release, not an index"},
+		"another build's": {[]string{"-key", kms, "-dir", other}, "is not the release"},
+		"another stick":   {[]string{"-key", kms, "-dir", forged}, "nor its stick"},
 	} {
 		if err := signRelease(append(c.args, "-pubring", "release.pgp")); !refusedFor(err, c.why) {
 			t.Errorf("%s: not refused: %v", name, err)
@@ -768,7 +760,7 @@ func TestEveryKMSStepSignsWithTheKeyItsRoleNames(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "Taskfile.yml"), taskfile)
 	// Each step's key by role, by the command and the flag that take it.
 	roles := map[string]string{
-		"release-key -key": "RELEASE", "sign-release -key": "RELEASE",
+		"release-key -key": "RELEASE", "sign-release -key": "RELEASE", "channel-index -key": "RELEASE",
 		"public-key -key": "PCR", "sign-pcr -key": "PCR",
 		"sign-efi -key": "SECUREBOOT_DB", "usb-sign -key": "SECUREBOOT_DB", "secureboot-keys -db": "SECUREBOOT_DB",
 		"secureboot-keys -pk": "SECUREBOOT_PK", "secureboot-keys -kek": "SECUREBOOT_KEK",

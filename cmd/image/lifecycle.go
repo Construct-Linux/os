@@ -703,8 +703,8 @@ type updateCDN struct {
 }
 
 // newUpdateCDN serves stable listing v1 and testing listing v1 and v2, from the releases in dir:
-// each index made as release:index makes one, by channel-index from the releases' signed
-// SHA256SUMS, and signed with the release key after.
+// each index made and signed as release:index makes one, by channel-index from the releases'
+// signed SHA256SUMS, but held to the test release key, pubring, rather than the repository's.
 func newUpdateCDN(dir string, versions map[string]string, keyRef, pubring string) (*updateCDN, error) {
 	root := filepath.Join(dir, "cdn")
 	if err := os.RemoveAll(root); err != nil {
@@ -717,12 +717,12 @@ func newUpdateCDN(dir string, versions map[string]string, keyRef, pubring string
 			if i == 0 {
 				from = []string{"-new"}
 			}
-			args := append(from, "-pubring", pubring, "-add", filepath.Join(dir, v+".release", "SHA256SUMS"), "-version", versions[v], "-o", at)
-			if err := channelIndex(args); err != nil {
-				return nil, fmt.Errorf("%s's index: %w", ch, err)
+			c, err := indexArgs(append(from, "-key", keyRef, "-add", filepath.Join(dir, v+".release", "SHA256SUMS"), "-version", versions[v], "-o", at))
+			if err == nil {
+				err = writeIndex(c, pubring)
 			}
-			if err := signSums(keyRef, pubring, filepath.Join(at, "SHA256SUMS")); err != nil {
-				return nil, err
+			if err != nil {
+				return nil, fmt.Errorf("%s's index: %w", ch, err)
 			}
 		}
 	}

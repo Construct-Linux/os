@@ -59,59 +59,30 @@ func releaseKey(args []string) error {
 
 // signRelease signs a release's SHA256SUMS as SHA256SUMS.gpg with the release key, and checks the
 // signature against release.pgp before it is written: the build's release, or its stick's
-// (usb-xz). With -index it signs a channel's or dl's index instead (channel-index), which names
-// files that are elsewhere: a directory that holds them is a release, and is held to its build.
+// (usb-xz). A channel's or dl's index is signed by channel-index, which checks every line of it
+// against the release key first.
 func signRelease(args []string) error {
 	fl := flag.NewFlagSet("sign-release", flag.ExitOnError)
 	ref := fl.String("key", "", "the release key: a PEM file, or kms:<key>")
 	pubring := fl.String("pubring", "", "its public key (release.pgp)")
-	dir := fl.String("dir", "", "the release (default: the one in _output/release), or the index")
-	index := fl.Bool("index", false, "-dir is a channel's or dl's index, not a release")
+	dir := fl.String("dir", "", "the release (default: the one in _output/release), or the stick's (_output/stick)")
 	_ = fl.Parse(args)
 	if *ref == "" || *pubring == "" {
 		return errors.New("sign-release: -key and -pubring are required")
 	}
-	if *index {
-		if *dir == "" {
-			return errors.New("sign-release: -index signs the index in -dir")
-		}
-		if err := refuseRelease(*dir); err != nil {
+	if *dir == "" {
+		v, err := currentRelease()
+		if err != nil {
 			return err
 		}
-	} else {
-		if *dir == "" {
-			v, err := currentRelease()
-			if err != nil {
-				return err
-			}
-			*dir = releaseDir(v)
-		}
-		if sign.IsKMS(*ref) {
-			if _, err := buildToSign(*ref, *dir); err != nil {
-				return err
-			}
+		*dir = releaseDir(v)
+	}
+	if sign.IsKMS(*ref) {
+		if _, err := buildToSign(*ref, *dir); err != nil {
+			return err
 		}
 	}
 	return signSums(*ref, *pubring, filepath.Join(*dir, update.SumsFile))
-}
-
-// refuseRelease refuses a directory that holds a file its SHA256SUMS names, as a release's does:
-// an index names releases' files, which are in each release's own directory.
-func refuseRelease(dir string) error {
-	raw, err := os.ReadFile(filepath.Join(dir, update.SumsFile))
-	if err != nil {
-		return err
-	}
-	sums, err := update.ParseSums(raw)
-	if err != nil {
-		return err
-	}
-	for name := range sums {
-		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			return fmt.Errorf("%s holds %s, which its %s names: it is a release, not an index", dir, name, update.SumsFile)
-		}
-	}
-	return nil
 }
 
 // signSums signs a SHA256SUMS file - a release's, or a channel's index - next to it.

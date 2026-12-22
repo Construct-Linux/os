@@ -74,10 +74,11 @@ falling back from a release that does not come up.
   holds Microsoft's KEK CAs so that its dbx revocations apply; db holds its option ROM CAs and
   never the CAs for Windows or others' boot loaders (internal/sign/secureboot.go says why each).
 - **A test build is never signed with a release's keys**: `image usb` records the test layer and
-  `-append` in `built.json`, and the signing steps refuse a KMS key for either, and for any
-  release but the one `usb-sign` wrote for that build and the stick `usb-xz` compressed of it.
-  `image/test/` (unsafe-mode shell, the broken GDM) goes in only with `-test`/`-broken`; the
-  harness's SSH key arrives as a per-boot credential and is written nowhere.
+  `-append` in `built.json`, and the steps that sign a build refuse a KMS key for either, and for
+  any release but the one `usb-sign` wrote for that build and the stick `usb-xz` compressed of it;
+  `channel-index` signs a channel's index only over lines the release key signed already, checked
+  against `keys/release.pgp`. `image/test/` (unsafe-mode shell, the broken GDM) goes in only with
+  `-test`/`-broken`; the harness's SSH key arrives as a per-boot credential and is written nowhere.
 - **An installed machine's `/var` is LUKS2.** The person's password opens it: as the TPM's PIN,
   sealed to the signed policy of PCR 11, or as the passphrase without a TPM. A recovery key is
   shown once at install. GDM then logs the person in; sudo and the lock screen ask again.

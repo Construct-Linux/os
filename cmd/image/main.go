@@ -12,7 +12,7 @@
 //	image sign-pcr -key ref                     on the host: sign the kernel image's PCR 11 policy (cmd/image/pcrsig.go)
 //	image usb-join                              the kernel image with its signed policy, in build/tools
 //	image usb-sign -key ref                     on the host: the kernel image signed under the stick's db certificate, and the release (cmd/image/usb.go)
-//	image sign-release -key ref -pubring pgp [-index -dir d]  on the host: the release's SHA256SUMS.gpg, or an index's (cmd/image/keys.go)
+//	image sign-release -key ref -pubring pgp [-dir d]  on the host: the release's SHA256SUMS.gpg, or its stick's (cmd/image/keys.go)
 //	image secureboot-keys -dir dir -pk -kek -db  PK's, KEK's and db's certificates, once, and their variables, signed again
 //	image release-key -key ref -o release.pgp   the release key's OpenPGP public key, once
 //	image public-key -key ref -o pem            a key's public half
@@ -20,7 +20,7 @@
 //	image release-version                       the next vYYYYMMDD.N, from the remote's tags (cmd/image/calver.go)
 //	image release-log [-id i-...] [-file f]     follow a builder's log in the logs bucket (cmd/image/releaselog.go)
 //	image release-notes -version v -packages f  a release's notes (cmd/image/notes.go)
-//	image channel-index -version v -add|-withdraw  a channel's index with a release added or withdrawn (cmd/image/channel.go)
+//	image channel-index -key ref -version v -add|-withdraw  a channel's index with a release added or withdrawn, signed (cmd/image/channel.go)
 //	image packages missing|prune                the recipes packages/ lacks, a wave a line; builds no recipe makes out (cmd/image/packages.go)
 //	image packages sources                      every recipe's git-checkout branch and tag on its remote (cmd/image/sources.go)
 //	image lock write [-all] | index             the locks from apko's resolution, or Wolfi's lines bumped to its index (cmd/image/lock.go)

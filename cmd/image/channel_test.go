@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Construct-Linux/os/internal/sign"
+	"github.com/Construct-Linux/os/internal/update"
 )
 
 // releaseSums is a release's SHA256SUMS: its root, verity and kernel image.
@@ -63,35 +64,36 @@ func (r testRelease) sign(t *testing.T, path string) {
 	}
 }
 
-// index runs channel-index as release:index does - the indexes it reads signed by the release key,
-// and what it writes signed after it - for tests of what an index holds rather than of its
-// signature.
+// heldTo runs channel-index with args as it runs from the image command, but holding the indexes
+// it reads, and its own signature, to r's key rather than the repository's.
+func (r testRelease) heldTo(args ...string) error {
+	c, err := indexArgs(args)
+	if err != nil {
+		return err
+	}
+	return writeIndex(c, r.pubring)
+}
+
+// index runs channel-index as release:index does - r the release key, which signed the indexes it
+// reads and signs what it writes - for tests of what an index holds rather than of its signature.
 func (r testRelease) index(t *testing.T, args []string) error {
 	t.Helper()
-	var out string
 	for i := 0; i+1 < len(args); i++ {
-		switch args[i] {
-		case "-current", "-add":
+		if args[i] == "-current" || args[i] == "-add" {
 			if _, err := os.Stat(args[i+1]); err == nil {
 				r.sign(t, args[i+1])
 			}
-		case "-o":
-			out = args[i+1]
 		}
 	}
-	if err := channelIndex(append([]string{"-pubring", r.pubring}, args...)); err != nil {
-		return err
-	}
-	r.sign(t, filepath.Join(out, "SHA256SUMS"))
-	return nil
+	return r.heldTo(append([]string{"-key", r.key}, args...)...)
 }
 
-// release:index signs the index channel-index writes with the release key, from the one the
-// bucket holds: whoever may write the bucket but not sign must not get a line of theirs signed.
-// So every index channel-index reads - the channel's now (-current), and the one a release is
-// added from (-add, another channel's on a promotion) - is checked against the release key first,
-// as a machine checks it, and a change to it, no signature or another key's stops the release
-// before anything is written to sign.
+// channel-index signs the index it writes with the release key, from the one the bucket holds:
+// whoever may write the bucket but not sign must not get a line of theirs signed. So every index
+// channel-index reads - the channel's now (-current), and the one a release is added from (-add,
+// another channel's on a promotion) - is checked against the release key first, as a machine
+// checks it, and a change to it, no signature or another key's stops the release before anything
+// is written to sign. What it writes is signed as a machine checks it.
 func TestChannelIndexReadsOnlySigned(t *testing.T) {
 	rel, other := newTestRelease(t), newTestRelease(t)
 	dir := t.TempDir()
@@ -105,18 +107,28 @@ func TestChannelIndexReadsOnlySigned(t *testing.T) {
 	first := write("rel-20261004.1", releaseSums("20261004.1"))
 	rel.sign(t, first)
 	ch := filepath.Join(dir, "testing")
-	if err := channelIndex([]string{"-pubring", rel.pubring, "-new", "-add", first, "-version", "20261004.1", "-o", ch}); err != nil {
+	if err := rel.heldTo("-key", rel.key, "-new", "-add", first, "-version", "20261004.1", "-o", ch); err != nil {
 		t.Fatal(err)
 	}
 	current := filepath.Join(ch, "SHA256SUMS")
-	rel.sign(t, current)
+	pubring, err := os.ReadFile(rel.pubring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := update.ParseKeyring(pubring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readSignedIndex(current, keys, channelKind); err != nil {
+		t.Errorf("the index channel-index wrote, read as a machine reads it: %v", err)
+	}
 	next := write("rel-20261005.1", releaseSums("20261005.1"))
 	rel.sign(t, next)
 	n := 0
 	index := func(cur, add string) (string, error) {
 		n++
 		out := filepath.Join(dir, fmt.Sprint("out", n))
-		return filepath.Join(out, "SHA256SUMS"), channelIndex([]string{"-pubring", rel.pubring, "-current", cur, "-add", add, "-version", "20261005.1", "-o", out})
+		return filepath.Join(out, "SHA256SUMS"), rel.heldTo("-key", rel.key, "-current", cur, "-add", add, "-version", "20261005.1", "-o", out)
 	}
 	if _, err := index(current, next); err != nil {
 		t.Fatalf("a signed index and a signed release: %v", err)
@@ -152,6 +164,22 @@ func TestChannelIndexReadsOnlySigned(t *testing.T) {
 		} else if _, serr := os.Stat(sums); serr == nil {
 			t.Errorf("the index a release is added from %s: refused (%v), and an index written to sign", what, err)
 		}
+	}
+}
+
+// A key that is not the release key signs no index: channel-index checks its signature against
+// the release key's public half before it writes it.
+func TestChannelIndexSignsOnlyWithTheReleaseKey(t *testing.T) {
+	rel, other := newTestRelease(t), newTestRelease(t)
+	add := filepath.Join(t.TempDir(), "SHA256SUMS")
+	writeFile(t, add, []byte(releaseSums("20261004.1")))
+	rel.sign(t, add)
+	ch := filepath.Join(t.TempDir(), "testing")
+	if err := rel.heldTo("-key", other.key, "-new", "-add", add, "-version", "20261004.1", "-o", ch); err == nil {
+		t.Error("signed with another key")
+	}
+	if _, err := os.Stat(filepath.Join(ch, "SHA256SUMS.gpg")); err == nil {
+		t.Error("SHA256SUMS.gpg written")
 	}
 }
 

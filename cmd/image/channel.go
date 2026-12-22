@@ -168,14 +168,35 @@ func (idx index) keep(n int) (dropped []string) {
 	return dropped
 }
 
+// releasePubring is the release key's public half that channel-index holds every index it reads
+// to, and checks its own signature against: the repository's, which machines trust, never one its
+// caller names, since what it signs with the release key is then whatever that keyring signed.
+const releasePubring = "keys/release.pgp"
+
 // channelIndex writes a channel's index: the current one (-current, or -new for a channel's first)
 // with a release added (-add, a release's SHA256SUMS or another channel's index, with -version) or a
 // version withdrawn (-withdraw), and the newest indexVersions kept; each index it reads is the
-// release key's (-pubring, readSignedIndex). task release:publish and release:promote sign it
-// (image sign-release) and upload it. -kind dl is the same for the sticks at dl.<domain>: its
-// "dropped" lists the sticks the index no longer names, kept out or withdrawn, which the task
-// deletes only after the new index is up.
+// release key's (releasePubring, readSignedIndex), and what it writes it signs with that key (-key)
+// beside it. task release:upload-index uploads it. -kind dl is the same for the sticks at
+// dl.<domain>: its "dropped" lists the sticks the index no longer names, kept out or withdrawn,
+// which the task deletes only after the new index is up.
 func channelIndex(args []string) error {
+	c, err := indexArgs(args)
+	if err != nil {
+		return err
+	}
+	return writeIndex(c, releasePubring)
+}
+
+// indexChange is a change to a channel's index, as channel-index's flags say it.
+type indexChange struct {
+	kind                            indexKind
+	current, add, version, out, key string
+	withdraw                        bool
+}
+
+// indexArgs is the change channel-index's flags, args, ask for.
+func indexArgs(args []string) (indexChange, error) {
 	fl := flag.NewFlagSet("channel-index", flag.ExitOnError)
 	kindName := fl.String("kind", "channel", "the index: a channel's (channel), or the sticks' at dl.<domain> (dl)")
 	current := fl.String("current", "", "the channel's index now")
@@ -183,71 +204,82 @@ func channelIndex(args []string) error {
 	add := fl.String("add", "", "a SHA256SUMS whose -version lines to add: a release's own, or another channel's index")
 	version := fl.String("version", "", "the version -add brings, or -withdraw takes out")
 	withdraw := fl.Bool("withdraw", false, "take -version out instead of adding it")
-	to := fl.String("o", "", "where the new index goes (a directory: its SHA256SUMS)")
-	pubring := fl.String("pubring", "", "the release key's public half (release.pgp): every index read is to be signed by it, its signature beside it (<index>.gpg)")
+	to := fl.String("o", "", "where the new index goes (a directory: its SHA256SUMS, and SHA256SUMS.gpg)")
+	ref := fl.String("key", "", "the release key, which signs the new index: a PEM file, or kms:<key>")
 	_ = fl.Parse(args)
-	if *version == "" || *to == "" || *pubring == "" || (*add == "") == !*withdraw {
-		return errors.New("channel-index: -version, -o and -pubring, and -add or -withdraw")
+	if *version == "" || *to == "" || *ref == "" || (*add == "") == !*withdraw {
+		return indexChange{}, errors.New("channel-index: -version, -o and -key, and -add or -withdraw")
 	}
 	// A channel is new only when someone says so: an index that could not be fetched, taken as
 	// empty, would be replaced by one listing a single release, and the versions machines fall
 	// back to would be gone.
 	if (*current == "") == !*first {
-		return errors.New("channel-index: -current, or -new for a channel's first index")
+		return indexChange{}, errors.New("channel-index: -current, or -new for a channel's first index")
 	}
 	kind, ok := indexKinds[*kindName]
 	if !ok {
-		return fmt.Errorf("channel-index: -kind %q is neither channel nor dl", *kindName)
+		return indexChange{}, fmt.Errorf("channel-index: -kind %q is neither channel nor dl", *kindName)
 	}
-	raw, err := os.ReadFile(*pubring)
+	return indexChange{kind: kind, current: *current, add: *add, version: *version, out: *to, key: *ref, withdraw: *withdraw}, nil
+}
+
+// writeIndex makes c's index, each index it reads held to pubring's key, and signs it with c's
+// key, checked against pubring: channel-index's against the repository's release key, the
+// lifecycle harness's against its test build's.
+func writeIndex(c indexChange, pubring string) error {
+	raw, err := os.ReadFile(pubring)
 	if err != nil {
 		return err
 	}
 	keys, err := update.ParseKeyring(raw)
 	if err != nil {
-		return fmt.Errorf("%s: %w", *pubring, err)
+		return fmt.Errorf("%s: %w", pubring, err)
 	}
 	idx := index{}
-	if *current != "" {
-		if idx, err = readSignedIndex(*current, keys, kind); err != nil {
+	if c.current != "" {
+		if idx, err = readSignedIndex(c.current, keys, c.kind); err != nil {
 			return err
 		}
 	}
 	var dropped []string
-	if *withdraw {
-		if _, ok := idx[*version]; !ok {
-			return fmt.Errorf("the index does not list %s", *version)
+	if c.withdraw {
+		if _, ok := idx[c.version]; !ok {
+			return fmt.Errorf("the index does not list %s", c.version)
 		}
-		dropped = idx.drop(*version)
+		dropped = idx.drop(c.version)
 	} else {
-		from, err := readSignedIndex(*add, keys, kind)
+		from, err := readSignedIndex(c.add, keys, c.kind)
 		if err != nil {
 			return err
 		}
-		lines, ok := from[*version]
+		lines, ok := from[c.version]
 		if !ok {
-			return fmt.Errorf("%s does not list %s", *add, *version)
+			return fmt.Errorf("%s does not list %s", c.add, c.version)
 		}
-		idx[*version] = lines
+		idx[c.version] = lines
 		dropped = idx.keep(indexVersions)
 		// Older than every version kept, it was dropped at once: the index is the one already up,
 		// and signing and uploading it again would say the release was offered.
-		if _, ok := idx[*version]; !ok {
-			return fmt.Errorf("%s is older than the %d versions the index keeps", *version, indexVersions)
+		if _, ok := idx[c.version]; !ok {
+			return fmt.Errorf("%s is older than the %d versions the index keeps", c.version, indexVersions)
 		}
 	}
-	if err := os.MkdirAll(*to, 0o755); err != nil {
+	if err := os.MkdirAll(c.out, 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(*to, "SHA256SUMS"), []byte(idx.String()), 0o644); err != nil {
+	sums := filepath.Join(c.out, update.SumsFile)
+	if err := os.WriteFile(sums, []byte(idx.String()), 0o644); err != nil {
 		return err
 	}
-	if !kind.owns {
+	if err := signSums(c.key, pubring, sums); err != nil {
+		return err
+	}
+	if !c.kind.owns {
 		return nil
 	}
 	var b strings.Builder
 	for _, f := range dropped {
 		b.WriteString(f + "\n")
 	}
-	return os.WriteFile(filepath.Join(*to, "dropped"), []byte(b.String()), 0o644)
+	return os.WriteFile(filepath.Join(c.out, "dropped"), []byte(b.String()), 0o644)
 }
