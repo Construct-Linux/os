@@ -761,9 +761,17 @@ tasks:
         vars: {VERSION: '{{.VERSION}}', CHANNEL: '{{.TO}}', ADD: '_output/channel/{{.FROM}}.from', NEW: '{{.NEW}}'}
 
   release:withdraw:
-    desc: "Take a release out of a channel, so machines that have not taken it never will, and its stick out of dl's index and the bucket, so no new machine installs it: task release:withdraw VERSION=20261004.1 CHANNEL=testing. CHANNEL=dl takes the stick alone. Signs with the KMS release key; CONSTRUCT_DIST_BUCKET."
+    desc: "Take a release out of a channel, so machines that have not taken it never will, and its stick out of dl's index and the bucket, so no new machine installs it: task release:withdraw VERSION=20261004.1 CHANNEL=testing. CHANNEL=dl takes the stick alone. The withdrawal is recorded first, as the tag withdrawn/v<VERSION>, and no index is signed with the version again. Signs with the KMS release key; CONSTRUCT_DIST_BUCKET, and gh with a token that may push tags."
     requires: {vars: [VERSION, CHANNEL, CONSTRUCT_DIST_BUCKET]}
     cmds:
+      # The withdrawal recorded first, on GitHub, out of reach of whoever may write the bucket:
+      # channel-index signs no index that lists a version recorded withdrawn, so an index put back
+      # from before this one is not signed again. A record there already is a withdrawal tried
+      # before, and taken.
+      - >-
+        sha=$(gh api repos/{owner}/{repo}/git/ref/tags/v{{.VERSION}} --jq .object.sha) &&
+        gh api --silent --method POST repos/{owner}/{repo}/git/refs -f ref=refs/tags/withdrawn/v{{.VERSION}} -f sha=$sha
+        || gh api --silent repos/{owner}/{repo}/git/ref/tags/withdrawn/v{{.VERSION}}
       # The machines' channel first, and up before dl's index is changed: if dl's step fails - it
       # keeps three sticks, and may no longer list this one - the release is already offered to
       # none. Unlike a release's publishing, each index a withdrawal puts up offers it to fewer.

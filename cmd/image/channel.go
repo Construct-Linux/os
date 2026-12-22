@@ -204,6 +204,8 @@ type indexChange struct {
 	// bucket and at are where the index is in the dist bucket, with -bucket.
 	bucket, at             string
 	withdraw, first, check bool
+	// withdrawn are the versions no index is signed with again (withdrawnVersions).
+	withdrawn map[string]bool
 }
 
 // indexArgs is the change channel-index's flags, args, ask for.
@@ -284,6 +286,11 @@ func writeIndex(c indexChange, pubring string) error {
 			return fmt.Errorf("%s is older than the %d versions the index keeps", c.version, indexVersions)
 		}
 	}
+	for _, v := range idx.versions() {
+		if c.withdrawn[v] {
+			return fmt.Errorf("the index would list %s, which was withdrawn (refs/tags/withdrawn/v%s): the one it is made from is from before, put back; task release:withdraw VERSION=%s takes it out again", v, v, v)
+		}
+	}
 	if c.check {
 		return nil
 	}
@@ -335,6 +342,9 @@ func putIndex(c indexChange, pubring string) error {
 		return fmt.Errorf("%s: %w", pubring, err)
 	}
 	if err := os.MkdirAll(c.out, 0o755); err != nil {
+		return err
+	}
+	if c.withdrawn, err = withdrawnVersions(); err != nil {
 		return err
 	}
 	where := "s3://" + c.bucket + "/" + c.at
@@ -390,6 +400,27 @@ func putIndex(c indexChange, pubring string) error {
 		}
 		return nil
 	}
+}
+
+// withdrawnVersions are the versions release:withdraw took out, as it records them in the
+// repository's tags (refs/tags/withdrawn/v<version>): an index is signed, and so is the one from
+// before a withdrawal, which whoever may write the bucket can put back, and a builder keeps nothing
+// of what it last signed. The tags are GitHub's, out of the bucket's reach. With no answer, no
+// index is made.
+func withdrawnVersions() (map[string]bool, error) {
+	said, err := output(exec.Command("git", "ls-remote", "--tags", "origin", "refs/tags/withdrawn/v*"))
+	if err != nil {
+		return nil, fmt.Errorf("the withdrawn versions: %w", err)
+	}
+	withdrawn := map[string]bool{}
+	for _, line := range strings.Split(said, "\n") {
+		if f := strings.Fields(line); len(f) == 2 {
+			if v, ok := strings.CutPrefix(strings.TrimSuffix(f[1], "^{}"), "refs/tags/withdrawn/v"); ok {
+				withdrawn[v] = true
+			}
+		}
+	}
+	return withdrawn, nil
 }
 
 // errUnsigned is an index in the bucket whose signature beside it is missing or not over it.
