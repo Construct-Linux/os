@@ -373,7 +373,10 @@ const indexTries = 6
 // indexPause is how long putIndex waits before it reads again an index its signature is not over,
 // doubled each time: the other writer's put of a signature, a kilobyte, takes well under the
 // pauses' 3 s.
-var indexPause = 100 * time.Millisecond
+const indexPause = 100 * time.Millisecond
+
+// indexSleep is time.Sleep, which a test of putIndex's pauses records them by instead.
+var indexSleep = time.Sleep
 
 // putIndex makes c's change to the index the bucket holds at c.at and puts it up only over the
 // index it was made from, with S3's conditional writes: a change made from an index another change
@@ -401,19 +404,23 @@ func putIndex(c indexChange, pubring string) error {
 	where := "s3://" + c.bucket + "/" + c.at
 	sums, sig := path.Join(c.at, update.SumsFile), path.Join(c.at, update.SignatureFile)
 	pause := indexPause
-	for attempt := 1; ; attempt++ {
-		again := attempt < indexTries
+	// last is why the try before this one made no change: the last try's is putIndex's error.
+	var last error
+	for range indexTries {
+		if errors.Is(last, errUnsigned) {
+			indexSleep(pause)
+			pause *= 2
+		}
 		condition := []string{"--if-none-match", "*"}
 		if !c.first {
 			c.current = filepath.Join(c.out, "current")
 			etag, err := readBucketIndex(c.bucket, sums, sig, c.current, keys)
-			if errors.Is(err, errUnsigned) && again {
-				time.Sleep(pause)
-				pause *= 2
-				continue
-			}
 			if err != nil {
-				return fmt.Errorf("%s: %w", where, err)
+				last = fmt.Errorf("%s: %w", where, err)
+				if errors.Is(err, errUnsigned) {
+					continue
+				}
+				return last
 			}
 			condition = []string{"--if-match", etag}
 		}
@@ -427,9 +434,8 @@ func putIndex(c indexChange, pubring string) error {
 			}
 			// Read again at once: the index that replaced it is up, its signature at most a put
 			// behind it.
-			if again {
-				continue
-			}
+			last = err
+			continue
 		}
 		if err != nil {
 			return err
@@ -451,6 +457,7 @@ func putIndex(c indexChange, pubring string) error {
 		}
 		return nil
 	}
+	return last
 }
 
 // withdrawnVersions are the versions release:withdraw took out, as it records them in the

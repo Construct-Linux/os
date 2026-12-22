@@ -480,3 +480,22 @@ func TestAChannelsIndexNamesItsChannel(t *testing.T) {
 		t.Error("dl's index naming a channel: taken")
 	}
 }
+
+// channel-index takes a version, where its index goes, the key that signs it (none to -check),
+// and one change: a release added or a version withdrawn.
+func TestChannelIndexNeedsAVersionAPlaceAKeyAndOneChange(t *testing.T) {
+	for name, args := range map[string][]string{
+		"no -version":                {"-o", "out", "-key", "k", "-add", "a"},
+		"no -o":                      {"-version", "20261004.1", "-key", "k", "-add", "a"},
+		"no -key and no -check":      {"-version", "20261004.1", "-o", "out", "-add", "a"},
+		"-add and -withdraw":         {"-version", "20261004.1", "-o", "out", "-key", "k", "-add", "a", "-withdraw"},
+		"neither -add nor -withdraw": {"-version", "20261004.1", "-o", "out", "-key", "k"},
+	} {
+		if _, err := indexArgs(append(args, "-channel", "testing", "-new")); err == nil {
+			t.Errorf("%s passed", name)
+		}
+	}
+	if _, err := indexArgs([]string{"-channel", "testing", "-version", "20261004.1", "-o", "out", "-check", "-add", "a", "-new"}); err != nil {
+		t.Errorf("-check without -key: %v", err)
+	}
+}

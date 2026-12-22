@@ -17,8 +17,8 @@ import (
 // <dir>/<bucket>/<key>, its ETag its content's MD5, as S3's is for an object put whole. A put on
 // a condition that does not hold - --if-match an ETag the object no longer has, --if-none-match
 // '*' over an object - fails as S3's does (412 PreconditionFailed), and nothing is written. A
-// hook, run once at its point of a call, is another writer between this one's steps. Every call
-// is logged, in order, to <dir>/calls.
+// hook, run once at its point of a call, is another writer between this one's steps. With
+// FAKE_S3_NO_ETAG set, a get answers no ETag. Every call is logged, in order, to <dir>/calls.
 type fakeBucket struct{ dir, bin string }
 
 const fakeAWS = `#!/bin/bash
@@ -52,6 +52,7 @@ case "$cmd" in
 "s3api get-object")
   [ -f "$obj" ] || refuse NoSuchKey GetObject "The specified key does not exist."
   cp "$obj" "$file"
+  if [ -n "${FAKE_S3_NO_ETAG:-}" ]; then echo '{"AcceptRanges": "bytes"}'; exit 0; fi
   printf '{"AcceptRanges": "bytes", "ETag": "%s"}\n' "$(etag "$obj" | sed 's/"/\\"/g')"
   hook after-get
   ;;
@@ -200,11 +201,16 @@ func (b fakeBucket) versionsIn(t *testing.T, r testRelease, at string, kind inde
 	return strings.Join(idx.versions(), " ")
 }
 
-// channelIndex runs channel-index against the bucket b in the checkout co, with args.
+// channelIndex runs channel-index against the bucket b in the checkout co, with args, and
+// answers what it said of a refusal.
 func (b fakeBucket) channelIndex(t *testing.T, co string, args ...string) (string, error) {
 	t.Helper()
-	said, err := imageCommand(t, t.Context(), co, b.bin, append([]string{"channel-index", "-bucket", "dist"}, args...)...).CombinedOutput()
-	return string(said), err
+	t.Chdir(co)
+	t.Setenv("PATH", b.bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := channelIndex(append([]string{"-bucket", "dist"}, args...)); err != nil {
+		return err.Error(), err
+	}
+	return "", nil
 }
 
 // A change to an index the bucket holds is made from an index the release key signed and put up
@@ -339,34 +345,73 @@ func TestAnIndexCheckPutsNothingUp(t *testing.T) {
 }
 
 // An index whose signature never comes to be over it - put there by whoever may write the bucket
-// but not sign with the release key - is read again for as long as a writer's put of a signature
-// takes, then refused, and nothing is put up.
+// but not sign with the release key, or with no signature at all - is read again indexTries
+// times, each pause twice the one before, for as long as a writer's put of a signature takes
+// (3 s and more), then refused, and nothing is put up.
 func TestAnIndexThatNeverVerifiesIsRefused(t *testing.T) {
+	defer func(f func(time.Duration)) { indexSleep = f }(indexSleep)
 	key := newTestRelease(t)
-	b := newFakeBucket(t)
 	sums, _ := key.signedIndex(t, releaseSums("20261005.1")+releaseSums("20261004.1"))
 	_, otherSig := key.signedIndex(t, releaseSums("20261004.1"))
-	b.put(t, "updates/testing/SHA256SUMS", sums)
-	b.put(t, "updates/testing/SHA256SUMS.gpg", otherSig)
-	co, add := indexCheckout(t, key, releaseSums("20261006.1"))
-	t.Chdir(co)
-	t.Setenv("PATH", b.bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	defer func(p time.Duration) { indexPause = p }(indexPause)
-	indexPause = time.Millisecond
-	err := channelIndex([]string{"-bucket", "dist", "-channel", "testing", "-key", key.key, "-add", add, "-version", "20261006.1", "-o", "testing"})
-	if !errors.Is(err, errUnsigned) {
-		t.Errorf("an index its signature is not over: %v", err)
+	for name, sig := range map[string][]byte{"another index's signature": otherSig, "no signature": nil} {
+		t.Run(name, func(t *testing.T) {
+			var pauses []time.Duration
+			indexSleep = func(d time.Duration) { pauses = append(pauses, d) }
+			b := newFakeBucket(t)
+			b.put(t, "updates/testing/SHA256SUMS", sums)
+			if sig != nil {
+				b.put(t, "updates/testing/SHA256SUMS.gpg", sig)
+			}
+			co, add := indexCheckout(t, key, releaseSums("20261006.1"))
+			_, err := b.channelIndex(t, co, "-channel", "testing", "-key", key.key, "-add", add, "-version", "20261006.1", "-o", "testing")
+			if !errors.Is(err, errUnsigned) {
+				t.Errorf("an index its signature is not over: %v", err)
+			}
+			var waited time.Duration
+			for i, p := range pauses {
+				if i > 0 && p != 2*pauses[i-1] {
+					t.Errorf("paused %v, then %v: not twice as long", pauses[i-1], p)
+				}
+				waited += p
+			}
+			if len(pauses) != indexTries-1 || waited < 3*time.Second {
+				t.Errorf("paused %v between its reads, %s in all: want %d pauses, 3 s and more", pauses, waited, indexTries-1)
+			}
+			reads := 0
+			for _, c := range b.calls(t) {
+				if strings.HasPrefix(c, "s3api get-object --bucket dist --key updates/testing/SHA256SUMS ") {
+					reads++
+				} else if !strings.HasPrefix(c, "s3api get-object ") {
+					t.Errorf("ran aws %s", c)
+				}
+			}
+			if reads != indexTries {
+				t.Errorf("read the index %d times, want %d", reads, indexTries)
+			}
+		})
 	}
-	reads := 0
-	for _, c := range b.calls(t) {
-		if strings.HasPrefix(c, "s3api get-object --bucket dist --key updates/testing/SHA256SUMS ") {
-			reads++
-		} else if !strings.HasPrefix(c, "s3api get-object ") {
-			t.Errorf("ran aws %s", c)
+}
+
+// Every stick dl's index no longer names goes once the index is up: an index that listed more
+// versions than it keeps drops them all at once.
+func TestDLsIndexChangeDeletesEveryStickItDrops(t *testing.T) {
+	key := newTestRelease(t)
+	b := newFakeBucket(t)
+	versions := []string{"20261006.1", "20261005.1", "20261004.1", "20261003.1"}
+	before, beforeSig := key.signedIndex(t, stickSums(versions...))
+	b.put(t, "dl/SHA256SUMS", before)
+	b.put(t, "dl/SHA256SUMS.gpg", beforeSig)
+	for _, v := range versions {
+		b.put(t, "dl/"+stickName(v), []byte("stick "+v))
+	}
+	co, add := indexCheckout(t, key, stickSums("20261007.1"))
+	if said, err := b.channelIndex(t, co, "-kind", "dl", "-key", key.key, "-add", add, "-version", "20261007.1", "-o", "dl"); err != nil {
+		t.Fatalf("channel-index: %v\n%s", err, said)
+	}
+	for v, want := range map[string]bool{"20261006.1": true, "20261005.1": true, "20261004.1": false, "20261003.1": false} {
+		if got := b.get(t, "dl/"+stickName(v)) != nil; got != want {
+			t.Errorf("the stick of %s is there: %v, want %v", v, got, want)
 		}
-	}
-	if reads < 2 {
-		t.Errorf("read the index %d times: a writer between its two puts is waited for", reads)
 	}
 }
 
@@ -466,5 +511,25 @@ func TestAnIndexChangeThatCannotBeMadeIsRefused(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An index the bucket gives without its ETag is refused, and nothing is put up: a put on no
+// condition would replace whatever change another run put up meanwhile.
+func TestAnIndexReadWithoutItsETagIsRefused(t *testing.T) {
+	key := newTestRelease(t)
+	b := newFakeBucket(t)
+	there, thereSig := key.signedIndex(t, releaseSums("20261005.1")+releaseSums("20261004.1"))
+	b.put(t, "updates/testing/SHA256SUMS", there)
+	b.put(t, "updates/testing/SHA256SUMS.gpg", thereSig)
+	co, add := indexCheckout(t, key, releaseSums("20261006.1"))
+	t.Setenv("FAKE_S3_NO_ETAG", "1")
+	if said, err := b.channelIndex(t, co, "-channel", "testing", "-key", key.key, "-add", add, "-version", "20261006.1", "-o", "testing"); !strings.Contains(said, "no ETag") {
+		t.Errorf("an index without its ETag: %v", err)
+	}
+	for _, call := range b.calls(t) {
+		if !strings.HasPrefix(call, "s3api get-object ") {
+			t.Errorf("ran aws %s", call)
+		}
 	}
 }
