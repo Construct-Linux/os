@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Construct-Linux/os/internal/account"
 	"github.com/Construct-Linux/os/internal/qemu"
 	"github.com/Construct-Linux/os/internal/update"
 )
@@ -391,15 +392,15 @@ func (r *report) urlUpdate(l *lifeRun, cdn *updateCDN) bool {
 	// A notice that did not come again is no condition to wait for: ten seconds is longer than the
 	// path takes to hit its limit (2 s). The user manager's lines are matched by USER_UNIT: --user-unit, run as root, also asks for
 	// root's UID, and found none.
-	told, _ := g.run(fmt.Sprintf(`sleep 10; sudo -u %s XDG_RUNTIME_DIR=/run/user/1000 systemctl --user is-failed construct-reboot-notice.path; `+
-		`journalctl -b -o cat USER_UNIT=construct-reboot-notice.service | grep -c '^Starting '`, lifecycleUser), "")
+	told, _ := g.run(`sleep 10; `+asUser(lifecycleUser, account.FirstUID)+`systemctl --user is-failed construct-reboot-notice.path; `+
+		`journalctl -b -o cat USER_UNIT=construct-reboot-notice.service | grep -c '^Starting '`, "")
 	once := strings.Join(strings.Fields(told), " ") == "active 1"
 	r.add("the reboot notice is shown once", once, "path, notices: "+oneLine(told))
 	if !once {
 		// The path unit's and the notice's own account, and what the path is watched through.
-		why, _ := g.run(fmt.Sprintf(`ls -ld /run/construct /run/construct/reboot-required; `+
-			`sudo -u %s XDG_RUNTIME_DIR=/run/user/1000 systemctl --user status --no-pager construct-reboot-notice.path construct-reboot-notice.service; `+
-			`journalctl -b --no-pager -o short-monotonic --user-unit construct-reboot-notice.path --user-unit construct-reboot-notice.service | tail -30`, lifecycleUser), "")
+		why, _ := g.run(`ls -ld /run/construct /run/construct/reboot-required; `+
+			asUser(lifecycleUser, account.FirstUID)+`systemctl --user status --no-pager construct-reboot-notice.path construct-reboot-notice.service; `+
+			`journalctl -b --no-pager -o short-monotonic --user-unit construct-reboot-notice.path --user-unit construct-reboot-notice.service | tail -30`, "")
 		r.save("reboot-notice.txt", why)
 	}
 	err = g.reboot()
@@ -554,7 +555,7 @@ func (r *report) securityKey(m, first qemu.Machine, dir string) bool {
 	r.cryptFlags(g, "the key's mapping has crypttab's flags")
 	// No password was typed, and the keyring is open all the same, once GDM logged the person in.
 	g.waitSession(lifecycleUser, 2*time.Minute)
-	keyring, _ := g.run(keyringRoundTrip(lifecycleUser, 1000), "")
+	keyring, _ := g.run(keyringRoundTrip(lifecycleUser, account.FirstUID), "")
 	r.add("the login keyring is open after the key", strings.TrimSpace(keyring) == "kept", oneLine(keyring))
 	r.poweredOff("v1 powers off after opening with the key", v, g)
 
@@ -794,7 +795,7 @@ func (r *report) person(g *guest) {
 	r.add("the computer's name", strings.TrimSpace(name) == lifecycleHostname, "hostname: "+oneLine(name))
 	// Their login keyring has no password of its own (construct clearKeyring): open once GDM logs
 	// them in, an app keeps and reads a secret with no prompt.
-	keyring, _ := g.run(keyringRoundTrip(lifecycleUser, 1000), "")
+	keyring, _ := g.run(keyringRoundTrip(lifecycleUser, account.FirstUID), "")
 	r.add("the login keyring is open", strings.TrimSpace(keyring) == "kept", oneLine(keyring))
 	noPw, _ := g.run(`sudo -u `+lifecycleUser+` sudo -n true 2>&1; echo rc=$?`, "")
 	// 1 is sudo refusing for want of the password; 126 and 127 are a sudo that could not run.
@@ -855,7 +856,7 @@ func (g *guest) installAsTheInstaller() (string, error) {
 		outs, _ := g.run(sessionsScript+`journalctl -b -q -o short-monotonic --no-pager -u gdm -u construct-live -t gdm-autologin -t gnome-shell -t systemd-logind | tail -60`, "")
 		return outs, err
 	}
-	run := "/run/user/1000/install"
+	run := liveRuntime + "/install"
 	// The session in Spanish, its keyboard Spanish too, which the installer passes on: the
 	// machine's boot screen and keyboard are checked to be the person's, not the image's.
 	script := `gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'es')]" && ` +
