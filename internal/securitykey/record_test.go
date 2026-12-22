@@ -3,6 +3,7 @@ package securitykey
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -78,8 +79,13 @@ func TestAFailedWriteLeavesTheRecordAsItWas(t *testing.T) {
 		"a key added":   {ada, {Name: "Backup", User: "ada", Slot: 3, U2F: "kh2,pk2,es256,+presence"}},
 		"a key removed": nil,
 	} {
-		if err := Write(etc, keys); err == nil {
+		err := Write(etc, keys)
+		if err == nil {
 			t.Fatalf("%s: written with the mappings' directory read-only", what)
+		}
+		// The error says which file is not as it was: the mappings, never the record put back.
+		if msg := err.Error(); !strings.Contains(msg, filepath.Join(etc, mappingsFile)+", which is not put back") || strings.Contains(msg, recordFile+", which is not put back") {
+			t.Errorf("%s: %v", what, err)
 		}
 		if got, err := Read(etc); err != nil || len(got) != 1 || got[0] != ada {
 			t.Errorf("%s, the mappings unwritten: the record holds %+v %v", what, got, err)
