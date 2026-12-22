@@ -24,26 +24,12 @@ func As(t *testing.T, uid, gid int) bool {
 	if os.Getenv(env) != "" {
 		return true
 	}
-	args := []string{"-test.run=^" + t.Name() + "$", "-test.v"}
-	// The run's coverage counters go where the caller's go, of which its profile is made once its
-	// tests end: otherwise what runs only here is covered by no test, and no mutant of it is ever
-	// run. go test names that directory; a binary given -test.coverprofile alone makes one only
-	// as it ends, so it is given one now, left behind since the profile is made after every
-	// cleanup.
-	if testing.CoverMode() != "" {
-		dir := flag.Lookup("test.gocoverdir").Value
-		if dir.String() == "" {
-			d, err := os.MkdirTemp("", "testns-cover-")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := dir.Set(d); err != nil {
-				t.Fatal(err)
-			}
-		}
-		args = append(args, "-test.gocoverdir="+dir.String())
+	// An empty -test.gocoverdir is the flag's default: a run without coverage writes none.
+	dir, err := coverDir(testing.CoverMode() != "", flag.Lookup("test.gocoverdir").Value)
+	if err != nil {
+		t.Fatal(err)
 	}
-	cmd := exec.Command(os.Args[0], args...)
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v", "-test.gocoverdir="+dir)
 	cmd.Env = append(os.Environ(), env+"="+strconv.Itoa(uid))
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Cloneflags:  syscall.CLONE_NEWUSER,
@@ -62,4 +48,25 @@ func As(t *testing.T, uid, gid int) bool {
 		t.Skipf("no user namespace to run as %d in: %v\n%s", uid, err, out)
 	}
 	return false
+}
+
+// coverDir is where a covered run's counters go: where the caller's go, of which its profile is
+// made once its tests end; otherwise what runs only in the namespace is covered by no test, and no
+// mutant of it is ever run. go test names that directory (dir); a binary given -test.coverprofile
+// alone makes one only as it ends, so it is given one now, left behind since the profile is made
+// after every cleanup. A run without coverage has none.
+func coverDir(covered bool, dir flag.Value) (string, error) {
+	if !covered {
+		return "", nil
+	}
+	if dir.String() == "" {
+		d, err := os.MkdirTemp("", "testns-cover-")
+		if err != nil {
+			return "", err
+		}
+		if err := dir.Set(d); err != nil {
+			return "", err
+		}
+	}
+	return dir.String(), nil
 }
