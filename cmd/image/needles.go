@@ -98,11 +98,11 @@ func measureActors(g *guest) (needle.Stage, error) {
 func (r *report) shotLook(v *qemu.VM, g *guest, m viewMeta) {
 	name := m.name
 	before, errBefore := measureActors(g)
-	r.shot(v, name)
+	img := r.shot(v, name)
 	after, errAfter := measureActors(g)
 	width, height := 0, 0
 	var noise needle.Noise
-	if img, err := pixels.ReadPNG(filepath.Join(r.dir, name+".png")); err == nil {
+	if img != nil {
 		width, height = img.Bounds().Dx(), img.Bounds().Dy()
 		var palette []color.NRGBA
 		if r.pal != nil {

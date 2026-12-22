@@ -438,12 +438,16 @@ func (l *lf) check(rule, surface string, ok bool, detail string) {
 
 func (l *lf) c(token string) color.NRGBA { return l.pal.colors[token] }
 
-// img is a view's screenshot, as r.shot saved it; it sets l.k from its width over the stage's.
+// img is a view's screenshot: the one r.shot just took, else the one it saved earlier, which a check
+// compares with. It sets l.k from its width over the stage's.
 func (l *lf) img(name string) (image.Image, bool) {
-	img, err := pixels.ReadPNG(filepath.Join(l.r.dir, name+".png"))
-	if err != nil {
-		l.check("screenshot", name, false, err.Error())
-		return nil, false
+	img := l.r.screen.img
+	if l.r.screen.name != name {
+		var err error
+		if img, err = pixels.ReadPNG(filepath.Join(l.r.dir, name+".png")); err != nil {
+			l.check("screenshot", name, false, err.Error())
+			return nil, false
+		}
 	}
 	k, ok := scaleOf(img.Bounds().Dx(), l.stageW)
 	if !ok {

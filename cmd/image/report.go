@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"fmt"
+	"image"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -38,6 +39,7 @@ type report struct {
 	views map[string]*needle.Spec
 	// sweeps are C3's sweep of each view, for look.json.
 	sweeps map[string]lookSweep
+	screen shotImage
 	// pal is the guest's palette once lf has read it: a view's noise counts its colours.
 	pal *lfPalette
 	// benchWindow is when construct bench ran, in seconds since the guest's boot: the kernel's
@@ -107,12 +109,24 @@ func (r *report) guestFile(path, name string, g *guest) {
 	r.add("file "+name, false, err.Error())
 }
 
-// shot saves the screen as name.png; one it cannot take is a failure of its own, since the report
-// names the file for a person to look at.
-func (r *report) shot(v *qemu.VM, name string) {
-	if err := v.PNG(filepath.Join(r.dir, name+".png")); err != nil {
+// shot saves the screen as name.png and is its image, nil when it cannot take it: a failure of its
+// own, since the report names the file for a person to look at. The image is also the report's
+// screen, which lf measures instead of decoding the file again.
+func (r *report) shot(v *qemu.VM, name string) image.Image {
+	img, err := v.Shot(filepath.Join(r.dir, name+".png"))
+	r.screen = shotImage{}
+	if err != nil {
 		r.add("screenshot "+name, false, err.Error())
+		return nil
 	}
+	r.screen = shotImage{name, img}
+	return img
+}
+
+// shotImage is the newest screenshot shot took, by its name.
+type shotImage struct {
+	name string
+	img  image.Image
 }
 
 // write adds what the system says about itself - failed units, core dumps, the journal's errors
