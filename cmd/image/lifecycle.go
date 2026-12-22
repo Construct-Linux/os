@@ -139,6 +139,25 @@ func clearRun(dir string) error {
 	return nil
 }
 
+// The file the person keeps in /var and the one they change in /etc (firstBoot writes "kept" in
+// each), which an update and a rollback keep and a factory reset takes away.
+const (
+	varMarker = "/var/home/" + lifecycleUser + "/marker"
+	etcMarker = "/etc/construct-marker"
+)
+
+// kept checks, as name, that both markers are still there.
+func (r *report) kept(g *guest, name string) {
+	kept, _ := g.run(`cat `+varMarker+` `+etcMarker, "")
+	r.add(name, strings.Count(kept, "kept") == 2, oneLine(kept))
+}
+
+// kernelImages lists the ESP's kernel images as systemd-boot finds them: construct_<version>.efi,
+// with +<tries left>[-<tries done>] while its boots are counted.
+func (g *guest) kernelImages() (string, error) {
+	return g.run(`ls /boot/EFI/Linux/`, "")
+}
+
 // lifeRun is what a lifecycle's steps share: where its files are, the releases' versions, and the
 // installed machine, m handed the person's password and first without it, as a person boots it.
 type lifeRun struct {
@@ -233,7 +252,7 @@ func (r *report) firstBoot(l *lifeRun) (bool, error) {
 		strings.Contains(lang, "Finished") && !strings.Contains(lang, "Failed"), oneLine(lang))
 	unlocked, why := tpmUnlocked(g)
 	r.add("the TPM unlocked it", unlocked, why)
-	_, err = g.run(`echo kept > /var/home/`+lifecycleUser+`/marker && echo kept > /etc/construct-marker`, "")
+	_, err = g.run(`echo kept > `+varMarker+` && echo kept > `+etcMarker, "")
 	r.add("keep a file in /var and one in /etc", err == nil, errText(err))
 	r.person(g)
 	ok, detail := g.waitUnit2Active("boot-complete.target", 5*time.Minute)
@@ -257,7 +276,7 @@ func (r *report) refuseForged(l *lifeRun) (bool, error) {
 			return false, nil
 		}
 		u := g.waitUpdate(15 * time.Minute)
-		esp, err := g.run(`ls /boot/EFI/Linux/`, "")
+		esp, err := g.kernelImages()
 		// Refused by systemd-pull for what the stick forges: a unit that never ran, failed before
 		// it read the stick (its mount), or refused it for something else tried nothing of this.
 		why := u.refusal(f.refusal)
@@ -296,7 +315,7 @@ func (r *report) urlUpdate(l *lifeRun, cdn *updateCDN) bool {
 	outs, err := g.run(`construct channel`, "")
 	r.add("testing is the default", err == nil && strings.HasPrefix(outs, "testing (of"), oneLine(outs)+errText(err))
 	_, err = g.run(`construct channel stable && systemctl start construct-update.service`, "")
-	esp, lsErr := g.run(`ls /boot/EFI/Linux/`, "")
+	esp, lsErr := g.kernelImages()
 	err = errors.Join(err, lsErr)
 	r.add("stable has nothing newer", err == nil && !strings.Contains(esp, versions["v2"]), oneLine(esp)+errText(err))
 	// GNOME Software updates through systemd-sysupdated's host target, the default component,
@@ -310,7 +329,7 @@ func (r *report) urlUpdate(l *lifeRun, cdn *updateCDN) bool {
 	outs, _ = g.run(`journalctl -b --no-pager -o cat -u construct-update.service | tail -3`, "")
 	r.add("v2 downloads from testing", err == nil, oneLine(outs)+errText(err))
 	r.add("its files came through redirects", cdn.redirects.Load() >= 3, fmt.Sprintf("%d redirects", cdn.redirects.Load()))
-	esp, _ = g.run(`ls /boot/EFI/Linux/`, "")
+	esp, _ = g.kernelImages()
 	r.add("v2 is counted on the ESP", strings.Contains(esp, "construct_"+versions["v2"]+"+3"), oneLine(esp))
 	// A user manager with no desktop, as a person's sudo or ssh starts: the notice is not its to show.
 	_, _ = g.run(`systemctl start user@0.service`, "")
@@ -345,8 +364,7 @@ func (r *report) urlUpdate(l *lifeRun, cdn *updateCDN) bool {
 	}
 	running := g.version()
 	r.add("reboot into v2", running == versions["v2"], "running "+running)
-	kept, _ := g.run(`cat /var/home/`+lifecycleUser+`/marker /etc/construct-marker`, "")
-	r.add("kept across the update", strings.Count(kept, "kept") == 2, oneLine(kept))
+	r.kept(g, "kept across the update")
 	// A map of /etc/ld.so.cache in systemd-shutdown pinned the /etc overlay and, under it, /var's
 	// ext4, and the next boot replayed its journal (bake keeps the cache in /usr/lib).
 	replayed, _ := g.run(`journalctl -b -k --no-pager | grep -c 'EXT4-fs (dm-[0-9]*): recovery complete'`, "")
@@ -355,7 +373,7 @@ func (r *report) urlUpdate(l *lifeRun, cdn *updateCDN) bool {
 	r.add("v2 comes up", ok, detail)
 	// systemd-bless-boot renames the kernel image once the target is reached.
 	_, blessing := g.waitUnit2Active("systemd-bless-boot.service", time.Minute)
-	esp, _ = g.run(`ls /boot/EFI/Linux/`, "")
+	esp, _ = g.kernelImages()
 	r.add("v2 is blessed", strings.Contains(esp, "construct_"+versions["v2"]+".efi"), oneLine(esp)+"; "+blessing)
 	powerOff(v, g)
 	return true
@@ -393,10 +411,9 @@ func (r *report) rollback(l *lifeRun) (*qemu.VM, *guest, string, error) {
 	}
 	running := g.version()
 	r.add("v3 rolls back to v2", err == nil && running == versions["v2"], "running "+running+errText(err))
-	esp, _ := g.run(`ls /boot/EFI/Linux/`, "")
+	esp, _ := g.kernelImages()
 	r.add("v3 is marked bad", strings.Contains(esp, "construct_"+versions["v3"]+"+0-3"), oneLine(esp))
-	kept, _ := g.run(`cat /var/home/`+lifecycleUser+`/marker /etc/construct-marker`, "")
-	r.add("kept across the rollback", strings.Count(kept, "kept") == 2, oneLine(kept))
+	r.kept(g, "kept across the rollback")
 	return v, g, s3, nil
 }
 
@@ -413,7 +430,7 @@ func (r *report) factoryReset(l *lifeRun, g *guest) {
 	running := g.version()
 	r.add("factory reset reboots", err == nil && running == l.versions["v2"], "running "+running+errText(err))
 	// Whether the guest answered is the last command's status: cat fails on the marker it should not find.
-	gone, err := g.run(`ls /var/home/; getent passwd `+lifecycleUser+`; cat /etc/construct-marker 2>&1; true`, "")
+	gone, err := g.run(`ls /var/home/; getent passwd `+lifecycleUser+`; cat `+etcMarker+` 2>&1; true`, "")
 	r.add("factory reset forgets the person", err == nil && !strings.Contains(gone, lifecycleUser) && !strings.Contains(gone, "kept"), oneLine(gone)+errText(err))
 	setup, sessions := g.waitSession("gnome-initial-setup", 2*time.Minute)
 	r.add("initial setup for the new person", setup, "sessions: "+oneLine(sessions))
