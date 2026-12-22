@@ -524,3 +524,19 @@ func TestTheDiskAsksForItsSecretAndTakesIt(t *testing.T) {
 		})
 	}
 }
+
+// A factory reset ends at GNOME's Initial Setup, which GDM opens in a session of its own for the
+// machine's new person; a machine that shows the old person's session has not reset.
+func TestInitialSetupForTheNewPerson(t *testing.T) {
+	for sessions, setup := range map[string]bool{
+		"session c1 gdm greeter no \nsession c2 gnome-initial-setup user yes \n":  true,
+		"session c1 gdm greeter no \nsession 2 " + lifecycleUser + " user yes \n": false,
+	} {
+		newFakeGuest(t, false, [2]string{"os-release", lifeVersions["v2"] + "\n"}, [2]string{"loginctl list-sessions", sessions})
+		r := &report{dir: t.TempDir()}
+		synctest.Test(t, func(t *testing.T) { r.factoryReset(&lifeRun{versions: lifeVersions}, &guest{cid: 3}) })
+		if x, ok := checkOf(r, "initial setup for the new person"); !ok || x.ok != setup {
+			t.Errorf("%q: %+v", sessions, x)
+		}
+	}
+}
