@@ -55,12 +55,15 @@ func checkRef(ctx context.Context, c checkoutRef) string {
 	if !ok {
 		sha, ok = got[ref]
 	}
-	switch {
-	case !ok && c.Tag != "":
+	// Ifs, not a switch's cases: Go's coverage counts no case expression, and a mutant in one is
+	// judged by the whole package's tests instead of the few that run it.
+	if !ok && c.Tag != "" {
 		return "no such tag on the remote"
-	case !ok:
+	}
+	if !ok {
 		return "no such branch on the remote (merged and deleted? the recipe should name the branch it was merged into)"
-	case c.Tag != "" && c.Commit != "" && sha != c.Commit:
+	}
+	if c.Tag != "" && c.Commit != "" && sha != c.Commit {
 		return fmt.Sprintf("the tag is at %s, the recipe expects %s", sha, c.Commit)
 	}
 	return ""
@@ -70,21 +73,19 @@ func checkRef(ctx context.Context, c checkoutRef) string {
 // minute says nothing of the ref, and one such answer would fail every pull request's check. The
 // error is git's last line, its fatal, not the warnings before it.
 func lsRemote(ctx context.Context, repository string, refs ...string) ([]byte, error) {
-	var err error
-	for attempt := range 3 {
-		if attempt > 0 {
-			select {
-			case <-ctx.Done():
-				return nil, err
-			case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
-			}
-		}
-		var out []byte
-		if out, err = lsRemoteOnce(ctx, repository, refs); err == nil {
+	out, err := lsRemoteOnce(ctx, repository, refs)
+	for _, pause := range []time.Duration{500 * time.Millisecond, time.Second} {
+		if err == nil {
 			return out, nil
 		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(pause):
+		}
+		out, err = lsRemoteOnce(ctx, repository, refs)
 	}
-	return nil, err
+	return out, err
 }
 
 func lsRemoteOnce(ctx context.Context, repository string, refs []string) ([]byte, error) {

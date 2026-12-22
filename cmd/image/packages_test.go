@@ -284,3 +284,59 @@ func TestReadAPKDB(t *testing.T) {
 		}
 	}
 }
+
+// image packages, as task packages and packages:prune run it in a checkout: missing prints the
+// recipes packages/ lacks, a wave a line, with or without a packages/ at all; prune removes the
+// apks no recipe makes now and prints each, and stops at an apk that does not say what made it;
+// sources checks the recipes' git-checkouts. Any other argument is refused.
+func TestPackagesCmd(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writeTree(t, dir, map[string]string{
+		"recipes/foo.yaml": "package:\n  name: foo\n  version: 1.0\n  epoch: 0\n",
+		"recipes/bar.yaml": "package:\n  name: bar\n  version: 2.0\n  epoch: 1\n",
+	})
+	run := func(args ...string) string {
+		t.Helper()
+		printed, err := printedBy(t, func() error { return packagesCmd(args) })
+		if err != nil {
+			t.Errorf("packages %s: %v", strings.Join(args, " "), err)
+		}
+		return printed
+	}
+	if got := run("missing"); got != "bar foo\n" {
+		t.Errorf("missing without packages/: %q", got)
+	}
+	pkgs := filepath.Join("packages", "x86_64")
+	must(t, os.MkdirAll(pkgs, 0o755))
+	apkOf(t, filepath.Join(pkgs, "bar-2.0-r1.apk"), "origin = bar\npkgver = 2.0-r1\n")
+	apkOf(t, filepath.Join(pkgs, "bar-2.0-r0.apk"), "origin = bar\npkgver = 2.0-r0\n")
+	apkOf(t, filepath.Join(pkgs, "baz-1-r0.apk"), "origin = baz\npkgver = 1-r0\n")
+	if got := run("missing"); got != "foo\n" {
+		t.Errorf("missing: %q", got)
+	}
+	if got := run("sources"); got != "sources: 0 git-checkouts on their remotes\n" {
+		t.Errorf("sources: %q", got)
+	}
+	if got := run("prune"); got != "bar-2.0-r0.apk\nbaz-1-r0.apk\n" {
+		t.Errorf("prune: %q", got)
+	}
+	if left, err := os.ReadDir(pkgs); err != nil || len(left) != 1 || left[0].Name() != "bar-2.0-r1.apk" {
+		t.Errorf("prune left %v, %v", left, err)
+	}
+	apkOf(t, filepath.Join(pkgs, "stray-1.0-r0.apk"), "pkgname = stray\n")
+	if err := packagesCmd([]string{"prune"}); err == nil {
+		t.Error("prune past an apk that does not say what made it")
+	}
+	for _, args := range [][]string{{}, {"prnue"}, {"missing", "prune"}} {
+		if printed, err := printedBy(t, func() error { return packagesCmd(args) }); err == nil {
+			t.Errorf("packages %q passed: %s", args, printed)
+		}
+	}
+	writeTree(t, dir, map[string]string{"recipes/foo.yaml": "package:\n  version: 1.0\n"})
+	for _, cmd := range []string{"missing", "prune"} {
+		if err := packagesCmd([]string{cmd}); err == nil {
+			t.Errorf("packages %s past a recipe it cannot read", cmd)
+		}
+	}
+}
