@@ -25,8 +25,9 @@ func writeSys(t *testing.T, root string, files map[string]string) {
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
 
-// A laptop on battery: an energy-counting battery and a charge-counting one add up, a mouse's
-// battery does not count, and the hardware's sleep and RAPL's counter are read.
+// A laptop on battery: an energy-counting battery and a charge-counting one add up, an empty one
+// still holds its full energy, a mouse's battery does not count, and the hardware's sleep and
+// RAPL's counter are read.
 func TestSnapshot(t *testing.T) {
 	root := t.TempDir()
 	writeSys(t, root, map[string]string{
@@ -43,6 +44,10 @@ func TestSnapshot(t *testing.T) {
 		"sys/class/power_supply/BAT1/charge_now":              "1000000",
 		"sys/class/power_supply/BAT1/charge_full":             "2000000",
 		"sys/class/power_supply/BAT1/current_now":             "250000",
+		"sys/class/power_supply/BAT2/type":                    "Battery",
+		"sys/class/power_supply/BAT2/status":                  "Not charging",
+		"sys/class/power_supply/BAT2/energy_now":              "0",
+		"sys/class/power_supply/BAT2/energy_full":             "10000000",
 		"sys/class/power_supply/mouse/type":                   "Battery",
 		"sys/class/power_supply/mouse/scope":                  "Device",
 		"sys/class/power_supply/mouse/energy_now":             "5000000",
@@ -55,10 +60,10 @@ func TestSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.OnBattery || s.Batteries != 2 {
+	if !s.OnBattery || s.Batteries != 3 {
 		t.Errorf("on battery %v, batteries %d", s.OnBattery, s.Batteries)
 	}
-	if !near(s.EnergyWh, 42) || !near(s.FullWh, 84) || !near(s.DrawW, 10.5) {
+	if !near(s.EnergyWh, 42) || !near(s.FullWh, 94) || !near(s.DrawW, 10.5) {
 		t.Errorf("energy %v of %v Wh, draw %v W", s.EnergyWh, s.FullWh, s.DrawW)
 	}
 	if s.Package != RAPLRead || !near(s.PackageJ, 2.5) {
@@ -102,7 +107,7 @@ func TestPackageWraps(t *testing.T) {
 }
 
 // A battery's health is its full charge against its design's, in energy or, where it reports
-// none, in charge; a mouse's battery is not the system's.
+// none, in charge, and unknown without a design; a mouse's battery is not the system's.
 func TestBatteries(t *testing.T) {
 	root := t.TempDir()
 	writeSys(t, root, map[string]string{
@@ -117,6 +122,9 @@ func TestBatteries(t *testing.T) {
 		"sys/class/power_supply/BAT1/capacity":           "100",
 		"sys/class/power_supply/BAT1/charge_full":        "3000000",
 		"sys/class/power_supply/BAT1/charge_full_design": "4000000",
+		"sys/class/power_supply/BAT2/type":               "Battery",
+		"sys/class/power_supply/BAT2/status":             "Unknown",
+		"sys/class/power_supply/BAT2/energy_full":        "45000000",
 		"sys/class/power_supply/hid-mouse/type":          "Battery",
 		"sys/class/power_supply/hid-mouse/scope":         "Device",
 	})
@@ -124,6 +132,7 @@ func TestBatteries(t *testing.T) {
 	want := []Battery{
 		{Name: "BAT0", Status: "Discharging", Capacity: 81, Health: 90, Cycles: 212},
 		{Name: "BAT1", Status: "Full", Capacity: 100, Health: 75},
+		{Name: "BAT2", Status: "Unknown"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("Batteries = %+v", got)
