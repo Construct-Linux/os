@@ -44,12 +44,11 @@ func configList(path, list string) ([]string, error) {
 	var names []string
 	in := false
 	for _, line := range strings.Split(string(b), "\n") {
-		switch {
-		case line == "  "+list+":":
+		if line == "  "+list+":" {
 			in = true
-		case strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "    "):
+		} else if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "    ") {
 			in = false
-		case in && strings.HasPrefix(line, "    - "):
+		} else if in && strings.HasPrefix(line, "    - ") {
 			names = append(names, strings.TrimPrefix(line, "    - "))
 		}
 	}
@@ -110,16 +109,14 @@ func lockResolution(resolved []resolvedPackage, old lock.File, all bool, recipes
 	l := lock.File{Config: old.Config}
 	kept := old.Pinned()
 	for _, p := range resolved {
-		switch {
-		case p.ours():
+		if p.ours() {
 			l.Ours = append(l.Ours, lock.Pin{Name: p.Name, Version: p.Version, Origin: origin[p.Name]})
-		case makes[origin[p.Name]].Name != "":
-			r := makes[origin[p.Name]]
+		} else if r := makes[origin[p.Name]]; r.Name != "" {
 			fails = append(fails, fmt.Sprintf("%s resolved to Wolfi's %s, above the recipe's %s: give recipes/%s.yaml a version or epoch above it",
 				p.Name, p.Version, r.PkgVer(), r.File))
-		case !all && kept[p.Name] != "":
+		} else if !all && kept[p.Name] != "" {
 			l.Wolfi = append(l.Wolfi, lock.Pin{Name: p.Name, Version: kept[p.Name]})
-		default:
+		} else {
 			l.Wolfi = append(l.Wolfi, lock.Pin{Name: p.Name, Version: p.Version})
 		}
 	}
@@ -188,10 +185,9 @@ func changes(old, new lock.File) []string {
 	before, after := old.Pinned(), new.Pinned()
 	var out []string
 	for name, v := range after {
-		switch was := before[name]; {
-		case was == "":
+		if was := before[name]; was == "" {
 			out = append(out, fmt.Sprintf("+ %s=%s", name, v))
-		case was != v:
+		} else if was != v {
 			out = append(out, fmt.Sprintf("  %s %s -> %s", name, was, v))
 		}
 	}
