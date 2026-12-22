@@ -539,14 +539,17 @@ func StrokeRatio(img image.Image, r Rect, fg, bg color.NRGBA) (float64, error) {
 }
 
 // MarkBox is the extents of r's pixels brighter than level, out of 255, in any channel: an image's
-// mark on a dark ground.
+// mark on a dark ground. A pixel's brightness is its colour premultiplied by its alpha, what it
+// shows over black: a translucent pixel of the mark's glow is as dark as it looks.
 func MarkBox(img image.Image, r Rect, level int) (Rect, bool) {
 	b := r.Image().Intersect(img.Bounds())
 	box := image.Rectangle{}
 	found := false
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			if c := At(img, x, y); int(max(c.R, c.G, c.B)) > level {
+	for y := range b.Dy() {
+		y += b.Min.Y
+		for x := range b.Dx() {
+			x += b.Min.X
+			if cr, cg, cb, _ := img.At(x, y).RGBA(); int(max(cr, cg, cb)>>8) > level {
 				p := image.Rect(x, y, x+1, y+1)
 				if found {
 					box = box.Union(p)

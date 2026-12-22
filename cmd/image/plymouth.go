@@ -301,33 +301,19 @@ func opaqueBottom(b []byte) (float64, error) {
 const markLevel = 40
 
 // markCenter is where an image's mark is centred, as a share of its height: the middle of the
-// rows that have a pixel brighter than markLevel in any channel.
+// rows of its mark, the pixels brighter than markLevel (pixels.MarkBox).
 func markCenter(b []byte) (float64, error) {
 	img, err := png.Decode(bytes.NewReader(b))
 	if err != nil {
 		return 0, err
 	}
-	r := img.Bounds()
-	bright := func(y int) bool {
-		for x := r.Min.X; x < r.Max.X; x++ {
-			if cr, cg, cb, _ := img.At(x, y).RGBA(); max(cr, cg, cb)>>8 > markLevel {
-				return true
-			}
-		}
-		return false
-	}
-	top := r.Min.Y
-	for top < r.Max.Y && !bright(top) {
-		top++
-	}
-	if top == r.Max.Y {
+	// A decoded PNG's bounds start at 0.
+	h := img.Bounds().Dy()
+	box, ok := pixels.MarkBox(img, pixels.Rect{X: 0, Y: 0, W: img.Bounds().Dx(), H: h}, markLevel)
+	if !ok {
 		return 0, errors.New("no mark: nothing in it is brighter than the grid")
 	}
-	bottom := r.Max.Y - 1
-	for !bright(bottom) {
-		bottom--
-	}
-	return float64(top+bottom+1-2*r.Min.Y) / 2 / float64(r.Dy()), nil
+	return (float64(box.Y) + float64(box.H)/2) / float64(h), nil
 }
 
 // scriptColor is c as a Plymouth script's red, green and blue arguments, each from 0 to 1.

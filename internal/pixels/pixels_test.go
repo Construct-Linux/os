@@ -232,6 +232,28 @@ func TestLightSlab(t *testing.T) {
 	}
 }
 
+// The mark is r's pixels brighter than the level in any channel, each as it shows over black: a
+// translucent pixel is as bright as its colour times its alpha.
+func TestMarkBox(t *testing.T) {
+	img := solid(20, 20, tBlack)
+	img.SetNRGBA(1, 1, color.NRGBA{40, 40, 40, 255})       // at the level: not the mark
+	img.SetNRGBA(3, 4, color.NRGBA{0, 41, 0, 255})         // one channel above it is
+	img.SetNRGBA(10, 12, color.NRGBA{255, 255, 255, 0x80}) // half covered, 128 over black
+	img.SetNRGBA(15, 15, color.NRGBA{255, 255, 255, 0x20}) // a glow at 32 over black
+	img.SetNRGBA(17, 2, color.NRGBA{255, 255, 255, 255})   // outside r, to its right
+	img.SetNRGBA(5, 19, color.NRGBA{255, 255, 255, 255})   // and below it
+	box, ok := MarkBox(img, Rect{0, 0, 17, 19}, 40)
+	if want := (Rect{3, 4, 8, 9}); !ok || box != want {
+		t.Errorf("MarkBox = %v, %v; want %v", box, ok, want)
+	}
+	if box, ok := MarkBox(img, Rect{4, 5, 13, 14}, 40); !ok || box != (Rect{10, 12, 1, 1}) {
+		t.Errorf("MarkBox off the origin = %v, %v; want the half covered pixel alone", box, ok)
+	}
+	if _, ok := MarkBox(img, Rect{0, 0, 3, 3}, 40); ok {
+		t.Error("a mark where nothing is above the level")
+	}
+}
+
 // Stem over cap height: vertical strokes measure it, a crossbar does not.
 func TestStrokeRatio(t *testing.T) {
 	for _, stem := range []int{8, 14} {

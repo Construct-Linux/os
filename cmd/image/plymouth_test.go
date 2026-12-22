@@ -82,7 +82,7 @@ func TestMarkCenter(t *testing.T) {
 		img.Set(x, 2, color.RGBA{0x28, 0x28, 0x28, 0xff}) // the grid, at the threshold: not the mark
 		img.Set(x, 90, color.RGBA{0x10, 0x20, 0x28, 0xff})
 	}
-	img.Set(4, 30, color.RGBA{0, 0x29, 0, 0xff}) // one channel above the grid is enough
+	img.Set(4, 30, color.RGBA{0xe6, 0xed, 0xf2, 0xff})
 	img.Set(1, 49, color.RGBA{0xe6, 0xed, 0xf2, 0xff})
 	got, err := markCenter(encodePNG(t, img))
 	if err != nil {
