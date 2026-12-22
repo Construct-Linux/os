@@ -41,7 +41,7 @@ const outcomes = "merge.json"
 func mergeCmd(ctx context.Context, args []string, out io.Writer) error {
 	fl := flag.NewFlagSet("merge", flag.ContinueOnError)
 	var w where
-	w.flags(fl)
+	w.flags(fl, checkouts|reports)
 	if err := fl.Parse(args); err != nil {
 		return err
 	}

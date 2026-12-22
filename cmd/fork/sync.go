@@ -20,7 +20,7 @@ import (
 func syncCmd(ctx context.Context, args []string, out io.Writer) error {
 	fl := flag.NewFlagSet("sync", flag.ContinueOnError)
 	var w where
-	w.flags(fl)
+	w.flags(fl, checkouts|reports)
 	ours := fl.Bool("ours", false, oursUsage)
 	name, err := parse(fl, args)
 	if err != nil {

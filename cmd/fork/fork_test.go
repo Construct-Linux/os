@@ -39,8 +39,11 @@ type world struct {
 	upstream, fork, forks, recipes, out string
 }
 
-func (w world) args(name string) []string {
-	return []string{name, "-recipes", w.recipes, "-forks", w.forks, "-out", w.out}
+// args are what a command that writes reports is given; checks, check's, which writes none.
+func (w world) args(name string) []string { return append(w.checks(name), "-out", w.out) }
+
+func (w world) checks(name string) []string {
+	return []string{name, "-recipes", w.recipes, "-forks", w.forks}
 }
 
 func setup(t *testing.T) world {
@@ -144,7 +147,7 @@ func TestConflictThenResolve(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := checkCmd(ctx, w.args("thefork"), &out); err == nil || !strings.Contains(out.String(), "unresolved") {
+	if err := checkCmd(ctx, w.checks("thefork"), &out); err == nil || !strings.Contains(out.String(), "unresolved") {
 		t.Errorf("check on a conflict: %v\n%s", err, out.String())
 	}
 	// Resolved: upstream's line, the CI stays gone, the merge committed.
@@ -152,7 +155,7 @@ func TestConflictThenResolve(t *testing.T) {
 	git(t, w.fork, "add", "a.txt")
 	git(t, w.fork, "rm", "-q", "ci.yml")
 	out.Reset()
-	if err := checkCmd(ctx, w.args("thefork"), &out); err != nil {
+	if err := checkCmd(ctx, w.checks("thefork"), &out); err != nil {
 		t.Fatalf("check after resolving: %v\n%s", err, out.String())
 	}
 	git(t, w.fork, "commit", "-q", "-m", "Merge upstream main into gnome-51")
@@ -199,7 +202,7 @@ func TestCleanMerge(t *testing.T) {
 		t.Errorf("the fork's shell-version was lost: %s", got)
 	}
 	out.Reset()
-	if err := checkCmd(ctx, w.args("thefork"), &out); err != nil {
+	if err := checkCmd(ctx, w.checks("thefork"), &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	out.Reset()
@@ -340,7 +343,7 @@ func TestCheckEveryPatch(t *testing.T) {
 	recipe, _ := os.ReadFile(filepath.Join(w.recipes, "thefork.yaml"))
 	write(t, w.recipes, "thefork.yaml", string(recipe)+"  - uses: patch\n    with:\n      patches: one.patch two.patch\n")
 	var out bytes.Buffer
-	err := checkCmd(context.Background(), w.args("thefork"), &out)
+	err := checkCmd(context.Background(), w.checks("thefork"), &out)
 	if err == nil || !strings.Contains(out.String(), "two.patch no longer applies") || strings.Contains(out.String(), "one.patch") {
 		t.Errorf("%v\n%s", err, out.String())
 	}

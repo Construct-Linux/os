@@ -21,7 +21,7 @@ import (
 func pinCmd(ctx context.Context, args []string, out io.Writer) error {
 	fl := flag.NewFlagSet("pin", flag.ContinueOnError)
 	var w where
-	w.flags(fl)
+	w.flags(fl, checkouts|reports)
 	name, err := parse(fl, args)
 	if err != nil {
 		return err
@@ -34,7 +34,7 @@ func pinCmd(ctx context.Context, args []string, out io.Writer) error {
 func updateCmd(ctx context.Context, args []string, out io.Writer) error {
 	fl := flag.NewFlagSet("update", flag.ContinueOnError)
 	var w where
-	w.flags(fl)
+	w.flags(fl, checkouts|reports)
 	ours := fl.Bool("ours", false, oursUsage)
 	name, err := parse(fl, args)
 	if err != nil {

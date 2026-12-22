@@ -52,15 +52,26 @@ const usage = `usage:
   fork list  [-recipes dir]
   fork brand <recipe> [-recipes dir] [-forks dir]`
 
-// where is what every command is told: the recipes, the checkouts and the reports.
+// where is what a command is told: the recipes, the checkouts and the reports.
 type where struct {
 	recipes, forks, out string
 }
 
-func (w *where) flags(fl *flag.FlagSet) {
+// What a command is told of besides the recipes, as its usage line names: a flag it took and never
+// read would leave a person looking for what it never made.
+const (
+	checkouts = 1 << iota
+	reports
+)
+
+func (w *where) flags(fl *flag.FlagSet, takes int) {
 	fl.StringVar(&w.recipes, "recipes", "recipes", "the recipes directory")
-	fl.StringVar(&w.forks, "forks", "..", "the directory holding the forks' checkouts, one per repository")
-	fl.StringVar(&w.out, "out", "_output/fork", "where the reports go")
+	if takes&checkouts != 0 {
+		fl.StringVar(&w.forks, "forks", "..", "the directory holding the forks' checkouts, one per repository")
+	}
+	if takes&reports != 0 {
+		fl.StringVar(&w.out, "out", "_output/fork", "where the reports go")
+	}
 }
 
 func main() {
@@ -124,7 +135,7 @@ func parse(fl *flag.FlagSet, args []string) (string, error) {
 func listCmd(args []string, out io.Writer) error {
 	fl := flag.NewFlagSet("list", flag.ContinueOnError)
 	var w where
-	w.flags(fl)
+	w.flags(fl, 0)
 	if err := fl.Parse(args); err != nil {
 		return err
 	}

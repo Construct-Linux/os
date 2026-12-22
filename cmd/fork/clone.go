@@ -24,7 +24,7 @@ import (
 func cloneCmd(ctx context.Context, args []string, out io.Writer) error {
 	fl := flag.NewFlagSet("clone", flag.ContinueOnError)
 	var w where
-	w.flags(fl)
+	w.flags(fl, checkouts)
 	// The recipe comes first when there is one: task fork:clone -- gnome-shell-extension-vitals.
 	named := len(args) > 0 && !strings.HasPrefix(args[0], "-")
 	var pins []forks.Pin

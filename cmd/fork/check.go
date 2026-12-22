@@ -25,7 +25,7 @@ import (
 func checkCmd(ctx context.Context, args []string, out io.Writer) error {
 	fl := flag.NewFlagSet("check", flag.ContinueOnError)
 	var w where
-	w.flags(fl)
+	w.flags(fl, checkouts)
 	name, err := parse(fl, args)
 	if err != nil {
 		return err
