@@ -58,15 +58,14 @@ func TestSecurityFindings(t *testing.T) {
 		t.Errorf("the kept one's body:\n%s", k.body)
 	}
 	o := by["security:openssl"]
-	if o.title != "security: openssl 3.5.0 - 2 fixable (Critical)" || strings.Join(o.labels, ",") != "security,severity:critical,area:packages" {
-		t.Errorf("openssl: %q %v", o.title, o.labels)
+	if o.title != "security: openssl 3.5.0 - 2 fixable (Critical)" {
+		t.Errorf("openssl: %q", o.title)
 	}
+	labelled(t, "openssl", o.labels, "security", "severity:critical", "area:packages")
 	if !strings.Contains(o.body, "| CVE-2 | Critical | 3.5.1 |  |\n| CVE-1 | High | 3.5.1 | 2.00% |") || !strings.Contains(o.body, "Wolfi's") || !strings.Contains(o.body, "v20261004.1") {
 		t.Errorf("openssl's body:\n%s", o.body)
 	}
-	if k := by["security:linux-kernel"]; strings.Join(k.labels, ",") != "security,severity:high,area:kernel" {
-		t.Errorf("the kernel's labels: %v", k.labels)
-	}
+	labelled(t, "the kernel", by["security:linux-kernel"].labels, "security", "severity:high", "area:kernel")
 	if g := by["security:gnome-shell"]; !strings.Contains(g.body, "recipes/") {
 		t.Errorf("gnome-shell is a recipe's:\n%s", g.body)
 	}
@@ -147,9 +146,10 @@ func TestKernelCheck(t *testing.T) {
 		t.Errorf("7.3.2 over 7.3.1: %+v", fs)
 	}
 	fs = byKey(kernelFindings(t, "false", "7.2.8"))
-	if k := fs["kernel"]; len(fs) != 2 || k.title != "update: kernel 7.2 -> 7.3" || strings.Join(k.labels, ",") != "update,area:kernel" || strings.Contains(k.body, "ended") {
+	if k := fs["kernel"]; len(fs) != 2 || k.title != "update: kernel 7.2 -> 7.3" || strings.Contains(k.body, "ended") {
 		t.Errorf("7.2.8 under 7.2.9 and 7.3: %+v", fs)
 	}
+	labelled(t, "a newer series", fs["kernel"].labels, "update", "area:kernel")
 	if fs["kernel:point"].title != "update: kernel 7.2.8 -> 7.2.9" {
 		t.Errorf("7.2.8 under 7.2.9: %+v", fs)
 	}
@@ -214,6 +214,8 @@ func TestGnomeCheck(t *testing.T) {
 			t.Errorf("%s: %+v", c.name, fs)
 		case c.want != "" && (len(fs) != 1 || fs[0].title != c.want || !strings.Contains(fs[0].body, "gnome-shell 52.1")):
 			t.Errorf("%s: %+v", c.name, fs)
+		case c.want != "":
+			labelled(t, c.name, fs[0].labels, "update", "area:desktop")
 		}
 	}
 }
@@ -228,26 +230,10 @@ func TestMicrocodeCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(fs) != 1 || fs[0].title != "security: Intel microcode microcode-20260925 -> microcode-20261111" || strings.Join(fs[0].labels, ",") != "security,area:hardware" {
-		t.Errorf("%+v", fs)
+	if len(fs) != 1 || fs[0].title != "security: Intel microcode microcode-20260925 -> microcode-20261111" {
+		t.Fatalf("%+v", fs)
 	}
-}
-
-// Every label watch puts on an issue is one labels.json makes.
-func TestFindingsUseTheLabels(t *testing.T) {
-	labels, err := readLabels("../../.github/labels.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	have := map[string]bool{}
-	for _, l := range labels {
-		have[l.Name] = true
-	}
-	for _, name := range []string{"security", "severity:critical", "severity:high", "area:packages", "area:kernel", "update", "area:desktop", "area:hardware"} {
-		if !have[name] {
-			t.Errorf("watch labels issues %s, which labels.json lacks", name)
-		}
-	}
+	labelled(t, "a newer microcode", fs[0].labels, "security", "area:hardware")
 }
 
 func TestReadEnv(t *testing.T) {
@@ -284,7 +270,8 @@ func TestPinsCheck(t *testing.T) {
 		t.Fatalf("%+v %v", fs, err)
 	}
 	f := fs[0]
-	if f.key != "pins" || f.title != "update: 2 pin(s) behind upstream" || strings.Join(f.labels, ",") != "update,area:build" ||
+	labelled(t, "the pins behind", f.labels, "update", "area:build")
+	if f.key != "pins" || f.title != "update: 2 pin(s) behind upstream" ||
 		!strings.Contains(f.body, "| 2.46.0 | 2.102.0 |") || !strings.Contains(f.body, "| 10.2.4 | 11.1.2 |") || strings.Contains(f.body, "rc") {
 		t.Errorf("gh and QEMU behind:\n%+v", f)
 	}

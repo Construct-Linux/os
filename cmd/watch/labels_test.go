@@ -4,23 +4,26 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// The repository's own file reads, and has every group the issues use.
-func TestTheRepositorysLabels(t *testing.T) {
-	labels, err := readLabels("../../.github/labels.json")
+// labelled fails t unless what is labelled want, each a label the repository's .github/labels.json
+// makes: GitHub makes one it lacks on the first issue that carries it, with no color, no
+// description and in no group. Each check's test asks it of its findings' labels.
+func labelled(t *testing.T, what string, got []string, want ...string) {
+	t.Helper()
+	if !slices.Equal(got, want) {
+		t.Errorf("%s is labelled %v, want %v", what, got, want)
+	}
+	made, err := readLabels("../../.github/labels.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	have := map[string]bool{}
-	for _, l := range labels {
-		have[l.Name] = true
-	}
-	for _, name := range []string{"bug", "look", "security", "update", "area:kernel", "area:packages", "agent-ready", "severity:critical", "severity:high"} {
-		if !have[name] {
-			t.Errorf("no %s", name)
+	for _, name := range got {
+		if !slices.ContainsFunc(made, func(l Label) bool { return l.Name == name }) {
+			t.Errorf("%s is labelled %s, which .github/labels.json does not make", what, name)
 		}
 	}
 }

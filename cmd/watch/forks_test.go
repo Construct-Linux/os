@@ -95,9 +95,10 @@ func TestForksCheck(t *testing.T) {
 		t.Fatalf("%d findings, want Vitals alone: %+v", len(fs), fs)
 	}
 	f := fs[0]
-	if f.key != "forks:Vitals" || f.title != "update: Vitals is 3 commit(s) behind corecoding/Vitals" || strings.Join(f.labels, ",") != "update,area:desktop" {
-		t.Errorf("%q %q %v", f.key, f.title, f.labels)
+	if f.key != "forks:Vitals" || f.title != "update: Vitals is 3 commit(s) behind corecoding/Vitals" {
+		t.Errorf("%q %q", f.key, f.title)
 	}
+	labelled(t, "a fork behind", f.labels, "update", "area:desktop")
 	cpufreq := strings.Index(f.body, "| 2026-10-12 | [`f535963`](https://github.com/Construct-Linux/Vitals/commit/f535963aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa) | Fall back to /proc/cpuinfo \\| cpufreq |")
 	drivetemp := strings.Index(f.body, "| 2026-02-25 | [`753810f`]")
 	if cpufreq < 0 || drivetemp < 0 || cpufreq > drivetemp {

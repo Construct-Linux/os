@@ -45,9 +45,10 @@ func TestHarnessFailsThenPasses(t *testing.T) {
 	if strings.Count(opened.Body, "noise") != 28 {
 		t.Errorf("the body quotes %d lines of noise, want the log's last 30 lines:\n%s", strings.Count(opened.Body, "noise"), opened.Body)
 	}
-	if !strings.Contains(opened.Title, sudoKey) || !strings.Contains(opened.Title, "test:lifecycle") || strings.Join(opened.Labels, ",") != "bug" {
-		t.Errorf("opened %q %v", opened.Title, opened.Labels)
+	if !strings.Contains(opened.Title, sudoKey) || !strings.Contains(opened.Title, "test:lifecycle") {
+		t.Errorf("opened %q", opened.Title)
 	}
+	labelled(t, "a check that fails", opened.Labels, "bug")
 
 	if err := fileHarness(t.Context(), gh, []harnessRun{lifecycleRun(log, boot, failing)}, onBuilder("bbbb222"), io.Discard); err != nil {
 		t.Fatal(err)
