@@ -106,3 +106,34 @@ func TestOnlyTheFollowedChannelUpdatesWithoutAnAdministrator(t *testing.T) {
 		}
 	}
 }
+
+// The live session runs construct as root with no password, which the graphical installer's
+// pkexec asks for: the live user construct live writes, from the seat's active session, and no
+// one else - not a user named live that Settings or Initial Setup makes on an installed machine,
+// with the groups accountsservice gives an administrator, nor the person install writes.
+func TestOnlyTheLiveUserConstructLiveWritesRunsConstructWithoutAPassword(t *testing.T) {
+	live := polkitSubject{User: account.Live.Name, Groups: append([]string{account.Live.Name}, account.Live.Groups...), Local: true, Active: true}
+	named := live
+	named.Groups = append([]string{"live"}, account.Groups...)
+	person := polkitSubject{User: "ada", Groups: append([]string{"ada"}, account.Groups...), Local: true, Active: true}
+	inactive, remote := live, live
+	inactive.Active, remote.Local = false, false
+	for _, c := range []struct {
+		who     string
+		subject polkitSubject
+		program string
+		want    string
+	}{
+		{"the live user construct live writes", live, "/usr/bin/construct", "yes"},
+		{"a user named live that Settings makes", named, "/usr/bin/construct", ""},
+		{"the person install writes", person, "/usr/bin/construct", ""},
+		{"the live user running another program", live, "/usr/bin/bash", ""},
+		{"the live user from a session not the seat's active one", inactive, "/usr/bin/construct", ""},
+		{"the live user from a session not local", remote, "/usr/bin/construct", ""},
+	} {
+		details := map[string]string{"program": c.program, "command_line": c.program + " install --json", "user": "root"}
+		if got := polkitAnswer(t, "org.freedesktop.policykit.exec", details, c.subject); got != c.want {
+			t.Errorf("%s: pkexec %s answers %q, want %q", c.who, c.program, got, c.want)
+		}
+	}
+}
