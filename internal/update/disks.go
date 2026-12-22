@@ -35,7 +35,7 @@ func (d BlockDisk) Path() string { return "/dev/" + d.Name }
 
 // String is d as the installer shows it to a person.
 func (d BlockDisk) String() string {
-	s := fmt.Sprintf("%-12s %9s", d.Path(), humanSize(d.Size))
+	s := fmt.Sprintf("%-12s %9s", d.Path(), HumanSize(d.Size))
 	if d.Model != "" {
 		s += "  " + d.Model
 	}
@@ -335,8 +335,9 @@ func readTrimmed(p string) (string, error) {
 	return strings.TrimSpace(string(raw)), err
 }
 
-// humanSize is n bytes as a person reads a disk's size.
-func humanSize(n int64) string {
+// HumanSize is n bytes as a person reads a disk's or a partition's size, wherever construct shows
+// one: its lists, its refusals and the graphical installer, which shows what construct disks says.
+func HumanSize(n int64) string {
 	units := []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB"}
 	f, i := float64(n), 0
 	for f >= 1024 && i < len(units)-1 {

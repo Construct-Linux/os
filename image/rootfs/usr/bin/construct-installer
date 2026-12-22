@@ -70,13 +70,6 @@ def install_argv(disk, login, real_name, hostname, keys):
     return argv
 
 
-def human_size(n):
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if n < 1000 or unit == "TB":
-            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
-        n /= 1000
-
-
 class Installer(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title=_("Install Construct"), default_width=640, default_height=620)
@@ -195,7 +188,7 @@ class Installer(Adw.ApplicationWindow):
             else:
                 check.set_group(first)
             check.connect("toggled", choose, d)
-            subtitle = f'{human_size(d["size"])} · {d["path"]}' + (" · " + _("removable") if d["removable"] or d["usb"] else "")
+            subtitle = f'{d["size_text"]} · {d["path"]}' + (" · " + _("removable") if d["removable"] or d["usb"] else "")
             row = Adw.ActionRow(title=d["model"] or d["path"], activatable_widget=check, sensitive=not d["refused"],
                                 subtitle="\n".join([subtitle] + ([d["refused"]] if d["refused"] else [])))
             row.add_prefix(check)
@@ -318,7 +311,7 @@ class Installer(Adw.ApplicationWindow):
             icon_name="dialog-warning-symbolic",
             title=_("Erase %s?") % (self.disk["model"] or self.disk["path"]),
             description=_("Everything on %(path)s (%(size)s) is erased and Construct is installed in its place, "
-                          "for %(name)s.") % {"path": self.disk["path"], "size": human_size(self.disk["size"]),
+                          "for %(name)s.") % {"path": self.disk["path"], "size": self.disk["size_text"],
                                                 "name": self.name.get_text().strip()},
         )
         status.set_child(self.button(_("Erase and Install"), "destructive-action", self.install))

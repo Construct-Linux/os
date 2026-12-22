@@ -348,7 +348,7 @@ func percents(log *slog.Logger) func(file string, done, total int64) {
 // refuses one, and the one it picks by itself, as text or, for the graphical installer, JSON.
 func disksCmd(args []string, out io.Writer) error {
 	fl := flag.NewFlagSet("disks", flag.ContinueOnError)
-	jsonOut := fl.Bool("json", false, "JSON: a list of {path, model, size, serial, removable, usb, refused, default}, refused saying why install refuses the disk, empty when it takes it")
+	jsonOut := fl.Bool("json", false, "JSON: a list of {path, model, size, size_text, serial, removable, usb, refused, default}, size in bytes and as construct shows it, refused saying why install refuses the disk, empty when it takes it")
 	if err := fl.Parse(args); err != nil {
 		return err
 	}
@@ -365,6 +365,7 @@ func disksCmd(args []string, out io.Writer) error {
 		Path      string `json:"path"`
 		Model     string `json:"model"`
 		Size      int64  `json:"size"`
+		SizeText  string `json:"size_text"`
 		Serial    string `json:"serial"`
 		Removable bool   `json:"removable"`
 		USB       bool   `json:"usb"`
@@ -373,7 +374,7 @@ func disksCmd(args []string, out io.Writer) error {
 	}
 	rows := []row{}
 	for _, d := range disks {
-		rows = append(rows, row{d.Path(), d.Model, d.Size, d.Serial, d.Removable, d.USB, d.Refused, d.Name == def.Name})
+		rows = append(rows, row{d.Path(), d.Model, d.Size, update.HumanSize(d.Size), d.Serial, d.Removable, d.USB, d.Refused, d.Name == def.Name})
 	}
 	if *jsonOut {
 		return json.NewEncoder(out).Encode(rows)
@@ -395,7 +396,7 @@ func confirm(in *bufio.Reader, out io.Writer, disk update.BlockDisk) error {
 		if t, err := gpt.Read(f); err == nil {
 			fmt.Fprintln(out, "which holds now:")
 			for _, p := range t.Partitions {
-				fmt.Fprintf(out, "  %-36q %9s\n", p.Name, sizeOf(p.Size()))
+				fmt.Fprintf(out, "  %-36q %9s\n", p.Name, update.HumanSize(p.Size()))
 			}
 			fmt.Fprintln(out)
 		}
@@ -410,10 +411,6 @@ func confirm(in *bufio.Reader, out io.Writer, disk update.BlockDisk) error {
 		return errors.New("not confirmed: nothing was written")
 	}
 	return nil
-}
-
-func sizeOf(n int64) string {
-	return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
 }
 
 // waitPartition is the device of partition n of disk once the kernel lists it and its node is
