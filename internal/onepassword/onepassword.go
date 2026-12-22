@@ -24,7 +24,8 @@ import (
 	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
-	"golang.org/x/sys/unix"
+
+	"github.com/Construct-Linux/os/internal/fsx"
 )
 
 const (
@@ -64,7 +65,11 @@ func Install(ctx context.Context) (string, error) {
 }
 
 func (a app) install(ctx context.Context) (string, error) {
-	unlock, err := a.lock(ctx)
+	// No other install runs meanwhile, by a lock on dir.lock beside the trees an install writes:
+	// two installs at once - two clicks on the launcher during the first, the timer's - would
+	// extract into the same dir.new and rename over each other. The second then finds the first's
+	// ETag installed.
+	unlock, err := fsx.Lock(ctx, a.dir+".lock")
 	if err != nil {
 		return "", err
 	}
@@ -121,36 +126,6 @@ func (a app) install(ctx context.Context) (string, error) {
 	}
 	_ = os.RemoveAll(old)
 	return version, nil
-}
-
-// lock waits until no other install runs, by an flock on dir.lock beside the trees an install
-// writes, which ends with its process: two installs at once - two clicks on the launcher during
-// the first, the timer's - would extract into the same dir.new and rename over each other. The
-// second then finds the first's ETag installed. A ctx that ends first ends the wait.
-func (a app) lock(ctx context.Context) (func(), error) {
-	if err := os.MkdirAll(filepath.Dir(a.dir), 0o755); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(a.dir+".lock", os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	for {
-		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-		if err == nil {
-			return func() { _ = f.Close() }, nil
-		}
-		if !errors.Is(err, unix.EWOULDBLOCK) {
-			_ = f.Close()
-			return nil, fmt.Errorf("lock %s: %w", f.Name(), err)
-		}
-		select {
-		case <-ctx.Done():
-			_ = f.Close()
-			return nil, ctx.Err()
-		case <-time.After(250 * time.Millisecond):
-		}
-	}
 }
 
 // keyring is 1Password's code-signing key, refused unless it is the one pinned.

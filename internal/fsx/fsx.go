@@ -1,14 +1,49 @@
 // Package fsx writes files that a power cut leaves whole: the machine's records - a person's
 // account, their security keys, a laptop's firmware - are read at the next boot, and a file cut
 // half way through it is worse than the one it replaced. It reads the one value a kernel's file
-// holds.
+// holds, and takes the lock that keeps two processes from changing the same thing at once.
 package fsx
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
+
+// Lock waits until no other process holds path's lock - an flock on the file, made with its
+// directory when missing, which ends with the process that holds it - and holds it until the
+// function it answers is called. A ctx that ends first ends the wait.
+func Lock(ctx context.Context, path string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			return func() { _ = f.Close() }, nil
+		}
+		if !errors.Is(err, unix.EWOULDBLOCK) {
+			_ = f.Close()
+			return nil, fmt.Errorf("lock %s: %w", path, err)
+		}
+		select {
+		case <-ctx.Done():
+			_ = f.Close()
+			return nil, ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
 
 // ReadValue is the value a /sys or /proc file holds, at elem joined: its contents without the
 // space and newline around them, or "" when it cannot be read, as a value the kernel does not give.

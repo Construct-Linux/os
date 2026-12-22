@@ -1,10 +1,34 @@
 package fsx
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
+
+// A lock is held by one at a time, its directory made: a second waits until the first lets go,
+// and stops waiting when its ctx ends first.
+func TestLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run", "construct", "a.lock")
+	unlock, err := Lock(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := Lock(ctx, path); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a second lock while the first is held: %v, want it to wait until its ctx ends", err)
+	}
+	unlock()
+	again, err := Lock(t.Context(), path)
+	if err != nil {
+		t.Fatalf("the lock once let go: %v", err)
+	}
+	again()
+}
 
 // The file is replaced whole, with its mode, its directory made; nothing is left beside it.
 func TestWriteFile(t *testing.T) {

@@ -122,6 +122,13 @@ func keyAdd(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 		}
 	}
 	etc, run := filepath.Join(root, "etc"), filepath.Join(root, "run")
+	// Another key add or remove waits until this one has written the record: meanwhile the one new
+	// slot in the header is this add's own, and the record it writes holds every other key.
+	unlock, err := securitykey.Lock(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	keys, err := securitykey.Read(etc)
 	if err != nil {
 		return err
@@ -196,6 +203,14 @@ func keyRemove(ctx context.Context, args []string, stdin io.Reader, stdout io.Wr
 	if err := fl.Parse(args); err != nil {
 		return err
 	}
+	// Held from reading the record to writing it, as key add holds it: a remove and an add at once
+	// would each write the record without the other's change, and the removed key would come back
+	// naming a slot the add may since have taken.
+	unlock, err := securitykey.Lock(ctx, "/run")
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	keys, err := securitykey.Read("/etc")
 	if err != nil {
 		return err

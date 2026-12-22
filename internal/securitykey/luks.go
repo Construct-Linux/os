@@ -1,6 +1,7 @@
 package securitykey
 
 import (
+	"github.com/Construct-Linux/os/internal/fsx"
 	"github.com/Construct-Linux/os/internal/program"
 
 	"bytes"
@@ -44,11 +45,20 @@ func VarPartition(ctx context.Context, dev string) (string, error) {
 	return "", errors.New("cryptsetup status var names no device")
 }
 
+// Lock waits until no other process changes the security keys - the slots their tokens open in
+// /var's header, and the record - and holds them for this one until the function it answers is
+// called: an flock under run (/run). A key added or removed holds it from reading the record to
+// writing it again.
+func Lock(ctx context.Context, run string) (func(), error) {
+	return fsx.Lock(ctx, filepath.Join(run, "construct", "security-keys.lock"))
+}
+
 // Enroll adds a slot to partition's LUKS2 header that the key at device opens with pin and a touch
 // (systemd-cryptenroll's FIDO2 token, which the initrd's var-key reads), unlocked for it by the
-// person's password, and answers the slot; failing, it takes back a slot it wrote. A new key is
-// given pin first. It asks to be touched. run is /run, where the PIN is held for
-// systemd-cryptenroll.
+// person's password, and answers the slot; failing, it takes back a slot it wrote: the one new
+// security key slot, which is its own while no other enrollment runs - on a disk in use, its caller
+// holds Lock. A new key is given pin first. It asks to be touched. run is /run, where the PIN is
+// held for systemd-cryptenroll.
 func Enroll(ctx context.Context, run, partition, password, device, pin string) (int, error) {
 	if err := ensurePIN(ctx, device, pin); err != nil {
 		return 0, err
