@@ -22,6 +22,9 @@ type BlockDisk struct {
 	Serial string
 	// Removable and USB say a disk is a stick or a card - what the installer never picks by itself.
 	Removable, USB bool
+	// Refused is why construct install refuses the disk, "" when it takes it: the installer lists
+	// the disk with it rather than offer one the install then refuses.
+	Refused string
 }
 
 // Path is where d is under /dev.
@@ -47,8 +50,8 @@ func (d BlockDisk) String() string {
 var notDisks = []string{"loop", "ram", "dm-", "sr", "zram", "nbd", "md"}
 
 // Disks are the disks under sys (/sys) the desktop could be installed on, by name, but for the one
-// it runs from, medium.
-func Disks(sys, medium string) ([]BlockDisk, error) {
+// it runs from, medium. proc is /proc.
+func Disks(sys, proc, medium string) ([]BlockDisk, error) {
 	entries, err := os.ReadDir(filepath.Join(sys, "block"))
 	if err != nil {
 		return nil, err

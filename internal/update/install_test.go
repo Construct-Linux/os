@@ -230,7 +230,7 @@ func TestTheDiskPickedIsTheMachinesOwn(t *testing.T) {
 		"block/dm-0":    "../devices/virtual/block/dm-0",
 		"block/sdc":     "../devices/virtual/block/sdc",
 	})
-	disks, err := Disks(sys, "sdb")
+	disks, err := Disks(sys, procfs(t, "", ""), "sdb")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,6 +250,62 @@ func TestTheDiskPickedIsTheMachinesOwn(t *testing.T) {
 	}
 	if _, err := Default(disks[1:]); err == nil {
 		t.Error("a USB stick was picked by itself")
+	}
+}
+
+// procfs is a /proc with the mount table and the swaps the kernel shows.
+func procfs(t *testing.T, mountinfo, swaps string) string {
+	t.Helper()
+	proc := t.TempDir()
+	write(t, filepath.Join(proc, "self", "mountinfo"), "22 1 253:0 / / ro,relatime - erofs /dev/mapper/root ro\n"+mountinfo)
+	write(t, filepath.Join(proc, "swaps"), "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n"+swaps)
+	return proc
+}
+
+// A disk something holds - a partition of it mounted, swap, or open under another device (a LUKS
+// or LVM mapping) - is listed with what holds it, and no install takes it: the install would write
+// over a file system that can still write back, and the kernel refuses to read the new table
+// minutes in, once slot A is written.
+func TestADiskInUseIsRefused(t *testing.T) {
+	files, links := map[string]string{}, map[string]string{}
+	for _, d := range []struct{ name, dev, part, partDev string }{
+		{"nvme0n1", "259:0", "nvme0n1p2", "259:2"}, {"sda", "8:0", "sda1", "8:1"},
+		{"sdb", "8:16", "sdb2", "8:18"}, {"sdc", "8:32", "sdc1", "8:33"},
+	} {
+		dir := "devices/pci0000:00/" + d.name
+		files[dir+"/size"] = "2000409264\n"
+		files[dir+"/removable"] = "0\n"
+		files[dir+"/dev"] = d.dev + "\n"
+		files[dir+"/"+d.part+"/partition"] = d.part[len(d.part)-1:] + "\n"
+		files[dir+"/"+d.part+"/dev"] = d.partDev + "\n"
+		links["block/"+d.name] = "../" + dir
+	}
+	files["devices/pci0000:00/nvme0n1/nvme0n1p2/holders/dm-3/"] = ""
+	files["block/dm-3/dm/name"] = "luks-7f3a\n"
+	sys := sysfs(t, files, links)
+	proc := procfs(t, "36 25 8:1 / /run/media/live/My\\040Data rw,nosuid shared:1 - vfat /dev/sda1 rw\n",
+		"/dev/sdb2                               partition\t8388604\t\t0\t\t-2\n")
+	disks, err := Disks(sys, proc, "")
+	must(t, err)
+	refused := map[string]string{}
+	for _, d := range disks {
+		refused[d.Name] = d.Refused
+	}
+	for name, want := range map[string]string{"sda": "sda1 is mounted at /run/media/live/My Data", "nvme0n1": "luks-7f3a", "sdb": "sdb2 is swap"} {
+		if !strings.Contains(refused[name], want) {
+			t.Errorf("%s is refused for %q, want %q", name, refused[name], want)
+		}
+	}
+	if refused["sdc"] != "" {
+		t.Errorf("sdc, which nothing holds, is refused: %s", refused["sdc"])
+	}
+	if d, err := Default(disks); err != nil || d.Name != "sdc" {
+		t.Errorf("picked %+v, %v", d, err)
+	}
+	dev := t.TempDir()
+	write(t, filepath.Join(dev, "sda"), "")
+	if _, err := Resolve(filepath.Join(dev, "sda"), dev, disks); err == nil || !strings.Contains(err.Error(), "mounted") {
+		t.Errorf("an install on sda, whose sda1 is mounted, is not refused: %v", err)
 	}
 }
 

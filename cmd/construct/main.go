@@ -206,7 +206,7 @@ func installCmd(ctx context.Context, args []string, in io.Reader, out io.Writer)
 	if err != nil {
 		return err
 	}
-	disks, err := update.Disks("/sys", medium)
+	disks, err := update.Disks("/sys", "/proc", medium)
 	if err != nil {
 		return err
 	}
@@ -345,7 +345,7 @@ func disksCmd(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	disks, err := update.Disks("/sys", medium)
+	disks, err := update.Disks("/sys", "/proc", medium)
 	if err != nil {
 		return err
 	}
