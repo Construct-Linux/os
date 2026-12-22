@@ -3,6 +3,7 @@ package qemu
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -174,5 +175,30 @@ func TestShutdownSaysWhetherTheGuestPoweredOff(t *testing.T) {
 			}
 			gone(t, pidFile)
 		})
+	}
+}
+
+// Wait is QEMU's end, its exit status, for each caller that waits; a VM Attach found is another
+// process's to wait for.
+func TestWaitIsQEMUsEnd(t *testing.T) {
+	pidFile := fakeQEMU(t, "sleep 0.2; exit 3")
+	d, err := LockDir(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Unlock()
+	v, err := Machine{Dir: d, Memory: "1G", Kernel: "k", Disk: "d"}.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pidIn(t, pidFile)
+	for range 2 {
+		var exit *exec.ExitError
+		if err := v.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 3 {
+			t.Errorf("Wait = %v, want QEMU's exit status 3", err)
+		}
+	}
+	if err := Attach(v.QMP, v.CID).Wait(); err == nil {
+		t.Error("a VM found by Attach was waited for")
 	}
 }
