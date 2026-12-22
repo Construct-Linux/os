@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -40,16 +41,9 @@ func checkRef(ctx context.Context, c checkoutRef) string {
 	if c.Tag != "" {
 		ref = "refs/tags/" + c.Tag
 	}
-	cmd := exec.CommandContext(ctx, "git", "ls-remote", c.Repository, ref, ref+"^{}")
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	out, err := cmd.Output()
+	out, err := lsRemote(ctx, c.Repository, ref, ref+"^{}")
 	if err != nil {
-		msg := err.Error()
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-			msg = strings.TrimSpace(string(ee.Stderr))
-		}
-		return "git ls-remote: " + msg
+		return "git ls-remote: " + err.Error()
 	}
 	got := map[string]string{}
 	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
@@ -70,6 +64,44 @@ func checkRef(ctx context.Context, c checkoutRef) string {
 		return fmt.Sprintf("the tag is at %s, the recipe expects %s", sha, c.Commit)
 	}
 	return ""
+}
+
+// lsRemote asks the remote a few times before it fails: a forge that answers 503 or not within a
+// minute says nothing of the ref, and one such answer would fail every pull request's check. The
+// error is git's last line, its fatal, not the warnings before it.
+func lsRemote(ctx context.Context, repository string, refs ...string) ([]byte, error) {
+	var err error
+	for attempt := range 3 {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, err
+			case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
+			}
+		}
+		var out []byte
+		if out, err = lsRemoteOnce(ctx, repository, refs); err == nil {
+			return out, nil
+		}
+	}
+	return nil, err
+}
+
+func lsRemoteOnce(ctx context.Context, repository string, refs []string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"ls-remote", repository}, refs...)...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("no answer within a minute")
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && len(bytes.TrimSpace(ee.Stderr)) > 0 {
+		lines := strings.Split(strings.TrimSpace(string(ee.Stderr)), "\n")
+		return nil, errors.New(lines[len(lines)-1])
+	}
+	return out, err
 }
 
 // packagesSources checks every recipe's git-checkouts against their remotes, a few at once, and
@@ -97,9 +129,7 @@ func packagesSources(recipesDir string) error {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
-			if msg := checkRef(ctx, c); msg != "" {
+			if msg := checkRef(context.Background(), c); msg != "" {
 				mu.Lock()
 				failures = append(failures, fmt.Sprintf("%s: %s", c, msg))
 				mu.Unlock()
