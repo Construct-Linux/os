@@ -7,14 +7,19 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/Construct-Linux/os/internal/css"
 	"github.com/Construct-Linux/os/internal/needle"
 	"github.com/Construct-Linux/os/internal/pixels"
+	"github.com/Construct-Linux/os/internal/qemu"
 )
 
 var (
@@ -138,27 +143,75 @@ func TestFilmStats(t *testing.T) {
 	}
 }
 
-// The film keeps its interval at the X9's size: a 2880x1800 frame is read before the next one is
-// due, so the boot's frames, which time the menu and Plymouth's start, are filmInterval apart.
+// The film keeps its interval at the X9's size: it reads every frame it asks for, and reading a
+// 2880x1800 frame costs well under filmInterval, so the boot's frames, which time the menu and
+// Plymouth's start, are filmInterval apart. The cost is counted in looks at every pixel, the
+// thread's CPU time for reading a frame over its time for one look, which a slower or busier host
+// stretches alike; against the ticker's wall clock it would stretch only the reading. Ten looks is
+// half the interval where a look takes 5 ms.
 func TestFilmKeepsItsInterval(t *testing.T) {
 	const header = "P6\n2880 1800\n255\n"
 	ppm := append([]byte(header), make([]byte, 2880*1800*3)...)
 	for i := len(header); i < len(ppm); i++ {
 		ppm[i] = byte(i * 7)
 	}
-	reel := startFilm(func(p string) error { return os.WriteFile(p, ppm, 0o644) }, t.TempDir())
-	time.Sleep(12 * filmInterval)
-	frames := reel.stop()
-	var gaps []time.Duration
-	for i := 1; i < len(frames); i++ {
-		gaps = append(gaps, frames[i].at-frames[i-1].at)
+	var asked atomic.Int32
+	third := make(chan struct{})
+	reel := startFilm(func(p string) error {
+		if asked.Add(1) == 3 {
+			close(third)
+		}
+		return os.WriteFile(p, ppm, 0o644)
+	}, t.TempDir())
+	<-third
+	if frames := reel.stop(); len(frames) != int(asked.Load()) || reel.failed > 0 {
+		t.Fatalf("asked for %d frames, read %d, %d unreadable", asked.Load(), len(frames), reel.failed)
 	}
-	slices.Sort(gaps)
-	if len(gaps) < 5 || reel.failed > 0 || gaps[len(gaps)/2] > filmInterval*11/10 {
-		t.Fatalf("%d frames (%d unreadable) in %v, apart by %v", len(frames), reel.failed, 12*filmInterval, gaps)
+
+	p := filepath.Join(t.TempDir(), "frame.ppm")
+	if err := os.WriteFile(p, ppm, 0o644); err != nil {
+		t.Fatal(err)
 	}
-	fps := float64(len(frames)-1) / (frames[len(frames)-1].at - frames[0].at).Seconds()
-	t.Logf("%d frames, %.1f a second, %v apart at the median", len(frames), fps, gaps[len(gaps)/2])
+	// The thread's CPU clock is this goroutine's only while the goroutine keeps the thread.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	cpu := func() time.Duration {
+		var ts unix.Timespec
+		if err := unix.ClockGettime(unix.CLOCK_THREAD_CPUTIME_ID, &ts); err != nil {
+			t.Fatal(err)
+		}
+		return time.Duration(ts.Nano())
+	}
+	var looks []float64
+	var read time.Duration
+	for range 7 {
+		img, err := qemu.DecodePPM(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c0 := cpu()
+		dark := 0
+		for i := 0; i < len(img.Pix); i += 4 {
+			if max(img.Pix[i], img.Pix[i+1], img.Pix[i+2]) <= 2 {
+				dark++
+			}
+		}
+		c1 := cpu()
+		if img, err = qemu.DecodePPM(p); err != nil {
+			t.Fatal(err)
+		}
+		if f := filmStats(img); f.black != float64(dark)/float64(2880*1800) {
+			t.Fatalf("filmStats read %v black, a look %d pixels", f.black, dark)
+		}
+		read = cpu() - c1
+		looks = append(looks, float64(read)/float64(c1-c0))
+	}
+	slices.Sort(looks)
+	median := looks[len(looks)/2]
+	t.Logf("reading a frame costs %.1f looks at it at the median (%.1f), %v of CPU on this host", median, looks, read.Round(time.Millisecond))
+	if median > 10 {
+		t.Errorf("reading a frame costs %.1f looks at it, want <= 10", median)
+	}
 }
 
 // The film's report: a wrong ground after Plymouth fails it, one before does not; the menu's time
