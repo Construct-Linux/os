@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/base64"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -124,8 +123,13 @@ func (r *report) write(g *guest) error {
 	var b strings.Builder
 	checks := make([]harness.Check, 0, len(r.results))
 	bad, skipped := 0, 0
+	// A check's seconds are the run's milliseconds at it less those at the check before, each cut
+	// to the whole ms: rounded alone, a run's checks add up to more than it took.
+	var at time.Duration
 	for _, x := range r.results {
-		c := harness.Check{Name: x.name, Status: harness.Pass, Detail: x.detail, Seconds: math.Round(x.took.Seconds()*1000) / 1000}
+		before := at.Milliseconds()
+		at += x.took
+		c := harness.Check{Name: x.name, Status: harness.Pass, Detail: x.detail, Seconds: float64(at.Milliseconds()-before) / 1000}
 		switch {
 		case x.skipped:
 			c.Status = harness.Skip
