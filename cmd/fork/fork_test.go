@@ -350,6 +350,32 @@ func TestCheckEveryPatch(t *testing.T) {
 	}
 }
 
+// check parses a fork's TypeScript with the esbuild on PATH and never runs a program the tree
+// carries: an upstream's commit that adds node_modules/.bin/esbuild would run in the forks
+// workflow's job, which then holds FORKS_TOKEN.
+func TestCheckRunsNoProgramTheTreeCarries(t *testing.T) {
+	w := setup(t)
+	tools := t.TempDir()
+	for dir, ran := range map[string]string{filepath.Join(w.fork, "node_modules", ".bin"): "the tree's", tools: "PATH's"} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		script := "#!/bin/sh\necho \"" + ran + "\" >> " + filepath.Join(tools, "ran") + "\n"
+		if err := os.WriteFile(filepath.Join(dir, "esbuild"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+	write(t, w.fork, "extension.ts", "export const x: number = 1;\n")
+	git(t, w.fork, "add", "-A", "-f")
+	git(t, w.fork, "commit", "-q", "-m", "upstream: TypeScript, and an esbuild of its own")
+	var out bytes.Buffer
+	_ = checkCmd(context.Background(), w.checks("thefork"), &out)
+	if ran, _ := os.ReadFile(filepath.Join(tools, "ran")); string(ran) != "PATH's\n" {
+		t.Errorf("extension.ts was parsed by %q, want PATH's esbuild alone\n%s", ran, out.String())
+	}
+}
+
 // metadata that lists every shell fails the check; the fork's 51 alone passes.
 func TestShell51(t *testing.T) {
 	if err := shell51([]byte(`{"shell-version": ["50", "51"]}`)); err == nil {
