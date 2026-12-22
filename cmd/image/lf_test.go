@@ -305,8 +305,8 @@ func TestCSSChecks(t *testing.T) {
 		t.Errorf("a :hover rule styled the menu at rest: %v", m)
 	}
 
-	ok, detail := cssContract(rules, tCSS, p)
-	for _, want := range []string{".dash-label: background", ".dash-label: border", ".osd-window: background", ".window-caption: no rule", "0.65"} {
+	ok, detail := cssContract(rules, p)
+	for _, want := range []string{".dash-label: background", ".dash-label: border", ".osd-window: background", ".window-caption: no rule", ".dash-label: background is the stock shell's black at 65%"} {
 		if !strings.Contains(detail, want) {
 			t.Errorf("G1 does not name %q: %s", want, detail)
 		}

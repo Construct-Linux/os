@@ -1816,7 +1816,7 @@ func (l *lf) shell(s shellSeen) {
 		l.check("css", "shell", false, "the shell has no default stylesheet")
 	} else {
 		rules := css.Parse(s.CSS)
-		ok, detail := cssContract(rules, s.CSS, l.pal)
+		ok, detail := cssContract(rules, l.pal)
 		l.check("css contract", "G1", ok, detail)
 		ok, detail = cssFocus(rules, l.c("dark-accent"))
 		l.check("css focus", "G2", ok, detail)

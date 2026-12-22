@@ -22,10 +22,14 @@ var (
 	cssRingsOnly = []string{".dashtopanelPanel.dock"}
 )
 
-// cssContract is G1: the bars are g with the ring, levels 2 and 3 h with the ring, and nothing is
-// the stock shell's black at 65%, which no level of the elevation table is. Each subject's rules are merged in order - the St-computed styles the views
+// cssStockBlack is the stock shell's black at 65%, which no level of the elevation table is, read
+// as St reads it however a sheet writes it.
+var cssStockBlack = css.Colors("rgba(0, 0, 0, 0.65)")[0]
+
+// cssContract is G1: the bars are g with the ring, levels 2 and 3 h with the ring, and no rule uses
+// cssStockBlack. Each subject's rules are merged in order - the St-computed styles the views
 // measure are the final word; this says which rule broke one.
-func cssContract(rules []css.Rule, text string, p lfPalette) (bool, string) {
+func cssContract(rules []css.Rule, p lfPalette) (bool, string) {
 	ring := p.colors["dark-border"]
 	var bad []string
 	checkOne := func(subject string, bg *color.NRGBA) {
@@ -53,8 +57,12 @@ func cssContract(rules []css.Rule, text string, p lfPalette) (bool, string) {
 	for _, s := range cssRingsOnly {
 		checkOne(s, nil)
 	}
-	if strings.Contains(strings.ReplaceAll(text, " ", ""), "rgba(0,0,0,0.65)") {
-		bad = append(bad, "rgba(0, 0, 0, 0.65) is in it")
+	for _, r := range rules {
+		for _, d := range r.Decls {
+			if slices.Contains(css.Colors(d[1]), cssStockBlack) {
+				bad = append(bad, fmt.Sprintf("%s: %s is the stock shell's black at 65%%", strings.Join(r.Selectors, ", "), d[0]))
+			}
+		}
 	}
 	return len(bad) == 0, fmt.Sprintf("%d surfaces: %v", len(cssBars)+len(cssLevel2)+len(cssLevel3)+len(cssRingsOnly), bad)
 }
