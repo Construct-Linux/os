@@ -72,4 +72,9 @@ func TestTheLastRunIsKeptAndComparedWith(t *testing.T) {
 	if got := compareRuns(filepath.Join(t.TempDir(), "none"), dir); got != "" {
 		t.Errorf("a first run compared with nothing: %q", got)
 	}
+	// The boot's total is systemd-analyze's line, not another that says " = ".
+	write(map[string]string{"boot.txt": "Bootup is not yet finished = 1.000s\n"})
+	if got := compareRuns(prev, dir); strings.Contains(got, "the boot: ") {
+		t.Errorf("a boot that never finished compared:\n%s", got)
+	}
 }
