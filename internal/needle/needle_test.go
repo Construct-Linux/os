@@ -84,6 +84,34 @@ func TestNoiseOf(t *testing.T) {
 	if a, b := NoiseOf(rgba, tPalette, 2), NoiseOf(img, tPalette, 2); a != b {
 		t.Errorf("as RGBA %+v, as NRGBA %+v", a, b)
 	}
+	// Specks add up: a pixel at a time, the view's last pixel one of them, and a shade within the
+	// tolerance with them, they cover the least share that counts.
+	ring2 := color.NRGBA{tRing.R + 2, tRing.G, tRing.B, 255}
+	specks := solid(100, 100, tG)
+	for y := range 5 {
+		specks.SetNRGBA(10, y, tRing)
+	}
+	for y := range 4 {
+		specks.SetNRGBA(20, y, ring2)
+	}
+	specks.SetNRGBA(99, 99, ring2)
+	if n := NoiseOf(specks, []color.NRGBA{tRing}, 2); n.PaletteColors != 1 {
+		t.Errorf("specks of the ring: %+v", n)
+	}
+	// Neighbours as far apart as the tolerance are no edge, beside or below.
+	for name, r := range map[string]pixels.Rect{"beside": {X: 50, Y: 0, W: 50, H: 100}, "below": {X: 0, Y: 50, W: 100, H: 50}} {
+		half := solid(100, 100, tG)
+		fill(half, r, color.NRGBA{tG.R + ChannelTolerance, tG.G, tG.B, 255})
+		if n := NoiseOf(half, nil, 2); n.Edges != 0 {
+			t.Errorf("%s, at the tolerance: %+v", name, n)
+		}
+	}
+	// A view without a row or a column has no noise.
+	for _, r := range []image.Rectangle{image.Rect(0, 0, 0, 5), image.Rect(0, 0, 5, 0)} {
+		if n := NoiseOf(image.NewNRGBA(r), tPalette, 2); n != (Noise{}) {
+			t.Errorf("%v: %+v", r, n)
+		}
+	}
 }
 
 // A view differs by the share of its compared pixels a theme change moved, not by noise, and
@@ -107,8 +135,8 @@ func TestCompareNeedle(t *testing.T) {
 	}
 	diff := filepath.Join(dir, "diff.png")
 
-	// Noise under the channel tolerance: nothing differs.
-	noisy := solid(100, 100, color.NRGBA{0x0B + 10, 0x11, 0x16, 255})
+	// Noise up to the channel tolerance: nothing differs.
+	noisy := solid(100, 100, color.NRGBA{0x0B + ChannelTolerance, 0x11, 0x16, 255})
 	if share, err := Compare(ref, shot("noisy", noisy), spec, diff); err != nil || share != 0 {
 		t.Errorf("noise: %v, %v", share, err)
 	}
@@ -126,6 +154,17 @@ func TestCompareNeedle(t *testing.T) {
 	}
 	if want := 100.0 / 10000; share != want {
 		t.Errorf("share = %v, want %v", share, want)
+	}
+	// The diff is the reference dimmed to a third, red where it differs.
+	d, err := pixels.ReadPNG(diff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pixels.At(d, 0, 0); got != (color.NRGBA{0x0B / 3, 0x11 / 3, 0x16 / 3, 255}) {
+		t.Errorf("diff where nothing differs: %v", got)
+	}
+	if got := pixels.At(d, 10, 50); got != (color.NRGBA{255, 40, 40, 255}) {
+		t.Errorf("diff where the square differs: %v", got)
 	}
 
 	// The same square ignored by the needle's .json: nothing differs.
@@ -231,6 +270,22 @@ func TestSpecValidate(t *testing.T) {
 	for _, want := range []string{`group "misc"`, "no about", `rule "lf"`, `scheme "auto"`, "screen", "approved: a share"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q not said: %v", want, err)
+		}
+	}
+	// Each of the screen's measures, and each of the approval's names, is wanted alone.
+	for name, spoil := range map[string]func(*Spec){
+		"no width":           func(s *Spec) { s.Screen.W = 0 },
+		"no height":          func(s *Spec) { s.Screen.H = 0 },
+		"no scale":           func(s *Spec) { s.Screen.Scale = 0 },
+		"no stage width":     func(s *Spec) { s.Screen.StageW = 0 },
+		"no stage height":    func(s *Spec) { s.Screen.StageH = 0 },
+		"no approving build": func(s *Spec) { s.Approved.Build = "" },
+		"no approving os":    func(s *Spec) { s.Approved.OS = "" },
+	} {
+		s := tSpec(true, nil, nil)
+		spoil(&s)
+		if err := s.Validate(true); err == nil {
+			t.Errorf("%s: valid", name)
 		}
 	}
 	// Written, every list is a list, empty or not.
