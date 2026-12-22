@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -68,13 +69,33 @@ func newHub(t *testing.T) hub {
 	t.Cleanup(srv.Close)
 	h.api = &github.Client{Base: srv.URL, HTTP: srv.Client()}
 
-	// gh records each call, its arguments apart by \x1f, and opens a pull request at once.
+	// gh records each call, its arguments apart by \x1f, and answers as gh does with GitHub
+	// behind it: a pull request opened is open for its head, numbered in order; a second for the
+	// same head is refused; and gh pr edit fails, as it does on GitHub for asking GraphQL about
+	// classic projects.
 	bin := filepath.Join(root, "bin")
 	if err := os.Mkdir(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	write(t, bin, "gh", "#!/bin/sh\n{ for a in \"$@\"; do printf '%s\\037' \"$a\"; done; printf '\\036'; } >> "+h.ghCalls+"\n"+
-		"[ \"$1 $2\" = \"pr create\" ] && echo https://github.com/Construct-Linux/os/pull/1\nexit 0\n")
+	open := filepath.Join(root, "gh-open")
+	write(t, bin, "gh", `#!/bin/bash
+{ for a in "$@"; do printf '%s\037' "$a"; done; printf '\036'; } >> `+h.ghCalls+`
+touch `+open+`
+case "$1 $2" in
+"pr create")
+	while [ $# -gt 0 ]; do [ "$1" = --head ] && head=$2; shift; done
+	if grep -qx "$head" `+open+`; then echo "a pull request for branch \"$head\" into branch \"main\" already exists" >&2; exit 1; fi
+	echo "$head" >> `+open+`
+	echo "https://github.com/Construct-Linux/os/pull/$(wc -l < `+open+`)" ;;
+"pr view")
+	n=$(grep -nx "$3" `+open+` | cut -d: -f1)
+	[ -n "$n" ] || { echo "no pull requests found for branch \"$3\"" >&2; exit 1; }
+	echo "$n" ;;
+"pr edit")
+	echo "GraphQL: Projects (classic) is being deprecated in favor of the new Projects experience (repository.pullRequest.projectCards)" >&2
+	exit 1 ;;
+esac
+`)
 	if err := os.Chmod(filepath.Join(bin, "gh"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -189,9 +210,14 @@ func TestTheForksWorkflow(t *testing.T) {
 	if parent, main := git(t, h.origin, "rev-parse", "fork/thefork^"), git(t, h.origin, "rev-parse", "main"); parent != main {
 		t.Errorf("fork/thefork is on %s, not main's %s", parent, main)
 	}
-	calls := h.gh(t)
-	if len(calls) != 1 || strings.Join(calls[0][:2], " ") != "pr create" || !hasArgs(calls[0], "--head", "fork/thefork", "--base", "main", "--label", "update") {
-		t.Errorf("gh was asked %q", calls)
+	var opened [][]string
+	for _, c := range h.gh(t) {
+		if c[0] == "pr" && c[1] == "create" {
+			opened = append(opened, c)
+		}
+	}
+	if len(opened) != 1 || !hasArgs(opened[0], "--head", "fork/thefork", "--base", "main", "--label", "update") {
+		t.Errorf("gh was asked to open %q", opened)
 	}
 	if s := git(t, h.checkout, "status", "--porcelain"); s != "" || git(t, h.checkout, "branch", "--show-current") != "main" {
 		t.Errorf("the checkout moved: %q, on %s", s, git(t, h.checkout, "branch", "--show-current"))
@@ -266,10 +292,11 @@ func personCommits(t *testing.T, origin, branch string) string {
 	return git(t, dir, "rev-parse", "HEAD")
 }
 
-// What the workflow pushed, it replaces the next week; a commit a person pushed on either of its
-// branches - the fork's upstream-merge, this repository's fork/<fork> - it leaves where it is,
-// and says so.
-func TestProposeKeepsAPersonsCommit(t *testing.T) {
+// What the workflow pushed, it replaces the next week, and the pull request it opened, still
+// open, is the one it updates: its title and body, by GitHub's REST API, and no second one beside
+// it. A commit a person pushed on either of its branches - the fork's upstream-merge, this
+// repository's fork/<fork> - it leaves where it is, and says so.
+func TestProposeWeekAfterWeek(t *testing.T) {
 	h := newHub(t)
 	h.clone(t)
 	if err := h.week(t, "c.txt"); err != nil {
@@ -284,6 +311,19 @@ func TestProposeKeepsAPersonsCommit(t *testing.T) {
 	}
 	if pin := git(t, h.origin, "show", "fork/thefork:recipes/thefork.yaml"); !strings.Contains(pin, "expected-commit: "+head) {
 		t.Errorf("fork/thefork pins:\n%s", pin)
+	}
+	var opened, updated [][]string
+	for _, c := range h.gh(t) {
+		switch {
+		case c[0] == "pr" && c[1] == "create":
+			opened = append(opened, c)
+		case c[0] == "api" && hasArgs(c, "-X", "PATCH"):
+			updated = append(updated, c)
+		}
+	}
+	if len(opened) != 1 || len(updated) != 1 || !slices.Contains(updated[0], "repos/{owner}/{repo}/pulls/1") ||
+		!slices.ContainsFunc(updated[0], func(a string) bool { return strings.HasPrefix(a, "body=") && strings.Contains(a, head) }) {
+		t.Errorf("gh was asked to open %q and to update %q, want the one opened updated with the merge %s", opened, updated, head)
 	}
 
 	merge := personCommits(t, h.forkOrigin, "upstream-merge")
