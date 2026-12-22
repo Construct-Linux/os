@@ -169,6 +169,61 @@ func TestATestBuildIsNotSignedWithAReleasesKey(t *testing.T) {
 	}
 }
 
+// A release's key (KMS) signs only a build whose root trusts the release key alone: both places
+// the root carries its keyring - update.KeyringPath, which construct reads, and
+// import-pubring.pgp, which systemd-sysupdate checks an update's signature with - hold
+// keys/release.pgp, as heldKeys pins it. A root baked with another keyring, outside task usb, is a
+// release that takes a stranger's updates once a release's key signed it. sign-efi, sign-pcr,
+// usb-sign and sign-release refuse it before KMS is asked, and write nothing.
+func TestAReleasesKeySignsOnlyARootThatTrustsItsKey(t *testing.T) {
+	const kms = "kms:alias/construct-release"
+	trusted, stranger := []byte("the release key"), []byte("a stranger's key")
+	for name, c := range map[string]struct {
+		keyring, imported []byte
+		refused           bool
+	}{
+		"another keyring":            {stranger, stranger, true},
+		"another import-pubring.pgp": {trusted, stranger, true},
+		"another release.pgp":        {stranger, trusted, true},
+		"no keyring":                 {nil, nil, true},
+		"the release key's":          {trusted, trusted, false},
+	} {
+		for cmd, run := range map[string]func() error{
+			"sign-efi": func() error { return signEFI([]string{"-key", kms, "-cert", "db.crt"}) },
+			"sign-pcr": func() error { return signPCR([]string{"-key", kms}) },
+			"usb-sign": func() error { return usbSign([]string{"-key", kms}) },
+			"sign-release": func() error {
+				return signRelease([]string{"-key", kms, "-pubring", "keys/release.pgp", "-dir", releaseDir("20261004.1")})
+			},
+			"sign-release, the stick": func() error {
+				return signRelease([]string{"-key", kms, "-pubring", "keys/release.pgp", "-dir", filepath.Join(out, "stick")})
+			},
+		} {
+			t.Run(name+"/"+cmd, func(t *testing.T) {
+				stageRelease(t, built{Version: "20261004.1", Release: true, RootHash: testRootHash})
+				stageStick(t)
+				writeFile(t, "keys/release.pgp", trusted)
+				// What sign-pcr holds the kernel image's PCR key to, as it is.
+				writeFile(t, "keys/pcr-public.pem", []byte("the PCR key"))
+				writeFile(t, filepath.Join(out, "usb", pcrPublic), []byte("the PCR key"))
+				root := filepath.Join(out, "usb", "root")
+				for at, ring := range map[string][]byte{update.KeyringPath: c.keyring, "usr/lib/systemd/import-pubring.pgp": c.imported} {
+					if ring != nil {
+						writeFile(t, filepath.Join(root, at), ring)
+					}
+				}
+				was := filesUnder(t, out)
+				if err := run(); refusedFor(err, "signed with a release's key") != c.refused {
+					t.Errorf("refused %v: %v", c.refused, err)
+				}
+				if got := filesUnder(t, out); !slices.Equal(got, was) {
+					t.Errorf("wrote %q", got)
+				}
+			})
+		}
+	}
+}
+
 // sign-release holds a release to the build it is of, wherever its directory is: a release's key
 // (KMS) signs its SHA256SUMS only as the release usb-sign wrote for the build image usb staged
 // last, and that no test build. A KMS key refused writes no signature.
