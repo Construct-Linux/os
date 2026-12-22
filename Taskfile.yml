@@ -572,12 +572,7 @@ tasks:
 
   release:build:
     desc: "On the builder (CONSTRUCT_BUILDER): release:check, then the release - built with the next vYYYYMMDD.N, signed with KMS - scanned, published and offered to testing."
-    preconditions:
-      - sh: test -n "$CONSTRUCT_BUILDER"
-        msg: release:build runs on the builder (infra's release workflow, or task release, launches one)
-      # Only main's commits are checked and released: what testing receives is what main holds.
-      - sh: git merge-base --is-ancestor HEAD origin/main
-        msg: "the builder builds main's commits only"
+    # Where it runs and what it builds are release:check's preconditions, its first step's.
     vars:
       VERSION:
         sh: go run ./cmd/image release-version
