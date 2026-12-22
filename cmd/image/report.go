@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Construct-Linux/os/internal/harness"
@@ -145,6 +146,8 @@ func (r *report) system(g *guest) {
 	failed, failedErr := g.run(`systemctl --failed --no-legend --plain | awk '{print $1}'`, "")
 	// EXE is the next-to-last column; the last is the core's size.
 	dumps, dumpsErr := g.run(`coredumpctl --no-pager --no-legend list 2>/dev/null | awk '{print $(NF-1)}' | sort | uniq -c`, "")
+	// The boot's whole journal, fetched once for what needs it.
+	whole := sync.OnceValues(func() (string, error) { return g.run(`journalctl -b -q --no-pager -o short-monotonic`, "") })
 	if strings.TrimSpace(dumps) != "" {
 		info, _ := g.run(`coredumpctl --no-pager info 2>&1`, "")
 		// A crashed shell's JavaScript stack - which extension's code called into C last - is
@@ -154,7 +157,7 @@ func (r *report) system(g *guest) {
 		// The whole journal: a core's error is logged once it is written, so journal-context.txt's
 		// seconds before it can miss the crash - Code's was 73 s earlier (issue #135) - and the
 		// release builder's machine is gone after the run.
-		if all, err := g.run(`journalctl -b -q --no-pager -o short-monotonic`, ""); err == nil {
+		if all, err := whole(); err == nil {
 			_ = os.WriteFile(filepath.Join(r.dir, "journal.txt"), []byte(all), 0o644)
 		}
 	}
@@ -195,7 +198,7 @@ func (r *report) system(g *guest) {
 	// killed, say - does not name what was killed, and a failure only the release builder's
 	// timing shows cannot be booted again to look.
 	if strings.TrimSpace(errs) != "" {
-		if all, err := g.run(`journalctl -b -q --no-pager -o short-monotonic`, ""); err == nil {
+		if all, err := whole(); err == nil {
 			_ = os.WriteFile(filepath.Join(r.dir, "journal-context.txt"), []byte(aroundErrors(all, errs, 5, 2)), 0o644)
 		}
 	}
