@@ -50,7 +50,7 @@ func newWorld(t *testing.T) *world {
 			t.Fatal(err)
 		}
 	}
-	for _, c := range []string{"apt-get", "aws", "gh", "git", "go", "openssl", "tar", "task", "xz"} {
+	for _, c := range []string{"apt-get", "aws", "gh", "git", "go", "openssl", "sysctl", "tar", "task", "xz"} {
 		w.stub(c, "")
 	}
 	w.stub("sudo", `exec "$@"`)
