@@ -81,7 +81,10 @@ tasks:
         && mv packages/x86_64/APKINDEX.new.tar.gz packages/x86_64/APKINDEX.tar.gz'
 
   check:
-    desc: "What a pull request must pass, with no Docker and no keys: gofmt, go vet, the Go tests, which compare the recipes with their base (CONSTRUCT_BASE_REF, or the merge-base with origin/main), no area grown since that base without a commit's Grows: trailer, and every recipe's git-checkout on its remote."
+    desc: "What a pull request must pass, with no Docker and no keys: gofmt, go vet, the Go tests, which compare the recipes with their base (CONSTRUCT_BASE_REF, or the merge-base with origin/main), no area grown since that base without a commit's Grows: trailer, and every recipe's git-checkout on its remote. The release builder runs it first (release:check)."
+    # The base as a caller's var (release:check's) or the environment's (check.yml's).
+    env:
+      CONSTRUCT_BASE_REF: '{{.CONSTRUCT_BASE_REF}}'
     cmds:
       - test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - go vet ./...
@@ -549,13 +552,19 @@ tasks:
       - go run ./cmd/image release-log {{.CLI_ARGS}}
 
   release:check:
-    desc: "On the builder (CONSTRUCT_BUILDER): the cache, the recipes it lacks, the kernel, firmware and QEMU it lacks, then the harness on a test build - task test:usb and task test:lifecycle - and the cache back. Each harness check that fails opens an issue, or comments on its open one, and one that passes closes it. Nothing is signed with KMS or published; the reports are in the logs bucket. A release runs it first."
+    desc: "On the builder (CONSTRUCT_BUILDER): task check against the newest release, the cache, the recipes it lacks, the kernel, firmware and QEMU it lacks, then the harness on a test build - task test:usb and task test:lifecycle - and the cache back. Each harness check that fails opens an issue, or comments on its open one, and one that passes closes it. Nothing is signed with KMS or published; the reports are in the logs bucket. A release runs it first."
     preconditions:
       - sh: test -n "$CONSTRUCT_BUILDER"
         msg: release:check runs on the builder (infra's release workflow, or task release JOB=release:check, launches one)
       # Only main's commits are checked and released: what testing receives is what main holds.
       - sh: git merge-base --is-ancestor HEAD origin/main
         msg: "the builder builds main's commits only"
+    vars:
+      # The base task check compares with: the newest release, which machines last updated to and
+      # whose packages the cache holds. Without one - no tag, or a clone without the history -
+      # nothing is compared, and the check stops here instead of passing.
+      RELEASED:
+        sh: git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD
     cmds:
       - echo "check of $(git rev-parse --short HEAD)"
       # Declared before cache push, so it runs after it: the failed recipes and the end of their
@@ -565,7 +574,10 @@ tasks:
           {{if .EXIT_CODE}}for r in $(sort -u .cache/failed 2>/dev/null); do
           echo "FAILED: recipe $r (recipes/$r.log)"; tail -30 .cache/logs/$r.log | sed 's/^/  /';
           done{{end}}
-      - go run ./cmd/image packages sources
+      # What a pull request must pass, before anything is fetched or built: a commit whose push
+      # failed its check is on main all the same, and the release is built and KMS-signed from it.
+      - task: check
+        vars: {CONSTRUCT_BASE_REF: '{{.RELEASED}}'}
       - task: cache:pull
       # The cache goes back however the job ends: what a failed check built is not built again.
       - defer: go run ./cmd/image cache push
