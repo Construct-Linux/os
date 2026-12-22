@@ -150,15 +150,14 @@ func (r *report) install(l *lifeRun) (bool, error) {
 		// The live session's screen when the install did not end: a password asked, a dialog.
 		_ = v.PNG(filepath.Join(l.dir, "install.png"))
 	}
-	if err == nil && (!strings.Contains(outs, `"percent":100`) || !strings.Contains(outs, `"msg":"done"`)) {
-		err = fmt.Errorf("no 100%% or done record")
+	// Its records as the graphical installer reads them, by their steps.
+	said, rerr := installRecords(outs)
+	if err == nil {
+		err = rerr
 	}
 	// How long an install takes is part of what it is: the person waits on it.
-	said := lastLine(outs)
-	for _, line := range strings.Split(outs, "\n") {
-		if strings.Contains(line, `"msg":"done"`) {
-			said = line
-		}
+	if said == "" {
+		said = lastLine(outs)
 	}
 	r.add("install", err == nil, fmt.Sprintf("%s in %s%s", oneLine(said), time.Since(start).Round(time.Second), errText(err)))
 	r.add("a recovery key is shown", strings.Contains(said, `"recovery_key":"`) && !strings.Contains(said, `"recovery_key":""`), "")

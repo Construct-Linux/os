@@ -25,18 +25,20 @@ CLI = "/usr/bin/construct"
 DEFAULT_HOSTNAME = "construct"
 HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 
-# What construct install says as it goes, as the person reads it, and how far along that is.
+# The step construct install says it is at, by its records' "step" (internal/update's Steps), as
+# the person reads it, and how far along that is. The records' words are the journal's. At "key"
+# it asks for a security key to be touched (touch_label), and at "done" it gives the recovery key.
 STEPS = {
-    "writing the partition table": (_("Preparing the disk"), 0.03),
-    "writing slot A": (_("Copying Construct"), 0.05),
-    "making the ESP": (_("Making the disk start Construct"), 0.91),
-    "making /var": (_("Encrypting the space for your files"), 0.92),
-    "enrolling the TPM": (_("Tying the disk to this computer"), 0.95),
-    "preparing /var": (_("Setting up your account"), 0.97),
-    "installed: the firmware boots the disk first": (_("Making the disk start first"), 0.99),
+    "table": (_("Preparing the disk"), 0.03),
+    "slot-a": (_("Copying Construct"), 0.05),
+    "esp": (_("Making the disk start Construct"), 0.91),
+    "var": (_("Encrypting the space for your files"), 0.92),
+    "tpm": (_("Tying the disk to this computer"), 0.95),
+    "person": (_("Setting up your account"), 0.97),
+    "boot-entry": (_("Making the disk start first"), 0.99),
 }
-# construct install asks for each security key to be touched, twice: the step it is at stays.
-TOUCH = {"touch the security key", "touch the security key again"}
+# Slot A's progress records move the bar from its step's place to the next step's.
+COPIED = STEPS["esp"][1] - 0.01
 
 
 def session_language():
@@ -351,17 +353,18 @@ class Installer(Adw.ApplicationWindow):
             rec = json.loads(line)
         except ValueError:
             return
-        msg = rec.get("msg", "")
-        if msg == "done":
+        step = rec.get("step", "")
+        if step == "done":
             self.recovery_key = rec.get("recovery_key", "")
-        elif msg in TOUCH:
+        elif step == "key":
             self.step.set_label(self.touch_label(rec))
-        elif msg in STEPS:
-            text, at = STEPS[msg]
+        elif step == "slot-a" and "percent" in rec:
+            at = STEPS["slot-a"][1]
+            self.progress.set_fraction(at + (COPIED - at) * rec["percent"] / 100)
+        elif step in STEPS:
+            text, at = STEPS[step]
             self.step.set_label(text)
             self.progress.set_fraction(max(self.progress.get_fraction(), at))
-        elif msg == "progress" and rec.get("file", "").endswith(".root.raw.xz"):
-            self.progress.set_fraction(0.05 + 0.85 * rec.get("percent", 0) / 100)
 
     # Which key to touch, by the name the security key page showed it with, and its place in the
     # order there: two of the same model share a name, and only the one asked for blinks.

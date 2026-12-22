@@ -88,6 +88,29 @@ func layout(r Release, size int64, varUUID string, uuid func() string) (installD
 	return d, nil
 }
 
+// Step is a stage of an install, as construct install --json names it in each record's "step":
+// the graphical installer shows a person its own words for each, never the record's message,
+// which is the journal's.
+type Step string
+
+// Steps are an install's stages, in the order an install goes through them: the TPM's only on a
+// machine with one, the security keys' once a touch for each key asked for.
+var Steps = []Step{StepTable, StepSlotA, StepESP, StepVar, StepTPM, StepKey, StepPerson, StepBootEntry, StepDone}
+
+const (
+	StepTable Step = "table"
+	// StepSlotA is the release written into slot A: progress records carry it, with a percent.
+	StepSlotA     Step = "slot-a"
+	StepESP       Step = "esp"
+	StepVar       Step = "var"
+	StepTPM       Step = "tpm"
+	StepKey       Step = "key"
+	StepPerson    Step = "person"
+	StepBootEntry Step = "boot-entry"
+	// StepDone is the install's end, with the recovery key.
+	StepDone Step = "done"
+)
+
 // InstallOptions is what an install reads, writes and asks of the machine.
 type InstallOptions struct {
 	// Keys check the release's signature; Source is where it is, as for an update.
@@ -107,8 +130,9 @@ type InstallOptions struct {
 	// MakeVar is given /var's partition to make /var on: its encryption, its file system, and who
 	// the machine is for are the caller's (cmd/construct).
 	MakeVar func(ctx context.Context, partition string) error
-	// Progress, when set, is told how far slot A's files are written: done of total bytes of the
-	// file as fetched (total -1 when the source does not say), for an installer to show.
+	// Progress, when set, is told how far slot A's root is written - the install's time; its hash
+	// tree, after it, is a hundredth of its size - done of total bytes of the file as fetched
+	// (total -1 when the source does not say), for an installer to show.
 	Progress func(file string, done, total int64)
 	// VarUUID is /var's partition UUID: VarUUID of the machine's id.
 	VarUUID string
@@ -149,7 +173,7 @@ func Install(ctx context.Context, o InstallOptions) error {
 	for _, p := range []gpt.Partition{lay.root, lay.verity} {
 		writing.Partitions[p.Number-1].Name = Empty
 	}
-	log.Info("writing the partition table")
+	log.Info("writing the partition table", "step", StepTable)
 	if err := gpt.Write(d, o.Disk.Size, writing); err != nil {
 		return err
 	}
@@ -157,11 +181,12 @@ func Install(ctx context.Context, o InstallOptions) error {
 		return err
 	}
 	for _, w := range []struct {
-		part gpt.Partition
-		file Artifact
-	}{{lay.root, r.Root}, {lay.verity, r.Verity}} {
-		log.Info("writing slot A", "file", w.file.Name)
-		if err := writePartition(ctx, d, w.part, w.file, fetch, o.Progress); err != nil {
+		part     gpt.Partition
+		file     Artifact
+		progress func(file string, done, total int64)
+	}{{lay.root, r.Root, o.Progress}, {lay.verity, r.Verity, nil}} {
+		log.Info("writing slot A", "step", StepSlotA, "file", w.file.Name)
+		if err := writePartition(ctx, d, w.part, w.file, fetch, w.progress); err != nil {
 			return err
 		}
 	}
@@ -186,11 +211,11 @@ func Install(ctx context.Context, o InstallOptions) error {
 	if err != nil {
 		return err
 	}
-	log.Info("making the ESP")
+	log.Info("making the ESP", "step", StepESP)
 	if err := o.Run(ctx, "mkfs.vfat", "-F", "32", "-n", "ESP", esp); err != nil {
 		return err
 	}
-	log.Info("making /var")
+	log.Info("making /var", "step", StepVar)
 	if err := o.MakeVar(ctx, vardev); err != nil {
 		return fmt.Errorf("install: making /var: %w", err)
 	}
@@ -212,7 +237,7 @@ func Install(ctx context.Context, o InstallOptions) error {
 	if err != nil {
 		return err
 	}
-	log.Info("installed: the firmware boots the disk first", "entry", fmt.Sprintf("Boot%04X", n))
+	log.Info("installed: the firmware boots the disk first", "step", StepBootEntry, "entry", fmt.Sprintf("Boot%04X", n))
 	return nil
 }
 

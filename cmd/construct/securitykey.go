@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Construct-Linux/os/internal/securitykey"
+	"github.com/Construct-Linux/os/internal/update"
 )
 
 // securityKey is a FIDO2 key (a YubiKey) that opens /var at boot with its PIN and a touch, beside
@@ -77,7 +78,7 @@ func enrollSecurityKeys(ctx context.Context, log *slog.Logger, partition, passwo
 	for i, k := range keys {
 		var slot int
 		err := untilTouched(func(try int) (err error) {
-			log.Info("touch the security key", "key", i+1, "of", len(keys), "device", k.device, "try", try)
+			log.Info("touch the security key", "step", update.StepKey, "key", i+1, "of", len(keys), "device", k.device, "try", try)
 			slot, err = securitykey.Enroll(ctx, "/run", partition, password, k.device, k.pin)
 			return err
 		})
@@ -86,7 +87,7 @@ func enrollSecurityKeys(ctx context.Context, log *slog.Logger, partition, passwo
 		}
 		var u2f string
 		err = untilTouched(func(try int) (err error) {
-			log.Info("touch the security key again", "key", i+1, "of", len(keys), "device", k.device, "try", try)
+			log.Info("touch the security key again", "step", update.StepKey, "key", i+1, "of", len(keys), "device", k.device, "try", try)
 			u2f, err = securitykey.Credential(ctx, "/run", k.device, owner, k.pin)
 			return err
 		})

@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+
+	"github.com/Construct-Linux/os/internal/update"
 )
 
 // An installed machine's /var is LUKS2: everything of the person's is on it (home, the /etc
@@ -42,7 +44,7 @@ func makeVar(ctx context.Context, log *slog.Logger, partition string, p person, 
 		return "", err
 	}
 	if tpm {
-		log.Info("enrolling the TPM")
+		log.Info("enrolling the TPM", "step", update.StepTPM)
 		if _, err := os.Stat(pcrPublicKey); err != nil {
 			return "", fmt.Errorf("the TPM: the running kernel image carries no PCR key: %w", err)
 		}
@@ -75,7 +77,7 @@ func makeVar(ctx context.Context, log *slog.Logger, partition string, p person, 
 	// file system made with the feature. A factory reset and a stick's first boot make /var so too.
 	err = program.Run(ctx, "mkfs.ext4", "-q", "-O", "verity", "-L", "var", dev)
 	if err == nil {
-		log.Info("preparing /var")
+		log.Info("preparing /var", "step", update.StepPerson)
 		err = prepareVar(ctx, dev, p, registered)
 	}
 	// Closed though an interrupt cancelled ctx: an open /var holds the partition, and the next

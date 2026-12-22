@@ -314,7 +314,7 @@ func installCmd(ctx context.Context, args []string, in io.Reader, out io.Writer)
 	}
 	// The recovery key goes where the person reads it, never to the journal.
 	if *jsonOut {
-		log.Info("done", "disk", disk.Path(), "user", who.user.Name, "tpm", tpm, "recovery_key", recovery)
+		log.Info("done", "step", update.StepDone, "disk", disk.Path(), "user", who.user.Name, "tpm", tpm, "recovery_key", recovery)
 		return nil
 	}
 	fmt.Fprintf(out, "installed on %s for %s: remove the stick and reboot\n\n", disk.Path(), who.user.Name)
@@ -322,7 +322,8 @@ func installCmd(ctx context.Context, args []string, in io.Reader, out io.Writer)
 	return nil
 }
 
-// percents is a Progress that logs each whole percent of a file once, as "progress" records.
+// percents is a Progress that logs each whole percent of a file once, as "progress" records of
+// slot A's step.
 func percents(log *slog.Logger) func(file string, done, total int64) {
 	last := map[string]int64{}
 	return func(file string, done, total int64) {
@@ -334,7 +335,7 @@ func percents(log *slog.Logger) func(file string, done, total int64) {
 			return
 		}
 		last[file] = pct
-		log.Info("progress", "file", file, "percent", pct)
+		log.Info("progress", "step", update.StepSlotA, "file", file, "percent", pct)
 	}
 }
 
