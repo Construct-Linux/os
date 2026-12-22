@@ -406,6 +406,56 @@ func TestUSBSealShipsTheKeySetItsProgramsAreSignedUnder(t *testing.T) {
 	}
 }
 
+// usb-seal seals a stage once: a stage sealed already, its root hash recorded, is refused before
+// anything is written. The kernel image's command line and the release name the root by that
+// hash, and a root sealed again under it is another root.
+func TestASealedStageIsNotSealedAgain(t *testing.T) {
+	inOutput(t, built{Version: "20261004.1", Release: true, RootHash: testRootHash})
+	was := filesUnder(t, out)
+	if err := usbSeal([]string{"-pcr-public", "pcr-public.pem", "-secureboot", "secureboot"}); !refusedFor(err, "sealed already") {
+		t.Errorf("not refused: %v", err)
+	}
+	if got := filesUnder(t, out); !slices.Equal(got, was) {
+		t.Errorf("wrote %q", got)
+	}
+}
+
+// usb-sign records the release it writes, and usb-disk lays that release once it is signed, and
+// not before: a stick carries a release machines install and update from, which they take only
+// signed, and the signing steps hold a release to the one recorded (buildToSign).
+func TestUSBDiskLaysTheReleaseUSBSignWroteOnceSigned(t *testing.T) {
+	xz, err := exec.LookPath("xz")
+	if err != nil {
+		t.Skip("no xz")
+	}
+	db := newRSA(t)
+	cert, err := sign.SecureBootCertificate("Construct db", db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inOutput(t, built{Version: "20261004.1", Release: true, RootHash: testRootHash})
+	stage := filepath.Join(out, "usb")
+	writeFile(t, filepath.Join(stage, dbCert), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))
+	writeFile(t, filepath.Join(stage, joinedUKI), helloEFI(t))
+	writeFile(t, filepath.Join(stage, "root.img"), []byte("the root"))
+	writeFile(t, filepath.Join(stage, "root.verity"), []byte("its tree"))
+	must(t, os.MkdirAll(filepath.Join(stage, "esp", "EFI", "Linux"), 0o755))
+	// xz alone: the stick is not laid, systemd-repart is not there to run.
+	bin := t.TempDir()
+	must(t, os.Symlink(xz, filepath.Join(bin, "xz")))
+	t.Setenv("PATH", bin)
+	if err := usbSign([]string{"-key", keyFile(t, db)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := usbDisk(nil); !refusedFor(err, "is not signed") {
+		t.Errorf("an unsigned release: %v", err)
+	}
+	writeFile(t, filepath.Join(releaseDir("20261004.1"), update.SignatureFile), []byte("signature"))
+	if err := usbDisk(nil); !refusedFor(err, "systemd-repart") {
+		t.Errorf("the release usb-sign wrote, signed, not laid: %v", err)
+	}
+}
+
 // usb-sign signs the kernel image under the db certificate of the key set usb-seal laid on the
 // stick, which the stick's systemd-boot is signed under: a db key that is not that certificate's
 // is refused before anything is signed, and the certificate's own signs.

@@ -84,3 +84,28 @@ func TestTheRootLinksIntoVar(t *testing.T) {
 		t.Errorf("the package's file in /opt: %v", err)
 	}
 }
+
+// usb refuses before it builds anything what would make a build its signing steps should not
+// take: the lifecycle's broken layer, a GDM that fails, outside a test build (-test), which a
+// release's key never signs; and a release (-version) that checks for updates nowhere, with
+// CONSTRUCT_UPDATE_URL unset, which its machines would never update from.
+func TestUSBRefusesABuildNoReleaseIs(t *testing.T) {
+	for name, c := range map[string]struct {
+		args []string
+		why  string
+	}{
+		"broken, not a test build":   {[]string{"-broken"}, "with -test"},
+		"a release updating nowhere": {[]string{"-version", "20261004.1"}, "CONSTRUCT_UPDATE_URL"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			t.Setenv("CONSTRUCT_UPDATE_URL", "")
+			if err := usb(c.args); !refusedFor(err, c.why) {
+				t.Errorf("not refused for %s: %v", c.why, err)
+			}
+			if got := filesUnder(t, "."); len(got) > 0 {
+				t.Errorf("wrote %q", got)
+			}
+		})
+	}
+}

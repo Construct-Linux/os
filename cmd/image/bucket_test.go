@@ -429,3 +429,41 @@ func TestAWithdrawnVersionIsInNoIndexSignedAgain(t *testing.T) {
 		})
 	}
 }
+
+// A change channel-index cannot make is refused with nothing put up: a withdrawal of a version the
+// index does not list - mistyped, or out already - and a file that is not a stick given to dl's
+// index, which lists sticks alone: a release's kernel image beside its stick.
+func TestAnIndexChangeThatCannotBeMadeIsRefused(t *testing.T) {
+	key := newTestRelease(t)
+	for name, c := range map[string]struct {
+		at, sums string
+		args     []string
+		why      string
+	}{
+		"a version not listed withdrawn": {"updates/testing", "", []string{"-withdraw", "-version", "20261009.1"}, "does not list 20261009.1"},
+		"a kernel image at dl": {"dl", stickSums("20261007.1") + strings.Repeat("a", 64) + "  construct_20261007.1.efi\n",
+			[]string{"-kind", "dl", "-add", "", "-version", "20261007.1"}, `"construct_20261007.1.efi" is not a release's file`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newFakeBucket(t)
+			for at, sums := range map[string]string{"updates/testing": releaseSums("20261005.1") + releaseSums("20261004.1"), "dl": stickSums("20261005.1", "20261004.1")} {
+				index, sig := key.signedIndex(t, sums)
+				b.put(t, at+"/SHA256SUMS", index)
+				b.put(t, at+"/SHA256SUMS.gpg", sig)
+			}
+			co, add := indexCheckout(t, key, c.sums)
+			args := append([]string{"-at", c.at, "-key", key.key, "-o", "out"}, c.args...)
+			if i := slices.Index(args, "-add"); i >= 0 {
+				args[i+1] = add
+			}
+			if said, err := b.channelIndex(t, co, args...); err == nil || !strings.Contains(said, c.why) {
+				t.Errorf("not refused for %s: %v: %s", c.why, err, said)
+			}
+			for _, call := range b.calls(t) {
+				if !strings.HasPrefix(call, "s3api get-object ") {
+					t.Errorf("ran aws %s", call)
+				}
+			}
+		})
+	}
+}
