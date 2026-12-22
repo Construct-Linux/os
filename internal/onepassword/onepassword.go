@@ -167,7 +167,7 @@ func older(v, installed string) bool {
 			return true
 		}
 		if x != y {
-			return x < y
+			return x < y //nomutant:conditionals-boundary x and y differ here, so x <= y is x < y
 		}
 	}
 	return false
@@ -346,18 +346,21 @@ func extractTop(tarball, dest string) (string, error) {
 	return version, nil
 }
 
+// helpers are the programs of the tree that are setgid, each to its group: the browser helper and
+// the MCP server, to groups of their own (usr/lib/sysusers.d/construct-1password.conf), which only
+// guards them against their environment being tampered with, as 1Password says.
+var helpers = map[string]string{"1Password-BrowserSupport": "onepassword", "1password-mcp": "onepassword-mcp"}
+
 // permissions does what 1Password's after-install.sh does to the tree, but for
 // chrome-sandbox's setuid bit: the kernel gives unprivileged user namespaces, which Electron's
-// sandbox uses instead, as VS Code's does (recipes/code). The browser helper and the MCP server
-// are setgid to groups of their own (usr/lib/sysusers.d/construct-1password.conf), which only
-// guards them against their environment being tampered with, as 1Password says.
+// sandbox uses instead, as VS Code's does (recipes/code).
 func permissions(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
 		return err
 	}
 	defer d.Close()
-	for file, group := range map[string]string{"1Password-BrowserSupport": "onepassword", "1password-mcp": "onepassword-mcp"} {
+	for file, group := range helpers {
 		path := filepath.Join(dir, file)
 		// The helper itself, opened without following a link and changed by its descriptor:
 		// never what a link the tarball made in its place names.

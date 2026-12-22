@@ -4,18 +4,24 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
+
+	"github.com/Construct-Linux/os/internal/testns"
 )
 
 type entry struct {
@@ -146,9 +152,12 @@ func TestOnePasswordSignature(t *testing.T) {
 	}
 }
 
+// imageKey is the key the image carries.
+const imageKey = "../../image/rootfs/usr/share/construct/1password.asc"
+
 // The key the image carries is 1Password's own, the one pinned.
 func TestOnePasswordKeyInTheImage(t *testing.T) {
-	if _, err := keyring("../../image/rootfs/usr/share/construct/1password.asc"); err != nil {
+	if _, err := keyring(imageKey); err != nil {
 		t.Error(err)
 	}
 }
@@ -172,11 +181,15 @@ func TestTwoInstallsAtOnceTakeTurns(t *testing.T) {
 		_, _ = w.Write([]byte("not 1Password's"))
 	}))
 	defer srv.Close()
-	a := app{url: srv.URL + "/1password.tar.gz", keyFile: "../../image/rootfs/usr/share/construct/1password.asc", dir: filepath.Join(t.TempDir(), "1Password")}
+	a := app{url: srv.URL + "/1password.tar.gz", keyFile: imageKey, dir: filepath.Join(t.TempDir(), "1Password")}
+	// One that never lets the lock go leaves the other waiting: a failure, not the test's whole
+	// time limit.
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
 	var wg sync.WaitGroup
 	for range 2 {
 		wg.Go(func() {
-			if _, err := a.install(t.Context()); err == nil || !strings.Contains(err.Error(), "not signed by 1Password") {
+			if _, err := a.install(ctx); err == nil || !strings.Contains(err.Error(), "not signed by 1Password") {
 				t.Errorf("an install of a tarball 1Password did not sign: %v", err)
 			}
 		})
@@ -193,7 +206,8 @@ func TestTwoInstallsAtOnceTakeTurns(t *testing.T) {
 
 // An install never goes back: a signed tarball older than the tree installed - an old one a cache
 // or a mirror serves again - is refused and the installed tree kept. Older by version, not by
-// name: 8.12.9 is older than 8.12.10. The same version again, or a newer one, installs.
+// name: 8.12.9 is older than 8.12.10, and a number one lacks is 0. The same version again, or a
+// newer one, installs, and is the version answered.
 func TestAnOlderTarballDoesNotReplaceANewerOne(t *testing.T) {
 	a := app{dir: filepath.Join(t.TempDir(), "1Password")}
 	for _, step := range []struct {
@@ -205,15 +219,170 @@ func TestAnOlderTarballDoesNotReplaceANewerOne(t *testing.T) {
 		{"8.12.10", "8.12.10", false},
 		{"8.13.0", "8.13.0", false},
 		{"8.12.50", "8.13.0", true},
+		{"8.13", "8.13", false},
+		{"8.13.1", "8.13.1", false},
+		{"8.13", "8.13.1", true},
 	} {
-		_, err := a.put(tarball(t, []entry{{name: "1password-" + step.version + ".x64/1password", mode: 0o755}}), `"`+step.version+`"`)
-		if (err != nil) != step.refused {
-			t.Errorf("%s over the installed: %v, want refused %v", step.version, err, step.refused)
+		got, err := a.put(tarball(t, []entry{{name: "1password-" + step.version + ".x64/1password", mode: 0o755}}), `"`+step.version+`"`)
+		if (err != nil) != step.refused || (!step.refused && got != step.version) {
+			t.Errorf("%s over the installed: %q %v, want refused %v", step.version, got, err, step.refused)
 		}
 		// The test's tarball writes each file's name as its content.
 		b, _ := os.ReadFile(filepath.Join(a.dir, "1password"))
 		if want := "1password-" + step.installed + ".x64/1password"; string(b) != want {
 			t.Errorf("after %s, the installed tree is %q, want %s's", step.version, b, step.installed)
 		}
+	}
+}
+
+// What is no 1Password tree is refused: no top directory, one whose name carries no version, or
+// one without 1password in it.
+func TestExtractTopRefusesWhatIsNo1Password(t *testing.T) {
+	for name, entries := range map[string][]entry{
+		"nothing":            nil,
+		"no version":         {{name: "1password/1password", mode: 0o755}},
+		"no 1password in it": {{name: "1password-8.12.38.x64/1password-helper", mode: 0o755}},
+	} {
+		if version, err := extractTop(tarball(t, entries), filepath.Join(t.TempDir(), "1Password")); err == nil {
+			t.Errorf("%s extracted as %q", name, version)
+		}
+	}
+}
+
+// 1Password is installed when the tree holds 1password.
+func TestInstalled(t *testing.T) {
+	was := stable.dir
+	t.Cleanup(func() { stable.dir = was })
+	stable.dir = t.TempDir()
+	if Installed() {
+		t.Error("an empty tree is installed")
+	}
+	if err := os.WriteFile(filepath.Join(stable.dir, "1password"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !Installed() {
+		t.Error("a tree with 1password is not installed")
+	}
+}
+
+// The tree installed is the server's while its ETag is the one recorded: nothing more is asked
+// than the headers. A server that gives no ETag is asked for the tarball every time.
+func TestAnInstallOfTheTreeInstalledDownloadsNothing(t *testing.T) {
+	for etag, want := range map[string][]string{
+		`"1"`: {"HEAD /1password.tar.gz"},
+		"":    {"HEAD /1password.tar.gz", "GET /1password.tar.gz", "GET /1password.tar.gz.sig"},
+	} {
+		var asked []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			asked = append(asked, r.Method+" "+r.URL.Path)
+			if etag != "" {
+				w.Header().Set("ETag", etag)
+			}
+			_, _ = w.Write([]byte("not 1Password's"))
+		}))
+		a := app{url: srv.URL + "/1password.tar.gz", keyFile: imageKey, dir: filepath.Join(t.TempDir(), "1Password")}
+		if err := os.MkdirAll(a.dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(a.dir, etagFile), []byte(etag), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		version, err := a.install(t.Context())
+		srv.Close()
+		if fresh := len(want) == 1; version != "" || (err == nil) != fresh {
+			t.Errorf("ETag %q: installed %q %v", etag, version, err)
+		}
+		if !slices.Equal(asked, want) {
+			t.Errorf("ETag %q: the server was asked %q, want %q", etag, asked, want)
+		}
+	}
+}
+
+// The helpers are made setgid to their groups, owned by root, by their descriptor: what is in a
+// helper's place that is no file - a link the tarball made, to anything, or a directory - is
+// refused and left as it was, as is a helper whose group the machine lacks. The MCP server is
+// given the name onepassword-mcp, and a tree without it no such link.
+func TestPermissionsMakeTheHelpersSetgid(t *testing.T) {
+	g, err := user.LookupGroupId(strconv.Itoa(os.Getgid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !testns.As(t, 0, os.Getgid()) {
+		return
+	}
+	was := helpers
+	t.Cleanup(func() { helpers = was })
+	helpers = map[string]string{"browser-helper": g.Name, "1password-mcp": g.Name}
+	file := func(dir, name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mode := func(path string) os.FileMode {
+		t.Helper()
+		fi, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.Mode()
+	}
+
+	dir := t.TempDir()
+	file(dir, "browser-helper")
+	file(dir, "1password-mcp")
+	if err := permissions(dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []string{"browser-helper", "1password-mcp"} {
+		var st syscall.Stat_t
+		if err := syscall.Stat(filepath.Join(dir, h), &st); err != nil || st.Uid != 0 || int(st.Gid) != os.Getgid() || mode(filepath.Join(dir, h)) != 0o755|os.ModeSetgid {
+			t.Errorf("%s: %v, %d:%d, %v", h, mode(filepath.Join(dir, h)), st.Uid, st.Gid, err)
+		}
+	}
+	if target, err := os.Readlink(filepath.Join(dir, "onepassword-mcp")); err != nil || target != "1password-mcp" {
+		t.Errorf("onepassword-mcp: %q %v", target, err)
+	}
+
+	none := t.TempDir()
+	if err := permissions(none); err != nil {
+		t.Errorf("no helpers: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(none, "onepassword-mcp")); err == nil {
+		t.Error("onepassword-mcp made in a tree without 1password-mcp")
+	}
+
+	outside := filepath.Join(t.TempDir(), "outside")
+	file(filepath.Dir(outside), "outside")
+	for name, place := range map[string]func(dir string){
+		"a link": func(dir string) {
+			if err := os.Symlink(outside, filepath.Join(dir, "browser-helper")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a directory": func(dir string) {
+			if err := os.Mkdir(filepath.Join(dir, "browser-helper"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		dir := t.TempDir()
+		place(dir)
+		if err := permissions(dir); err == nil {
+			t.Errorf("%s in the helper's place passed", name)
+		}
+		if m := mode(filepath.Join(dir, "browser-helper")); m&os.ModeSetgid != 0 {
+			t.Errorf("%s in the helper's place is %v", name, m)
+		}
+	}
+	if m := mode(outside); m != 0o755 {
+		t.Errorf("what the link names is %v", m)
+	}
+
+	helpers = map[string]string{"browser-helper": "construct-no-such-group"}
+	dir = t.TempDir()
+	file(dir, "browser-helper")
+	if err := permissions(dir); err == nil || mode(filepath.Join(dir, "browser-helper")) != 0o755 {
+		t.Errorf("a helper of a group the machine lacks: %v %v", mode(filepath.Join(dir, "browser-helper")), err)
 	}
 }
