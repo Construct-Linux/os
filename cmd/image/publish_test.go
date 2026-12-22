@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -106,6 +107,66 @@ func TestReleaseTasksSignBeforeTheyPublish(t *testing.T) {
 			}
 			if firstPublish < lastSign {
 				t.Errorf("%q publishes before %q signs", steps[firstPublish], steps[lastSign])
+			}
+		})
+	}
+}
+
+// indexStep is whether step changes an index in the bucket: channel-index against it (-bucket),
+// which reads the index, changes it and puts it up only over the index it read. With -check it
+// changes nothing.
+func indexStep(step string) (changes, checks bool) {
+	args, ok := strings.CutPrefix(step, "go run ./cmd/image channel-index ")
+	if !ok || !strings.Contains(" "+args+" ", " -bucket ") {
+		return false, false
+	}
+	check := strings.Contains(" "+args+" ", " -check ")
+	return !check, check
+}
+
+// An index in the bucket is changed only by the step that reads it, which puts it up over the
+// index it read alone: a release published, promoted or withdrawn meanwhile is not undone by an
+// index read before it went up. No other step puts an index up or takes a stick it named away,
+// and release:publish changes dl's index and then the channel's last, once what they name is up,
+// each checked as it will be changed before anything is published.
+func TestReleaseTasksChangeAnIndexOnlyWhereTheyReadIt(t *testing.T) {
+	for name, args := range map[string][]string{
+		"release:publish":            {"release:publish", "VERSION=20261004.1", "CONSTRUCT_DIST_BUCKET=dist"},
+		"release:publish, the first": {"release:publish", "VERSION=20261004.1", "CONSTRUCT_DIST_BUCKET=dist", "NEW=true"},
+		"release:promote":            {"release:promote", "VERSION=20261004.1", "CONSTRUCT_DIST_BUCKET=dist"},
+		"release:withdraw":           {"release:withdraw", "VERSION=20261004.1", "CHANNEL=testing", "CONSTRUCT_DIST_BUCKET=dist"},
+		"release:withdraw, dl":       {"release:withdraw", "VERSION=20261004.1", "CHANNEL=dl", "CONSTRUCT_DIST_BUCKET=dist"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			steps := taskSteps(t, nil, args...)
+			var changes []string
+			for _, s := range steps {
+				if c, _ := indexStep(s); c {
+					changes = append(changes, s)
+				} else if publishes(s) && (strings.Contains(s, update.SumsFile) || strings.Contains(s, " rm ")) {
+					t.Errorf("%q puts an index up, or takes a stick away, apart from the index's change", strings.SplitN(s, "\n", 2)[0])
+				}
+			}
+			if len(changes) == 0 {
+				t.Fatalf("no step changes an index:\n%s", strings.Join(steps, "\n"))
+			}
+			if args[0] != "release:publish" {
+				return
+			}
+			n := len(steps)
+			if len(changes) != 2 || steps[n-2] != changes[0] || steps[n-1] != changes[1] ||
+				!strings.Contains(changes[0], "-at dl ") || !strings.Contains(changes[1], "-at updates/testing ") {
+				t.Errorf("release:publish ends with %q; want dl's index changed, then testing's", steps[n-2:])
+			}
+			firstPublish := slices.IndexFunc(steps, publishes)
+			for _, c := range changes {
+				at := strings.Fields(c[strings.Index(c, " -at "):])[1]
+				if i := slices.IndexFunc(steps, func(s string) bool {
+					_, check := indexStep(s)
+					return check && strings.Contains(s, " -at "+at+" ")
+				}); i < 0 || i > firstPublish {
+					t.Errorf("%s's index is not checked before anything is published", at)
+				}
 			}
 		})
 	}

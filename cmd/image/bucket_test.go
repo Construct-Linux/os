@@ -1,0 +1,324 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Construct-Linux/os/internal/update"
+)
+
+// fakeBucket is the dist bucket as aws s3api sees it, in a directory: each object a file at
+// <dir>/<bucket>/<key>, its ETag its content's MD5, as S3's is for an object put whole. A put on
+// a condition that does not hold - --if-match an ETag the object no longer has, --if-none-match
+// '*' over an object - fails as S3's does (412 PreconditionFailed), and nothing is written. A
+// hook, run once at its point of a call, is another writer between this one's steps. Every call
+// is logged, in order, to <dir>/calls.
+type fakeBucket struct{ dir, bin string }
+
+const fakeAWS = `#!/bin/bash
+set -u
+store=$FAKE_S3/dist
+printf '%s\n' "$*" >> "$FAKE_S3/calls"
+etag() { printf '"%s"' "$(md5sum < "$1" | cut -d' ' -f1)"; }
+hook() {
+  local h=$FAKE_S3/hooks/$1-${key//\//_}
+  if [ -f "$h" ]; then STORE=$store bash "$h" && rm "$h"; fi
+}
+refuse() { echo "An error occurred ($1) when calling the $2 operation: $3" >&2; exit 254; }
+cmd="$1 $2"
+shift 2
+bucket= key= body= ifmatch= ifnone= file=
+while [ $# -gt 0 ]; do
+  case "$1" in
+  --bucket) bucket=$2; shift 2 ;;
+  --key) key=$2; shift 2 ;;
+  --body) body=$2; shift 2 ;;
+  --if-match) ifmatch=$2; shift 2 ;;
+  --if-none-match) ifnone=$2; shift 2 ;;
+  --output) [ "$2" = json ] || exit 252; shift 2 ;;
+  -*) echo "aws: unknown option $1" >&2; exit 252 ;;
+  *) file=$1; shift ;;
+  esac
+done
+[ "$bucket" = dist ] || refuse NoSuchBucket "$cmd" "The specified bucket does not exist"
+obj=$store/$key
+case "$cmd" in
+"s3api get-object")
+  [ -f "$obj" ] || refuse NoSuchKey GetObject "The specified key does not exist."
+  cp "$obj" "$file"
+  printf '{"AcceptRanges": "bytes", "ETag": "%s"}\n' "$(etag "$obj" | sed 's/"/\\"/g')"
+  hook after-get
+  ;;
+"s3api put-object")
+  hook before-put
+  if [ -n "$ifmatch" ] && { [ ! -f "$obj" ] || [ "$(etag "$obj")" != "$ifmatch" ]; }; then
+    refuse PreconditionFailed PutObject "At least one of the pre-conditions you specified did not hold"
+  fi
+  if [ -n "$ifnone" ] && { [ "$ifnone" != '*' ] || [ -f "$obj" ]; }; then
+    refuse PreconditionFailed PutObject "At least one of the pre-conditions you specified did not hold"
+  fi
+  mkdir -p "$(dirname "$obj")"
+  cp "$body" "$obj"
+  printf '{"ETag": "%s"}\n' "$(etag "$obj" | sed 's/"/\\"/g')"
+  ;;
+"s3api delete-object")
+  rm -f "$obj"
+  ;;
+*) echo "aws: $cmd is not the bucket's" >&2; exit 252 ;;
+esac
+`
+
+func newFakeBucket(t *testing.T) fakeBucket {
+	t.Helper()
+	b := fakeBucket{dir: t.TempDir(), bin: t.TempDir()}
+	writeFile(t, filepath.Join(b.bin, "aws"), []byte(fakeAWS))
+	must(t, os.Chmod(filepath.Join(b.bin, "aws"), 0o755))
+	must(t, os.MkdirAll(filepath.Join(b.dir, "hooks"), 0o755))
+	t.Setenv("FAKE_S3", b.dir)
+	return b
+}
+
+func (b fakeBucket) put(t *testing.T, key string, data []byte) {
+	t.Helper()
+	writeFile(t, filepath.Join(b.dir, "dist", key), data)
+}
+
+// get is the object at key, or nil when there is none.
+func (b fakeBucket) get(t *testing.T, key string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(b.dir, "dist", key))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// at runs once, when a call reaches point (after-get or before-put) for key: another writer
+// putting objects up, and taking away those whose value is nil.
+func (b fakeBucket) at(t *testing.T, point, key string, objects map[string][]byte) {
+	t.Helper()
+	staged := t.TempDir()
+	var script strings.Builder
+	for k, data := range objects {
+		if data == nil {
+			script.WriteString("rm -f \"$STORE/" + k + "\"\n")
+			continue
+		}
+		writeFile(t, filepath.Join(staged, k), data)
+		script.WriteString("mkdir -p \"$(dirname \"$STORE/" + k + "\")\" && cp " + filepath.Join(staged, k) + " \"$STORE/" + k + "\"\n")
+	}
+	writeFile(t, filepath.Join(b.dir, "hooks", point+"-"+strings.ReplaceAll(key, "/", "_")), []byte(script.String()))
+}
+
+// calls are the aws command lines run, in order.
+func (b fakeBucket) calls(t *testing.T) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(b.dir, "calls"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return strings.FieldsFunc(string(data), func(r rune) bool { return r == '\n' })
+}
+
+// signedIndex is an index of sums signed with r, as release:index leaves one: SHA256SUMS and
+// SHA256SUMS.gpg.
+func (r testRelease) signedIndex(t *testing.T, sums string) (index, sig []byte) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), update.SumsFile)
+	writeFile(t, p, []byte(sums))
+	r.sign(t, p)
+	sig, err := os.ReadFile(p + ".gpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []byte(sums), sig
+}
+
+// stickSums is dl's lines for the sticks of versions.
+func stickSums(versions ...string) string {
+	var b strings.Builder
+	for _, v := range versions {
+		b.WriteString(strings.Repeat("b", 64) + "  " + stickName(v) + "\n")
+	}
+	return b.String()
+}
+
+// indexCheckout is a checkout whose repository's release key is r's, as channel-index holds every
+// index to it, with a release of version's SHA256SUMS signed with r, at the path it answers.
+func indexCheckout(t *testing.T, r testRelease, sums string) (co, add string) {
+	t.Helper()
+	co = t.TempDir()
+	pubring, err := os.ReadFile(r.pubring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(co, releasePubring), pubring)
+	add = filepath.Join(co, "add", update.SumsFile)
+	writeFile(t, add, []byte(sums))
+	r.sign(t, add)
+	return co, add
+}
+
+// versionsIn are the versions the signed index at key lists, newest first, once its signature is
+// checked as a machine checks it against r's key.
+func (b fakeBucket) versionsIn(t *testing.T, r testRelease, at string, kind indexKind) string {
+	t.Helper()
+	pubring, err := os.ReadFile(r.pubring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := update.ParseKeyring(pubring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sums, sig := b.get(t, at+"/"+update.SumsFile), b.get(t, at+"/"+update.SignatureFile)
+	if err := update.Verify(keys, sums, sig); err != nil {
+		t.Fatalf("%s's index does not verify: %v\n%s", at, err, sums)
+	}
+	idx, err := parseIndex(sums, kind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(idx.versions(), " ")
+}
+
+// channelIndex runs channel-index against the bucket b in the checkout co, with args.
+func (b fakeBucket) channelIndex(t *testing.T, co string, args ...string) (string, error) {
+	t.Helper()
+	said, err := imageCommand(t, t.Context(), co, b.bin, append([]string{"channel-index", "-bucket", "dist"}, args...)...).CombinedOutput()
+	return string(said), err
+}
+
+// A change to an index the bucket holds is made from an index the release key signed and put up
+// only over that index: a withdrawal another run put up between this one's read and its write is
+// kept, not undone, and the release this one adds goes into the index it left; an index whose
+// signature is not yet over it - its writer between its two puts - is read again once it is. What
+// goes up is the index and its signature, which verify together.
+func TestAnIndexChangeKeepsWhatWasPutUpMeanwhile(t *testing.T) {
+	key := newTestRelease(t)
+	both, bothSig := key.signedIndex(t, releaseSums("20261005.1")+releaseSums("20261004.1"))
+	one, oneSig := key.signedIndex(t, releaseSums("20261004.1"))
+	for name, tc := range map[string]struct {
+		sig              []byte
+		point, key, want string
+		meanwhile        map[string][]byte
+	}{
+		"a withdrawal between the read and the write": {bothSig, "before-put", "updates/testing/SHA256SUMS", "20261006.1 20261004.1",
+			map[string][]byte{"updates/testing/SHA256SUMS": one, "updates/testing/SHA256SUMS.gpg": oneSig}},
+		"its writer between the index and its signature": {oneSig, "after-get", "updates/testing/SHA256SUMS.gpg", "20261006.1 20261005.1 20261004.1",
+			map[string][]byte{"updates/testing/SHA256SUMS.gpg": bothSig}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newFakeBucket(t)
+			b.put(t, "updates/testing/SHA256SUMS", both)
+			b.put(t, "updates/testing/SHA256SUMS.gpg", tc.sig)
+			b.at(t, tc.point, tc.key, tc.meanwhile)
+			co, add := indexCheckout(t, key, releaseSums("20261006.1"))
+			if said, err := b.channelIndex(t, co, "-at", "updates/testing", "-key", key.key, "-add", add, "-version", "20261006.1", "-o", "testing"); err != nil {
+				t.Fatalf("channel-index: %v\n%s", err, said)
+			}
+			if got := b.versionsIn(t, key, "updates/testing", channelKind); got != tc.want {
+				t.Errorf("testing lists %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// dl's index is changed the same way, and the sticks it no longer names go only once the index
+// that names them no more is up, and only those: a stick a withdrawal meanwhile took out is not
+// put back, and one the new index keeps stays.
+func TestDLsIndexChangeKeepsAWithdrawalMadeMeanwhile(t *testing.T) {
+	key := newTestRelease(t)
+	b := newFakeBucket(t)
+	before, beforeSig := key.signedIndex(t, stickSums("20261006.1", "20261005.1", "20261004.1", "20261003.1"))
+	b.put(t, "dl/SHA256SUMS", before)
+	b.put(t, "dl/SHA256SUMS.gpg", beforeSig)
+	for _, v := range []string{"20261006.1", "20261005.1", "20261004.1", "20261003.1"} {
+		b.put(t, "dl/"+stickName(v), []byte("stick "+v))
+	}
+	// The withdrawal of 20261006.1, as release:withdraw puts it up: its index, and its stick gone.
+	withdrawn, withdrawnSig := key.signedIndex(t, stickSums("20261005.1", "20261004.1", "20261003.1"))
+	b.at(t, "before-put", "dl/SHA256SUMS", map[string][]byte{
+		"dl/SHA256SUMS": withdrawn, "dl/SHA256SUMS.gpg": withdrawnSig, "dl/" + stickName("20261006.1"): nil,
+	})
+	co, add := indexCheckout(t, key, stickSums("20261007.1"))
+	if said, err := b.channelIndex(t, co, "-at", "dl", "-kind", "dl", "-key", key.key, "-add", add, "-version", "20261007.1", "-o", "dl"); err != nil {
+		t.Fatalf("channel-index: %v\n%s", err, said)
+	}
+	if got := b.versionsIn(t, key, "dl", dlKind); got != "20261007.1 20261005.1 20261004.1" {
+		t.Errorf("dl lists %s, want 20261007.1 20261005.1 20261004.1", got)
+	}
+	for v, want := range map[string]bool{"20261006.1": false, "20261005.1": true, "20261004.1": true, "20261003.1": false} {
+		if got := b.get(t, "dl/"+stickName(v)) != nil; got != want {
+			t.Errorf("the stick of %s is there: %v, want %v", v, got, want)
+		}
+	}
+	// The stick dropped goes after the index that no longer names it, and its signature, are up.
+	var writes []string
+	for _, c := range b.calls(t) {
+		f := strings.Fields(c)
+		for i := 0; i+1 < len(f); i++ {
+			if f[i] == "--key" && f[1] != "get-object" {
+				writes = append(writes, f[1]+" "+f[i+1])
+			}
+		}
+	}
+	want := []string{"put-object dl/SHA256SUMS", "put-object dl/SHA256SUMS", "put-object dl/SHA256SUMS.gpg", "delete-object dl/" + stickName("20261003.1")}
+	if strings.Join(writes, ", ") != strings.Join(want, ", ") {
+		t.Errorf("wrote %q, want %q: the index refused once, then it and its signature, then the stick it dropped", writes, want)
+	}
+}
+
+// A channel's first index (-new) goes up only where there is none: over an index that is there,
+// it would replace the versions machines fall back to with one release. It is refused and the
+// index stays as it was.
+func TestAFirstIndexIsNotPutOverOneThatIsThere(t *testing.T) {
+	key := newTestRelease(t)
+	b := newFakeBucket(t)
+	there, thereSig := key.signedIndex(t, releaseSums("20261004.1"))
+	b.put(t, "updates/testing/SHA256SUMS", there)
+	b.put(t, "updates/testing/SHA256SUMS.gpg", thereSig)
+	co, add := indexCheckout(t, key, releaseSums("20261005.1"))
+	first := []string{"-at", "updates/testing", "-new", "-key", key.key, "-add", add, "-version", "20261005.1", "-o", "testing"}
+	if said, err := b.channelIndex(t, co, first...); err == nil {
+		t.Errorf("a first index over testing's: %s", said)
+	}
+	if !bytes.Equal(b.get(t, "updates/testing/SHA256SUMS"), there) || !bytes.Equal(b.get(t, "updates/testing/SHA256SUMS.gpg"), thereSig) {
+		t.Error("testing's index changed")
+	}
+	// Where there is none, it is the index.
+	b2 := newFakeBucket(t)
+	if said, err := b2.channelIndex(t, co, first...); err != nil {
+		t.Fatalf("a first index: %v\n%s", err, said)
+	}
+	if got := b2.versionsIn(t, key, "updates/testing", channelKind); got != "20261005.1" {
+		t.Errorf("the first index lists %s", got)
+	}
+}
+
+// -check makes the index a change would put up, refusing it as the change would, and signs and
+// puts up nothing: release:publish asks it of each index before it publishes anything.
+func TestAnIndexCheckPutsNothingUp(t *testing.T) {
+	key := newTestRelease(t)
+	b := newFakeBucket(t)
+	there, thereSig := key.signedIndex(t, releaseSums("20261006.1")+releaseSums("20261005.1")+releaseSums("20261004.1"))
+	b.put(t, "updates/testing/SHA256SUMS", there)
+	b.put(t, "updates/testing/SHA256SUMS.gpg", thereSig)
+	for v, ok := range map[string]bool{"20261007.1": true, "20261003.1": false} {
+		co, add := indexCheckout(t, key, releaseSums(v))
+		if said, err := b.channelIndex(t, co, "-at", "updates/testing", "-check", "-add", add, "-version", v, "-o", "testing"); (err == nil) != ok {
+			t.Errorf("-check of %s: %v\n%s", v, err, said)
+		}
+	}
+	for _, c := range b.calls(t) {
+		if !strings.HasPrefix(c, "s3api get-object ") {
+			t.Errorf("-check ran aws %s", c)
+		}
+	}
+	if !bytes.Equal(b.get(t, "updates/testing/SHA256SUMS"), there) {
+		t.Error("testing's index changed")
+	}
+}
