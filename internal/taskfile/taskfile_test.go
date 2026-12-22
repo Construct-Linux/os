@@ -179,3 +179,64 @@ func TestWhatAContainerWroteIsGivenBack(t *testing.T) {
 		})
 	}
 }
+
+// The release builder checks a commit as a pull request is checked - task check: gofmt, vet, the
+// Go tests, growth and the recipes' sources - before it builds, signs or publishes anything: a
+// commit whose checks failed on its push is on main all the same. It compares with the newest
+// release, the build machines last updated to and whose packages the cache holds: a recipe
+// changed since without a new version is the cache's old build in the release. A check that
+// fails, or no release to compare with, stops release:check and the release built on it.
+func TestTheBuilderChecksACommitBeforeItBuildsIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		task             []string
+		goTest, describe string
+		checked          bool
+	}{
+		"release:check":                 {[]string{"release:check"}, "", "echo v20261220.1", true},
+		"release:check, a test failing": {[]string{"release:check"}, "exit 1", "echo v20261220.1", false},
+		"release:check, no release":     {[]string{"release:check"}, "", "exit 128", false},
+		"release:build, a test failing": {[]string{"release:build"}, "exit 1", "echo v20261220.1", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.env = append(w.env, "CONSTRUCT_BUILDER=builder", "CONSTRUCT_PACKAGES_BUCKET=packages", "CONSTRUCT_DIST_BUCKET=dist")
+			w.stub("git", `[ "$1" = describe ] || exit 0
+`+c.describe)
+			// go test records the base it compares with, a call of its own named "base<".
+			w.stub("go", `[ "$1" = test ] || exit 0
+rec=$(printf '%s\x1f' "base<" "$CONSTRUCT_BASE_REF")
+printf '%s\x1e' "$rec" >> "$STANDIN_LOG"
+`+c.goTest)
+			for _, p := range []string{"gofmt", "install", "construct-github-token", "nproc"} {
+				w.stub(p, "")
+			}
+			w.stub("tee", "cat")
+			out, err := w.task(c.task...)
+			if (err == nil) != c.checked {
+				t.Fatalf("task %s: %v, want it to pass %v\n%s", c.task[0], err, c.checked, out)
+			}
+			tested, built := -1, -1
+			for i, r := range w.records() {
+				switch {
+				case r[0] == "base<" && tested < 0:
+					tested = i
+					if r[1] != "v20261220.1" {
+						t.Errorf("go test compared with %q, want the newest release, v20261220.1", r[1])
+					}
+				case r[0] == "aws" || r[0] == "task" || r[0] == "docker" && r[1] == "build" ||
+					r[0] == "go" && len(r) > 3 && strings.HasPrefix(r[3], "sign-"):
+					if built < 0 {
+						built = i
+					}
+				}
+			}
+			switch {
+			case c.checked && (tested < 0 || built < tested):
+				t.Errorf("record %d builds or publishes, %d tests: the tests run first", built, tested)
+			case !c.checked && built >= 0:
+				t.Errorf("%q ran, after the check failed", w.records()[built])
+			}
+		})
+	}
+}
