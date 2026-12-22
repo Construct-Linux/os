@@ -127,6 +127,9 @@ func keyAdd(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 		if pin == "" {
 			return errors.New("key add: the disk opens with the key's PIN and a touch: --pin-file")
 		}
+		if err := securitykey.ValidPIN(pin); err != nil {
+			return fmt.Errorf("key add: %w", err)
+		}
 		err = untilTouched(func(try int) (err error) {
 			fmt.Fprintln(stdout, touchPrompt(try, "touch the key: it will open the disk"))
 			k.Slot, err = securitykey.Enroll(ctx, run, partition, password, dev, pin)

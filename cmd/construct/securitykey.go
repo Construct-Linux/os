@@ -67,10 +67,8 @@ func securityKeysFrom(devices []string, pinFile string, in *bufio.Reader) ([]sec
 	}
 	keys := make([]securityKey, len(devices))
 	for i, d := range devices {
-		// A FIDO2 PIN is 4 to 63 bytes (CTAP 2.1): a shorter one the key itself refuses, after
-		// the touch it asked for.
-		if n := len(pins[i]); n < 4 || n > 63 {
-			return nil, fmt.Errorf("the PIN of %s is %d bytes; a key's PIN is 4 to 63", d, n)
+		if err := securitykey.ValidPIN(pins[i]); err != nil {
+			return nil, fmt.Errorf("%s: %w", d, err)
 		}
 		keys[i] = securityKey{device: d, pin: pins[i]}
 	}

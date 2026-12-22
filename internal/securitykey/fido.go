@@ -108,6 +108,15 @@ func credentialLine(verified []byte) (string, error) {
 	return string(bytes.TrimSpace(id)) + "," + base64.StdEncoding.EncodeToString(point[1:]) + ",es256,+presence", nil
 }
 
+// ValidPIN says why pin cannot be a FIDO2 key's PIN, or nil: 4 to 63 bytes (CTAP 2.1), which the
+// key itself refuses otherwise, after the touch it asked for.
+func ValidPIN(pin string) error {
+	if n := len(pin); n < 4 || n > 63 {
+		return fmt.Errorf("the PIN is %d bytes; a key's PIN is 4 to 63", n)
+	}
+	return nil
+}
+
 // ensurePIN gives the key at device pin when it has none yet - a new key - since the disk opens
 // with the key's PIN and a touch. A key that has one keeps it: a wrong one fails the enrollment,
 // as it would fail at boot.
