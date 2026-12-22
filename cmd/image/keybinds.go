@@ -35,7 +35,7 @@ func (e keyEntry) chords() []string {
 	if e.Key == "Super" {
 		return []string{chordKey([]string{"super"})}
 	}
-	if from, to, ok := strings.Cut(e.Key, " to "); ok && len(from) == 1 && len(to) == 1 {
+	if from, to, _ := strings.Cut(e.Key, " to "); len(from) == 1 && len(to) == 1 {
 		var out []string
 		for c := from[0]; c <= to[0]; c++ {
 			out = append(out, chordKey([]string{"super", string(c)}))

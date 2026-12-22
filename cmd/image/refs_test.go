@@ -53,15 +53,19 @@ func TestRefsOfAWholeRoot(t *testing.T) {
 		"usr/lib/udev/rules.d/50.rules": `KERNEL=="tpm[0-9]*", MODE="0660", GROUP="wheel"` + "\n",
 		// The presets enable a unit, an alias and a template the root has; after the catch-all, a
 		// line no unit answers takes no effect, as systemd's own 90-systemd.preset's lines do here.
-		"usr/lib/systemd/system/getty@.service":             "[Service]\nExecStart=-/bin/sh\n",
-		"usr/lib/systemd/system-preset/10-construct.preset": "enable bt.service\nenable dbus-org.bluez.service\nenable getty@.service\ndisable *\nenable after-the-catch-all.service\n",
+		"usr/lib/systemd/system/getty@.service": "[Service]\nExecStart=-/bin/sh\n",
+		// A unit turned off need not be in the root; a file that is no .preset is not read.
+		"usr/lib/systemd/system-preset/10-construct.preset": "enable bt.service\nenable dbus-org.bluez.service\nenable getty@.service\ndisable gone.service\ndisable *\nenable after-the-catch-all.service\n",
 		"usr/lib/systemd/system-preset/90-systemd.preset":   "enable systemd-homed.service\n",
+		"usr/lib/systemd/system-preset/00-README":           "enable sshd.service\n",
 		"usr/lib/systemd/user/pipewire.socket":              "[Socket]\n",
 		"usr/lib/systemd/user-preset/10-construct.preset":   "# the session's\nenable pipewire.socket\ndisable *\n",
-		// The default locale, compiled as glibc names its directory.
-		"etc/locale.conf":                    "LANG=en_US.UTF-8\nLC_TIME=C.UTF-8\n",
-		"usr/lib/locale/en_US.utf8/LC_CTYPE": "",
-		"usr/lib/locale/C.utf8/LC_CTYPE":     "",
+		// The default locale, compiled as glibc names its directory, with its modifier; glibc's own,
+		// built in; and LANGUAGE, which names no locale but the catalogs' order.
+		"etc/locale.conf":                         "LANG=en_US.UTF-8\nLC_TIME=C.UTF-8\nLC_MONETARY=de_DE.UTF-8@euro\nLC_COLLATE=C\nLANGUAGE=en_US:en\n",
+		"usr/lib/locale/en_US.utf8/LC_CTYPE":      "",
+		"usr/lib/locale/C.utf8/LC_CTYPE":          "",
+		"usr/lib/locale/de_DE.utf8@euro/LC_CTYPE": "",
 	})
 	elfObject(t, root, "usr/bin/bluetoothctl", true, "", "libc.so.6")
 	elfObject(t, root, "usr/lib/libc.so.6", false, "")
