@@ -151,16 +151,27 @@ func TestLimitPrivilegeClearsAnUnneededCapability(t *testing.T) {
 	}
 }
 
-// A package that makes a new program setuid fails the build until someone decides.
+// A package that makes a new program setuid, or gives one file capabilities and no setuid bit,
+// fails the build until someone decides.
 func TestLimitPrivilegeRefusesANewPrivilegedProgram(t *testing.T) {
-	if !asRoot(t) {
-		return
-	}
-	root := privilegedRoot(t)
-	setuidFile(t, root, "usr/bin/newtool")
-	err := limitPrivilege(root)
-	if err == nil || !strings.Contains(err.Error(), "usr/bin/newtool") {
-		t.Fatalf("err = %v, want one naming usr/bin/newtool", err)
+	for name, give := range map[string]func(t *testing.T, root, path string){
+		"setuid": setuidFile,
+		"capable": func(t *testing.T, root, path string) {
+			executable(t, root, path, 0o755)
+			giveCapability(t, root, path)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !asRoot(t) {
+				return
+			}
+			root := privilegedRoot(t)
+			give(t, root, "usr/bin/newtool")
+			err := limitPrivilege(root)
+			if err == nil || !strings.Contains(err.Error(), "usr/bin/newtool") {
+				t.Fatalf("err = %v, want one naming usr/bin/newtool", err)
+			}
+		})
 	}
 }
 
@@ -192,17 +203,25 @@ func TestLimitPrivilegeRefusesARightItsListDoesNotGrant(t *testing.T) {
 	}
 }
 
-// A list that names what the root no longer makes privileged is out of date.
+// A list that names what the root no longer makes setuid, or no longer gives capabilities, is out
+// of date.
 func TestLimitPrivilegeRefusesAStaleEntry(t *testing.T) {
-	if !asRoot(t) {
-		return
-	}
-	root := privilegedRoot(t)
-	if err := os.Chmod(filepath.Join(root, "usr/bin/sudo"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	err := limitPrivilege(root)
-	if err == nil || !strings.Contains(err.Error(), "usr/bin/sudo") {
-		t.Fatalf("err = %v, want one naming usr/bin/sudo", err)
+	for path, take := range map[string]func(p string) error{
+		"usr/bin/sudo":      func(p string) error { return os.Chmod(p, 0o755) },
+		"usr/bin/newuidmap": func(p string) error { return unix.Lremovexattr(p, "security.capability") },
+	} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			if !asRoot(t) {
+				return
+			}
+			root := privilegedRoot(t)
+			if err := take(filepath.Join(root, path)); err != nil {
+				t.Fatal(err)
+			}
+			err := limitPrivilege(root)
+			if err == nil || !strings.Contains(err.Error(), path) {
+				t.Fatalf("err = %v, want one naming %s", err, path)
+			}
+		})
 	}
 }
