@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -133,5 +134,80 @@ func TestChannelLeadsTheDefaultComponent(t *testing.T) {
 	}
 	if got := defaultComponent(t, root); !maps.Equal(got, onStable) {
 		t.Errorf("after a boot, following stable, the default component reads %v", got)
+	}
+}
+
+// laidRoot is a root with the transfers cmd/image lays: the default component and each channel's
+// own, every transfer reading its channel's index.
+func laidRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	for dir, url := range map[string]string{
+		"usr/lib/sysupdate.d":         "https://u.example/testing",
+		"usr/lib/sysupdate.testing.d": "https://u.example/testing",
+		"usr/lib/sysupdate.stable.d":  "https://u.example/stable",
+	} {
+		for _, n := range []string{"10-root-verity.transfer", "20-root.transfer", "90-uki.transfer"} {
+			writeFile(t, filepath.Join(root, dir, n), []byte("[Source]\nType=url-file\nPath="+url+"\n"))
+		}
+	}
+	return root
+}
+
+// The channel file is construct channel's, and only construct channel reads it: what it did not
+// write - a value in quotes, a second assignment, another setting - is refused, by construct
+// channel and by --link before systemd-sysupdated or construct-update.service read the default
+// component, rather than read as one channel or another. Following a channel writes it again.
+func TestAChannelFileConstructChannelDidNotWriteIsRefused(t *testing.T) {
+	for name, body := range map[string]string{
+		"quoted":         "SYSUPDATE_COMPONENT=\"--component=stable\"\n",
+		"single-quoted":  "SYSUPDATE_COMPONENT='--component=stable'\n",
+		"assigned twice": "SYSUPDATE_COMPONENT=--component=stable\nSYSUPDATE_COMPONENT=--component=testing\n",
+		"another":        "SYSUPDATE_COMPONENT=--component=stable\nSYSUPDATE_DEFINITIONS=/var/tmp\n",
+		"none":           "# stable\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := laidRoot(t)
+			writeFile(t, filepath.Join(root, channelFile), []byte(body))
+			if err := channelCmd(nil, io.Discard, root); err == nil {
+				t.Error("construct channel read it")
+			}
+			if err := channelCmd([]string{"--link"}, io.Discard, root); err == nil {
+				t.Errorf("--link read it, and linked the default component to %v", defaultComponent(t, root))
+			}
+			if err := channelCmd([]string{"stable"}, io.Discard, root); err != nil {
+				t.Fatal(err)
+			}
+			if got := defaultComponent(t, root)["20-root.transfer"]; got != "https://u.example/stable" {
+				t.Errorf("following stable again, the default component's root reads %s", got)
+			}
+		})
+	}
+}
+
+// systemd-sysupdated's start and construct-update.service's each link the default component
+// (construct channel --link), and may at the same moment: each makes every link, and neither
+// fails on the other's half-made one.
+func TestLinksMadeAtOnceAreEachMade(t *testing.T) {
+	root := laidRoot(t)
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for range 2 {
+		wg.Go(func() {
+			for range 100 {
+				if err := channelCmd([]string{"--link"}, io.Discard, root); err != nil {
+					errs <- err
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+	if got := defaultComponent(t, root); len(got) != 3 || got["20-root.transfer"] != "https://u.example/testing" {
+		t.Errorf("the default component reads %v", got)
 	}
 }

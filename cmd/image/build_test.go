@@ -173,6 +173,42 @@ func TestTransfersFollowTesting(t *testing.T) {
 	}
 }
 
+// The daily update follows the channel GNOME Software's does: construct-update.service's
+// systemd-sysupdate reads the default component, systemd-sysupdated's host target, which construct
+// channel --link makes the followed channel's before the first of them runs, as it does before
+// systemd-sysupdated starts. A channel the unit picked itself - from an EnvironmentFile, which
+// systemd reads otherwise than construct channel does - could be another one.
+func TestTheDailyUpdateFollowsTheHostTargetsChannel(t *testing.T) {
+	const unit = "../../image/rootfs/usr/lib/systemd/system/construct-update.service"
+	f := readUnitFile(t, unit)
+	if env := f["Service"]["EnvironmentFile"]; len(env) > 0 {
+		t.Errorf("%s reads %q", unit, env)
+	}
+	linked := false
+	for _, key := range []string{"ExecStartPre", "ExecStart"} {
+		for _, line := range f["Service"][key] {
+			cmd := strings.Fields(strings.TrimLeft(line, "-@:+!|"))
+			switch filepath.Base(cmd[0]) {
+			case "construct":
+				linked = linked || slices.Equal(cmd[1:], []string{"channel", "--link"})
+			case "systemd-sysupdate":
+				if !linked {
+					t.Errorf("%s=%s runs before construct channel --link", key, line)
+				}
+				for _, arg := range cmd[1:] {
+					if strings.Contains(arg, "$") || slices.ContainsFunc([]string{"-C", "--component", "--definitions", "--root", "--image"}, func(o string) bool {
+						return arg == o || strings.HasPrefix(arg, o+"=")
+					}) {
+						t.Errorf("%s=%s: %s picks transfers other than the default component's", key, line, arg)
+					}
+				}
+			default:
+				t.Errorf("%s=%s: a program of which this test cannot say which channel it follows", key, line)
+			}
+		}
+	}
+}
+
 // The transfers are this build's alone: a component or a transfer an earlier build wrote and this
 // one does not - a channel since dropped, a stick's definitions since moved - is not laid into the
 // root, where construct channel would offer it and systemd-sysupdate run it.
