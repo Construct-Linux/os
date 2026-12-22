@@ -219,6 +219,25 @@ func TestTheForksWorkflow(t *testing.T) {
 	if len(opened) != 1 || !hasArgs(opened[0], "--head", "fork/thefork", "--base", "main", "--label", "update") {
 		t.Errorf("gh was asked to open %q", opened)
 	}
+	// gh pr create fails on a label the repository lacks, and task labels makes the repository's
+	// from .github/labels.json.
+	var groups []struct{ Labels []struct{ Name string } }
+	if b, err := os.ReadFile("../../.github/labels.json"); err != nil || json.Unmarshal(b, &groups) != nil {
+		t.Fatalf("no .github/labels.json to read: %v", err)
+	}
+	made := map[string]bool{}
+	for _, g := range groups {
+		for _, l := range g.Labels {
+			made[l.Name] = true
+		}
+	}
+	for _, c := range opened {
+		for i := 0; i+1 < len(c); i++ {
+			if c[i] == "--label" && !made[c[i+1]] {
+				t.Errorf("the pull request is labelled %s, which .github/labels.json does not make", c[i+1])
+			}
+		}
+	}
 	if s := git(t, h.checkout, "status", "--porcelain"); s != "" || git(t, h.checkout, "branch", "--show-current") != "main" {
 		t.Errorf("the checkout moved: %q, on %s", s, git(t, h.checkout, "branch", "--show-current"))
 	}
