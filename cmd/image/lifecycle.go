@@ -294,19 +294,35 @@ func (r *report) firstBoot(l *lifeRun) (bool, error) {
 }
 
 // refuseForged is step 3: sticks that are not a release its key signed are refused, and change
-// nothing. It reports whether each forged stick's machine booted.
+// nothing. The first is plugged in at boot, as a stick left in the machine is; the others into the
+// running machine, one after another, as a person plugs one in, and pulled out once refused. Each
+// is image forge's own, not a copy: the machine boots none of them, keeps their partitions out of
+// udisks and mounts their construct-update read-only. It reports whether the machine booted.
 func (r *report) refuseForged(l *lifeRun) (bool, error) {
-	for _, f := range forgeries {
-		s, err := l.stick("v2-" + f.name)
-		if err != nil {
-			return false, err
+	stick := func(forgery string) string { return filepath.Join(l.dir, "v2-"+forgery+".raw") }
+	v, g, err := l.boot(stick(forgeries[0].name))
+	if err != nil {
+		r.add("refuse a stick: "+forgeries[0].name, false, err.Error())
+		return false, nil
+	}
+	for i, f := range forgeries {
+		// The units that ended before this stick was plugged in are the sticks' before it.
+		after, id := 0, "forged-"+f.name
+		if i > 0 {
+			ends, err := g.updateEnds()
+			if err == nil {
+				var abs string
+				if abs, err = filepath.Abs(stick(f.name)); err == nil {
+					err = v.PlugUSB(id, abs)
+				}
+			}
+			if err != nil {
+				r.add("refuse a stick: "+f.name, false, err.Error())
+				continue
+			}
+			after = len(ends)
 		}
-		v, g, err := l.boot(s)
-		if err != nil {
-			r.add("refuse "+f.name, false, err.Error())
-			return false, nil
-		}
-		u := g.waitUpdate(15 * time.Minute)
+		u := g.waitUpdate(15*time.Minute, after)
 		esp, err := g.kernelImages()
 		// Refused by systemd-pull for what the stick forges: a unit that never ran, failed before
 		// it read the stick (its mount), or refused it for something else tried nothing of this.
@@ -317,9 +333,11 @@ func (r *report) refuseForged(l *lifeRun) (bool, error) {
 			detail = u.unit + ": " + why
 		}
 		r.add("refuse a stick: "+f.name, refused, detail+"; ESP: "+oneLine(esp)+errText(err))
-		powerOff(v, g)
-		_ = os.Remove(s)
+		if i > 0 {
+			_ = v.UnplugUSB(id)
+		}
 	}
+	powerOff(v, g)
 	return true, nil
 }
 
@@ -424,7 +442,7 @@ func (r *report) rollback(l *lifeRun) (*qemu.VM, *guest, string, error) {
 		r.add("boot with v3's stick", false, err.Error())
 		return nil, nil, "", nil
 	}
-	u := g.waitUpdate(15 * time.Minute)
+	u := g.waitUpdate(15*time.Minute, 0)
 	r.add("v3's stick updates", u.ok, u.detail())
 	if !u.ended {
 		// Whether the stick's partition was seen and its unit started, and where it stopped.
@@ -617,21 +635,27 @@ func (u updateEnd) refusal(why string) string {
 	return ""
 }
 
-// waitUpdate waits for the construct-update@ unit a plugged stick started to end. It reads the
-// journal: a oneshot that already ended is unloaded, and no longer listed.
-func (g *guest) waitUpdate(d time.Duration) updateEnd {
+// waitUpdate waits for the construct-update@ unit a plugged stick started to end: the next to end
+// at this boot after the first after, which other sticks' units were.
+func (g *guest) waitUpdate(d time.Duration, after int) updateEnd {
 	var end updateEnd
 	until(d, 3*time.Second, func() bool {
-		// Every line of the unit's: systemd-pull, which says why a stick is refused, logs as itself.
-		journal, err := g.run(`journalctl -b --no-pager -o cat -u 'construct-update@*'`, "")
-		ends := updateEnds(journal)
-		if err != nil || len(ends) == 0 {
+		ends, err := g.updateEnds()
+		if err != nil || len(ends) <= after {
 			return false
 		}
-		end = ends[0]
+		end = ends[after]
 		return true
 	})
 	return end
+}
+
+// updateEnds are the construct-update@ units that ended at this boot, in order. It reads the
+// journal - a oneshot that already ended is unloaded, and no longer listed - and every line of the
+// units': systemd-pull, which says why a stick is refused, logs as itself.
+func (g *guest) updateEnds() ([]updateEnd, error) {
+	journal, err := g.run(`journalctl -b --no-pager -o cat -u 'construct-update@*'`, "")
+	return updateEnds(journal), err
 }
 
 // updateEnds are the construct-update@ units that ended in journal, their units' journal as
