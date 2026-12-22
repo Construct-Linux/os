@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Construct-Linux/os/internal/account"
 	"github.com/Construct-Linux/os/internal/qemu"
 )
 
@@ -208,7 +209,7 @@ func themeDev(args []string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	r := &report{dir: dir, user: "live", scale: d.Scale}
+	r := &report{dir: dir, user: &account.Live, scale: d.Scale}
 	time.Sleep(time.Second)
 	l := newLF(r, v, g)
 	if err := g.fixClock(); err != nil {
@@ -254,7 +255,7 @@ func typeDev(args []string) error {
 			return err
 		}
 	}
-	r := &report{dir: dir, user: "live", scale: d.Scale}
+	r := &report{dir: dir, user: &account.Live, scale: d.Scale}
 	r.typeMatrix(v, g, newLF(r, v, g))
 	return r.write(nil)
 }

@@ -14,10 +14,9 @@ import (
 )
 
 // keydProbe is the window image/test's keyd-probe.py opens, and where it writes what it held.
-const (
-	keydProbeTitle = "construct-keyd-probe"
-	keydProbeOut   = "/run/user/1000/construct-test/keyd.txt"
-)
+const keydProbeTitle = "construct-keyd-probe"
+
+var keydProbeOut = liveRuntime + "/construct-test/keyd.txt"
 
 // keyd checks Super with C, V and X do what etc/keyd/default.conf says, through everything a key
 // goes through: QEMU's keyboard, the kernel, keyd's virtual keyboard, Mutter and GTK. A field
@@ -282,7 +281,7 @@ func (r *report) screenReader(g *guest) {
 }
 
 // ttyPaste is where tty-probe.py, in the terminal, writes what reached it.
-const ttyPaste = "/run/user/1000/construct-test/tty-paste.txt"
+var ttyPaste = liveRuntime + "/construct-test/tty-paste.txt"
 
 // terminalPaste checks Super+V pastes the clipboard in the terminal, not the primary selection:
 // keyd sends Shift+Insert, which upstream Ghostty binds to the primary selection on Linux

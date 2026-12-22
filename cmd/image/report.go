@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Construct-Linux/os/internal/account"
 	"github.com/Construct-Linux/os/internal/harness"
 	"github.com/Construct-Linux/os/internal/needle"
 	"github.com/Construct-Linux/os/internal/qemu"
@@ -29,7 +30,7 @@ type report struct {
 	dir string
 	// user is whose session the user-unit check reads: live on the test disk; none on the
 	// lifecycle's installed machine, where GDM waits for the person's password.
-	user    string
+	user    *account.User
 	results []result
 	// scale is how many physical pixels a stage pixel is in its screenshots: 0 is 1.
 	scale int
@@ -181,8 +182,8 @@ func (r *report) system(g *guest) {
 		_ = os.MkdirAll(units, 0o755)
 		_ = os.WriteFile(filepath.Join(units, u+".log"), []byte(log), 0o644)
 	}
-	if r.user != "" {
-		userFailed, err := g.run(`set -o pipefail; systemctl --user -M `+r.user+`@ --failed --no-legend --plain | awk '{print $1}'`, "")
+	if r.user != nil {
+		userFailed, err := g.run(`set -o pipefail; systemctl --user -M `+r.user.Name+`@ --failed --no-legend --plain | awk '{print $1}'`, "")
 		r.add("user units", err == nil && strings.TrimSpace(userFailed) == "", "failed: "+oneLine(userFailed)+errText(err))
 	}
 	r.add("core dumps", dumpsErr == nil && strings.TrimSpace(dumps) == "", oneLine(dumps)+errText(dumpsErr))
@@ -220,9 +221,9 @@ func (r *report) system(g *guest) {
 	_ = os.WriteFile(filepath.Join(r.dir, "initrd.txt"), []byte(initrd), 0o644)
 	// The session's own chain, which the system's stops short of: what the user manager started
 	// for the person, and how long each took.
-	if r.user != "" {
-		session, _ := g.run(`u=`+r.user+`; sudo -u "$u" env XDG_RUNTIME_DIR=/run/user/$(id -u "$u") DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u "$u")/bus sh -c 'systemd-analyze --user time; echo; systemd-analyze --user critical-chain graphical-session.target; echo; systemd-analyze --user blame | head -20' 2>&1`, "")
-		_ = os.WriteFile(filepath.Join(r.dir, "boot.txt"), []byte(boot+"\n== the session ("+r.user+") ==\n"+session), 0o644)
+	if r.user != nil {
+		session, _ := g.run(asUser(r.user.Name, r.user.UID)+`sh -c 'systemd-analyze --user time; echo; systemd-analyze --user critical-chain graphical-session.target; echo; systemd-analyze --user blame | head -20' 2>&1`, "")
+		_ = os.WriteFile(filepath.Join(r.dir, "boot.txt"), []byte(boot+"\n== the session ("+r.user.Name+") ==\n"+session), 0o644)
 	}
 	r.add("boot time", bootErr == nil, oneLine(firstLine(boot))+errText(bootErr))
 	r.shellStartup(g)

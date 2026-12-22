@@ -17,7 +17,7 @@ import sys
 import time
 import traceback
 
-SHOTS = "/run/user/1000/construct-test"
+SHOTS = os.path.join(os.environ["XDG_RUNTIME_DIR"], "construct-test")
 
 raised = []
 

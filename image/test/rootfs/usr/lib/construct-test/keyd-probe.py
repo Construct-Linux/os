@@ -11,7 +11,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 TITLE = "construct-keyd-probe"
-OUT = "/run/user/1000/construct-test/keyd.txt"
+OUT = os.path.join(os.environ["XDG_RUNTIME_DIR"], "construct-test", "keyd.txt")
 SECONDS = 40
 # With "chords" as the argument it writes the chords its window received, one a line -
 # "super+t" - instead of the field's text.

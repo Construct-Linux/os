@@ -72,8 +72,8 @@ const ttyProbe = "/usr/lib/construct-test/tty-probe.py"
 var shortcutTargets = []shortcutTarget{
 	{name: "GTK 4", spawn: "/usr/lib/construct-test/key-probe.py", mark: `"probe": "gtk"`},
 	{name: "Ghostty", app: "com.mitchellh.ghostty.desktop", mark: "construct-tty-ghostty",
-		out:   "/run/user/1000/construct-test/tty-ghostty.txt",
-		spawn: "ghostty -e " + ttyProbe + " /run/user/1000/construct-test/tty-ghostty.txt construct-tty-ghostty"},
+		out:   liveRuntime + "/construct-test/tty-ghostty.txt",
+		spawn: "ghostty -e " + ttyProbe + " " + liveRuntime + "/construct-test/tty-ghostty.txt construct-tty-ghostty"},
 	{name: "Firefox", app: "firefox.desktop", mark: `"probe":"web"`,
 		spawn: "firefox --new-window file:///usr/lib/construct-test/key-probe.html"},
 }
@@ -112,7 +112,7 @@ func (r *report) shortcuts(v *qemu.VM, g *guest) {
 	sends := keydMeta(keyd)
 	bound, _ := g.run(gnomeBindingsScript, "")
 	binds := superBindings(bound)
-	_, _ = g.run(asLive+`mkdir -p /run/user/1000/construct-test; rm -f /run/user/1000/construct-test/tty-*.txt`, "")
+	_, _ = g.run(asLive+`mkdir -p `+liveRuntime+`/construct-test; rm -f `+liveRuntime+`/construct-test/tty-*.txt`, "")
 
 	var cells []shortcutCell
 	launched := map[string]string{}
@@ -474,7 +474,7 @@ func chordKey(keys []string) string {
 
 // gnomeBindingsScript lists every keybinding GSettings holds with Super in it: the shell's,
 // Mutter's, the settings daemon's and each installed extension's, as the live user has them.
-const gnomeBindingsScript = asLive + `sh -c 'for s in org.gnome.desktop.wm.keybindings org.gnome.shell.keybindings org.gnome.mutter.keybindings org.gnome.mutter.wayland.keybindings org.gnome.settings-daemon.plugins.media-keys; do gsettings list-recursively $s; done; for d in /usr/share/gnome-shell/extensions/*/schemas; do for s in $(gsettings --schemadir $d list-schemas); do gsettings --schemadir $d list-recursively $s; done; done' 2>/dev/null | grep -i '<super>'`
+var gnomeBindingsScript = asLive + `sh -c 'for s in org.gnome.desktop.wm.keybindings org.gnome.shell.keybindings org.gnome.mutter.keybindings org.gnome.mutter.wayland.keybindings org.gnome.settings-daemon.plugins.media-keys; do gsettings list-recursively $s; done; for d in /usr/share/gnome-shell/extensions/*/schemas; do for s in $(gsettings --schemadir $d list-schemas); do gsettings --schemadir $d list-recursively $s; done; done' 2>/dev/null | grep -i '<super>'`
 
 var (
 	accelRe = regexp.MustCompile(`'([^']*)'`)

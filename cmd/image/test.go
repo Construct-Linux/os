@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Construct-Linux/os/internal/account"
 	"github.com/Construct-Linux/os/internal/lock"
 	"github.com/Construct-Linux/os/internal/needle"
 	"github.com/Construct-Linux/os/internal/pixels"
@@ -116,7 +117,7 @@ func test(args []string) error {
 	}
 	defer v.Stop()
 
-	r := &report{dir: dir, user: "live", scale: sc.Scale, last: start}
+	r := &report{dir: dir, user: &account.Live, scale: sc.Scale, last: start}
 	r.add("boot", true, "sshd over vsock answered")
 	g.startMemWatch()
 	shellErr := g.waitShell(3 * time.Minute)
@@ -167,7 +168,7 @@ func test(args []string) error {
 		// The live user's login keyring has no password (construct live): a secret is kept and read
 		// back with no prompt. A plaintext keyring reads as locked until something uses it, so the
 		// check does what an app does; a prompt would hang it until the timeout.
-		keyring, _ := g.run(keyringRoundTrip("live", 1000), "")
+		keyring, _ := g.run(keyringRoundTrip(account.Live.Name, account.Live.UID), "")
 		r.add("the login keyring is open", strings.TrimSpace(keyring) == "kept", oneLine(keyring))
 		if *stick {
 			r.secureBoot(g)
@@ -877,8 +878,17 @@ func (r *report) shellViews(v *qemu.VM, g *guest, l *lf) {
 	}
 }
 
+// asUser runs a command as user, uid, in their session: their home, runtime directory and session
+// bus, as their user manager has them.
+func asUser(user string, uid int) string {
+	return fmt.Sprintf("sudo -u %s env HOME=/var/home/%s XDG_RUNTIME_DIR=/run/user/%d DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%d/bus ", user, user, uid, uid)
+}
+
 // asLive runs a command in the live user's session.
-const asLive = `sudo -u live env HOME=/var/home/live XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus `
+var asLive = asUser(account.Live.Name, account.Live.UID)
+
+// liveRuntime is the live user's runtime directory, where image/test's probes write.
+var liveRuntime = "/run/user/" + strconv.Itoa(account.Live.UID)
 
 // plainDesktop is desktop-plain's ground: a neutral grey, no colour of the palette's.
 const plainDesktop = "#808080"
@@ -1091,7 +1101,7 @@ func (r *report) locked(g *guest) {
 // keyringRoundTrip is a shell command that keeps a secret in user's login keyring and reads it
 // back, printing "kept" when both work within a timeout - which a password prompt would outlast.
 func keyringRoundTrip(user string, uid int) string {
-	env := fmt.Sprintf("sudo -u %s env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%d/bus timeout 20 ", user, uid)
+	env := asUser(user, uid) + "timeout 20 "
 	return `echo kept | ` + env + `secret-tool store --label=harness harness probe 2>&1 && ` + env + `secret-tool lookup harness probe 2>&1`
 }
 
@@ -1175,7 +1185,7 @@ func (r *report) installer(v *qemu.VM, g *guest, l *lf, stick bool) {
 	walked, err := g.run(asLive+`WAYLAND_DISPLAY=wayland-0 /usr/lib/construct-test/walk-installer.py 2>&1`, "")
 	r.add("installer's pages", err == nil && strings.Contains(walked, "walked"), lastLine(walked)+errText(err))
 	for _, page := range []string{"installer-installing", "installer-done"} {
-		r.guestFile("/run/user/1000/construct-test/"+page+".png", page+".png", g)
+		r.guestFile(liveRuntime+"/construct-test/"+page+".png", page+".png", g)
 	}
 	if stick && n == 1 {
 		// Centred in the work area as mutter places a window once the bars are there: it maps at

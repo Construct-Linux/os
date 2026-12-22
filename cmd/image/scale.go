@@ -52,7 +52,7 @@ const liveActive = `s=$(loginctl list-sessions --no-legend | awk '$3 == "live" &
 	`{ [ "$(loginctl show-session "$s" -p Active --value)" = yes ] || { echo "the live session is not the seat's active one:"; loginctl list-sessions --no-legend; false; }; } && `
 
 // gdctlMonitor is the shell command that puts the first monitor's connector in $c.
-const gdctlMonitor = `c=$(` + asLive + `gdctl show | grep -o 'Monitor [^ ]*' | head -1 | cut -d' ' -f2) && `
+var gdctlMonitor = `c=$(` + asLive + `gdctl show | grep -o 'Monitor [^ ]*' | head -1 | cut -d' ' -f2) && `
 
 // setSessionScale sets the session's monitor to scale through mutter's own D-Bus API, as Settings'
 // Displays panel does, and waits until the shell's stage is the logical size it makes of the
