@@ -98,6 +98,15 @@ func TestRefsFindWhatIsMissing(t *testing.T) {
 		// the line, and the service stays off.
 		"usr/lib/systemd/system-preset/10-construct.preset": "enable tailscaled.service\ndisable *\n",
 		"usr/lib/systemd/user-preset/10-construct.preset":   "enable wireplumber.service\ndisable *\n",
+		// a package's preset read before 10-construct.preset: its first match decides, and sshd
+		// runs though the image's file says nothing does that it does not list.
+		"usr/lib/systemd/system/sshd.service":             "[Service]\nExecStart=/bin/sh\n",
+		"usr/lib/systemd/system-preset/00-package.preset": "enable sshd.service\n",
+		// keyd reads every file in etc/keyd, and each binds what a keyboard it matches does: one
+		// beside default.conf binds a Super chord the table does not list.
+		"usr/share/construct/keys.json": `{"everywhere": [{"key": "c", "sends": "<Control>Insert"}]}`,
+		"etc/keyd/default.conf":         "[ids]\n*\n[meta]\nc = C-insert\n",
+		"etc/keyd/other.conf":           "[ids]\n*\n[meta]\nc = C-insert\nq = C-q\n",
 		// a default locale whose glibc-locale-* the root does not install: glibc falls back to C,
 		// and the desktop speaks English whatever its catalogs.
 		"etc/locale.conf":                    "LANG=fr_FR.UTF-8\n",
@@ -122,6 +131,8 @@ func TestRefsFindWhatIsMissing(t *testing.T) {
 		"usr/bin/geoclue-agent: libgeoclue-2.so.0",
 		"usr/lib/systemd/system-preset/10-construct.preset: enables tailscaled.service, which is not in the root",
 		"usr/lib/systemd/user-preset/10-construct.preset: enables wireplumber.service, which is not in the root",
+		"usr/lib/systemd/system-preset/00-package.preset: enable sshd.service, read before 10-construct.preset",
+		"etc/keyd/other.conf: [meta] q sends",
 		"etc/locale.conf: LANG=fr_FR.UTF-8 is no locale the root has",
 	} {
 		if !strings.Contains(got, want) {
