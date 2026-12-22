@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -309,22 +310,25 @@ func TestEvalReadsTheShellsAnswer(t *testing.T) {
 
 // until asks again every tick until its condition holds, gives up once d has passed - asking a
 // last time then, so a condition that came true in the last tick is not missed - and with a d of
-// 0 asks once, without a tick.
+// 0 asks once, without a tick. The clock is synctest's: a busy host stretches a real tick, and
+// fewer asks fit in d.
 func TestUntil(t *testing.T) {
-	asked := 0
-	if !until(time.Second, time.Millisecond, func() bool { asked++; return asked == 3 }) || asked != 3 {
-		t.Errorf("a condition true at the third ask: asked %d times", asked)
-	}
-	asked = 0
-	start := time.Now()
-	if until(50*time.Millisecond, 10*time.Millisecond, func() bool { asked++; return false }) {
-		t.Error("a condition never true held")
-	}
-	if took := time.Since(start); took < 50*time.Millisecond || asked < 5 {
-		t.Errorf("gave up after %v and %d asks, before its 50 ms", took, asked)
-	}
-	asked = 0
-	if until(0, time.Hour, func() bool { asked++; return false }) || asked != 1 {
-		t.Errorf("a d of 0 asked %d times", asked)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		asked := 0
+		if !until(time.Second, time.Millisecond, func() bool { asked++; return asked == 3 }) || asked != 3 {
+			t.Errorf("a condition true at the third ask: asked %d times", asked)
+		}
+		asked = 0
+		start := time.Now()
+		if until(50*time.Millisecond, 10*time.Millisecond, func() bool { asked++; return false }) {
+			t.Error("a condition never true held")
+		}
+		if took := time.Since(start); took != 50*time.Millisecond || asked != 6 {
+			t.Errorf("gave up after %v and %d asks, want 50 ms and 6: one a tick and one at its end", took, asked)
+		}
+		asked = 0
+		if until(0, time.Hour, func() bool { asked++; return false }) || asked != 1 {
+			t.Errorf("a d of 0 asked %d times", asked)
+		}
+	})
 }
