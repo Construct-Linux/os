@@ -218,6 +218,12 @@ func TestSpecValidate(t *testing.T) {
 	if err := tSpec(true, nil, nil).Validate(true); err != nil {
 		t.Errorf("a whole needle: %v", err)
 	}
+	// A rule is held to the shape of THEMING.md's ids, which are the brand repository's.
+	shaped := tSpec(false, nil, nil)
+	shaped.Rules = []string{"S99", "TY0"}
+	if err := shaped.Validate(false); err != nil {
+		t.Errorf("rules of an id's shape: %v", err)
+	}
 	bad := tSpec(true, nil, nil)
 	bad.Group, bad.About, bad.Rules, bad.Scheme, bad.Screen = "misc", "", []string{"E2", "lf"}, "auto", Screen{}
 	bad.Approved.New = true

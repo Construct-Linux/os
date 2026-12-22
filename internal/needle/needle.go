@@ -177,10 +177,12 @@ const (
 
 var Groups = []string{GroupShell, GroupDesktop, GroupGTK, GroupApp, GroupSettings, GroupType, GroupInstaller}
 
-// themingRule is a THEMING.md rule's id: a rule a view names must be one there is.
+// themingRule is the shape of a THEMING.md rule's id. THEMING.md is the brand repository's, so a
+// rule a view names is held to the shape, not to the rules THEMING.md has.
 var themingRule = regexp.MustCompile(`^(C|P|S|E|F|R|SP|T|TY|X|W)[0-9]+$`)
 
-// Validate says what a spec lacks; a needle must also say how it was approved.
+// Validate says what a spec lacks, a rule by its id's shape alone; a needle must also say how it
+// was approved.
 func (s Spec) Validate(needle bool) error {
 	var bad []string
 	if !slices.Contains(Groups, s.Group) {

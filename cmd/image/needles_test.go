@@ -48,7 +48,7 @@ func writeSpec(t *testing.T, p string, s needle.Spec) {
 	}
 }
 
-// Every view the harness shoots says what it validates, by rules THEMING.md has.
+// Every view the harness shoots says what it validates, by rules of THEMING.md's ids' shape.
 func TestViewMetas(t *testing.T) {
 	var metas []viewMeta
 	for _, s := range shellViews {
