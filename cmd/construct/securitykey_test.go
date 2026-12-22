@@ -73,6 +73,24 @@ func TestSecurityKeysPINsAfterThePassword(t *testing.T) {
 	}
 }
 
+// At a terminal, with the PINs on standard input (--key-pin-file -) and no --hostname, install
+// reads each key's PIN, a line, and asks the computer's name from the line after them: the PINs
+// are not read to the end of the input.
+func TestPINsOnStandardInputLeaveTheHostnameToBeAsked(t *testing.T) {
+	in := bufio.NewReader(strings.NewReader("482913\nmy-laptop\n"))
+	keys, err := securityKeysFrom([]string{"/dev/hidraw4"}, "-", in)
+	if err != nil || len(keys) != 1 || keys[0].pin != "482913" {
+		t.Fatalf("%+v %v", keys, err)
+	}
+	if name, err := askHostname(in, io.Discard); err != nil || name != "my-laptop" {
+		t.Errorf("the computer's name is %q, %v", name, err)
+	}
+	// Input that ends before every key has its PIN is refused, as a file of too few PINs is.
+	if _, err := securityKeysFrom([]string{"/dev/hidraw4", "/dev/hidraw5"}, "-", bufio.NewReader(strings.NewReader("482913\n"))); err == nil {
+		t.Error("two keys took one PIN")
+	}
+}
+
 // A missed touch is asked for again, up to touchTries times; any other failure, or a touch, ends
 // the asking.
 func TestUntilTouched(t *testing.T) {
