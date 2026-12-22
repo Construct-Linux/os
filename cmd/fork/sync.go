@@ -26,33 +26,35 @@ func syncCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return syncFork(ctx, w, name, *ours, out)
+	_, err = syncFork(ctx, w, name, *ours, out)
+	return err
 }
 
 const oursUsage = "merge upstream's head keeping the fork's tree, when the report shows upstream released what the fork already has"
 
-func syncFork(ctx context.Context, w where, name string, ours bool, out io.Writer) error {
+// syncFork is sync of the fork name, and the report it wrote: nil when it stopped before one.
+func syncFork(ctx context.Context, w where, name string, ours bool, out io.Writer) (*report, error) {
 	pin, err := forks.Find(w.recipes, name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	r := repo{filepath.Join(w.forks, pin.Name)}
 	if err := r.onBranch(ctx, pin.Branch); err != nil {
-		return err
+		return nil, err
 	}
 	moved, err := r.atPin(ctx, pin.Commit)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if moved {
 		fmt.Fprintf(out, "%s: %s fast-forwarded to the recipe's %s\n", pin.Name, pin.Branch, short(pin.Commit))
 	}
 	if _, err := r.git(ctx, "fetch", "-q", "--tags", "upstream"); err != nil {
-		return err
+		return nil, err
 	}
 	rep, err := analyse(ctx, r, pin)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	dir := filepath.Join(w.out, pin.Name)
 	up := "upstream/" + rep.UpstreamBranch
@@ -62,7 +64,7 @@ func syncFork(ctx context.Context, w where, name string, ours bool, out io.Write
 	case ours:
 		msg := fmt.Sprintf("Merge upstream %s into %s, keeping the fork's tree\n\nUpstream released what the fork already carries commit by commit; nothing to take.\n", rep.UpstreamBranch, pin.Branch)
 		if _, err := r.git(ctx, "merge", "-s", "ours", "--no-ff", "-m", msg, up); err != nil {
-			return err
+			return nil, err
 		}
 		rep.Result = "recorded"
 		rep.MergeCommit, _ = r.git(ctx, "rev-parse", "HEAD")
@@ -70,28 +72,28 @@ func syncFork(ctx context.Context, w where, name string, ours bool, out io.Write
 		_, mergeErr := r.git(ctx, "merge", "--no-ff", "--no-commit", up)
 		unmerged, err := r.lines(ctx, "diff", "--name-only", "--diff-filter=U")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if mergeErr != nil && len(unmerged) == 0 {
-			return mergeErr
+			return nil, mergeErr
 		}
 		rep.Merged, _ = r.lines(ctx, "diff", "--cached", "--name-only", "--diff-filter=AMDR")
 		if len(unmerged) > 0 {
 			rep.Result = "conflicts"
 			rep.Conflicts, err = conflicts(ctx, r, unmerged)
 			if err != nil {
-				return err
+				return nil, err
 			}
 		} else {
 			rep.Result = "merged"
 			if _, err := r.git(ctx, "commit", "-q", "-m", rep.mergeMessage(pin.Branch)); err != nil {
-				return err
+				return nil, err
 			}
 			rep.MergeCommit, _ = r.git(ctx, "rev-parse", "HEAD")
 		}
 	}
 	if err := rep.write(dir); err != nil {
-		return err
+		return nil, err
 	}
 	fmt.Fprintf(out, "%s: %s", pin.Name, rep.Result)
 	switch rep.Result {
@@ -102,9 +104,9 @@ func syncFork(ctx context.Context, w where, name string, ours bool, out io.Write
 	}
 	fmt.Fprintf(out, "; %s\n", filepath.Join(dir, "report.md"))
 	if rep.Result == "conflicts" {
-		return fmt.Errorf("the merge is left in progress for a person (the fork-merge skill, task fork:resolve -- %s)", name)
+		return rep, fmt.Errorf("the merge is left in progress for a person (the fork-merge skill, task fork:resolve -- %s)", name)
 	}
-	return nil
+	return rep, nil
 }
 
 // analyse is the report before the merge: both sides' commits since the base and how they meet.

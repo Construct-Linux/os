@@ -78,14 +78,8 @@ func (s sources) forksCheck(recipes string) check {
 // forkFinding is f's issue, or nil when its pin lacks nothing of upstream's. A Construct-Linux
 // repository GitHub knows no parent of (the brand) is the project's own, with no upstream to lag.
 func (s sources) forkFinding(ctx context.Context, f forks.Pin) (*finding, error) {
-	var repo struct {
-		Parent *struct {
-			FullName      string `json:"full_name"`
-			DefaultBranch string `json:"default_branch"`
-		} `json:"parent"`
-	}
-	ours := "/repos/Construct-Linux/" + f.Name
-	if err := s.gh.Do(ctx, http.MethodGet, ours, nil, &repo); err != nil {
+	repo, err := s.gh.Repo(ctx, "Construct-Linux/"+f.Name)
+	if err != nil {
 		return nil, err
 	}
 	if repo.Parent == nil {
@@ -94,7 +88,8 @@ func (s sources) forkFinding(ctx context.Context, f forks.Pin) (*finding, error)
 	owner, _, _ := strings.Cut(repo.Parent.FullName, "/")
 	// Without a page parameter the compare lists up to 250 commits; ahead_by counts them all.
 	var c compared
-	if err := s.gh.Do(ctx, http.MethodGet, ours+"/compare/"+f.Commit+"..."+owner+":"+repo.Parent.DefaultBranch, nil, &c); err != nil {
+	compare := "/repos/Construct-Linux/" + f.Name + "/compare/" + f.Commit + "..." + owner + ":" + repo.Parent.DefaultBranch
+	if err := s.gh.Do(ctx, http.MethodGet, compare, nil, &c); err != nil {
 		return nil, err
 	}
 	if c.AheadBy == 0 {

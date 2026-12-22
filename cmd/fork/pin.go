@@ -40,7 +40,7 @@ func updateCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := syncFork(ctx, w, name, *ours, out); err != nil {
+	if _, err := syncFork(ctx, w, name, *ours, out); err != nil {
 		return err
 	}
 	if err := checkFork(ctx, w, name, out); err != nil {

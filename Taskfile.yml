@@ -458,8 +458,14 @@ tasks:
   # The forks the recipes build from (the theme, the icons, the cursor, the extensions) follow
   # their upstream through cmd/fork: sync merges, check verifies the tree, pin moves the recipe.
   # The checkouts sit beside this repository, one per Construct-Linux repository, with upstream
-  # as their upstream remote. What needs judgement - a conflict, the recipe's comment, what to
-  # keep of the fork's own fixes - is the fork-merge skill's (.claude/skills/fork-merge).
+  # as their upstream remote (fork:clone makes them). What needs judgement - a conflict, the
+  # recipe's comment, what to keep of the fork's own fixes - is the fork-merge skill's
+  # (.claude/skills/fork-merge).
+
+  fork:clone:
+    desc: "Clone a fork beside this repository on its recipe's branch, with upstream as its upstream remote - the repository GitHub says it was forked from: task fork:clone -- gnome-shell-extension-vitals, or every fork without a recipe. A checkout already there is kept and its upstream set. GITHUB_TOKEN, when set, is GitHub's API's."
+    cmds:
+      - go run ./cmd/fork clone {{.CLI_ARGS}}
 
   fork:sync:
     desc: "Fetch a fork's upstream and merge its default branch into the fork's branch: task fork:sync -- gnome-shell-extension-vitals. Committed when clean; left in progress with _output/fork/<fork>/report.md, and failing, when not. -- <recipe> -ours records upstream's head keeping the fork's tree."
@@ -485,6 +491,16 @@ tasks:
     desc: "sync, check and pin one fork in a row: task fork:update -- gnome-shell-extension-vitals, with -ours for the sync. Stops at a conflict, leaving the report for task fork:resolve."
     cmds:
       - go run ./cmd/fork update {{.CLI_ARGS}}
+
+  fork:merge:
+    desc: "Sync every fork cloned beside this repository and check each clean merge, as the forks workflow does weekly: what each came to in _output/fork/merge.json, and summary.md with each fork's report. A conflict is left in progress for task fork:resolve."
+    cmds:
+      - go run ./cmd/fork merge {{.CLI_ARGS}}
+
+  fork:propose:
+    desc: "Push each merge task fork:merge made cleanly to its fork's upstream-merge branch, and open a pull request here of its recipe's pin, on fork/<fork> from origin's main: the forks workflow's last step, with FORKS_TOKEN. git and gh push and open as whoever they are logged in as."
+    cmds:
+      - go run ./cmd/fork propose {{.CLI_ARGS}}
 
   fork:resolve:
     desc: "Hand a fork's merge report to Claude Code with the fork-merge skill, to resolve the conflicts and write the recipe's comment: task fork:resolve -- gnome-shell-extension-vitals. Needs claude on PATH; it commits in the fork's checkout and pushes nothing."

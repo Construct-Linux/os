@@ -7,6 +7,12 @@
 //	                              XML parse, metadata declares GNOME Shell 51 alone, the recipe's patches apply (cmd/fork/check.go)
 //	fork pin   <recipe>           the recipe pins the fork's head, at upstream's version or a new epoch (cmd/fork/pin.go)
 //	fork update <recipe> [-ours]  sync, check and pin, stopping at the first that fails
+//	fork clone [<recipe>]         the fork's checkout on its branch, with upstream as GitHub names its parent; every fork's
+//	                              without a recipe (cmd/fork/clone.go)
+//	fork merge                    sync every fork cloned here and check the clean merges: what each came to in
+//	                              _output/fork/merge.json and summary.md (cmd/fork/merge.go)
+//	fork propose                  each clean merge pushed to its fork's upstream-merge, and its pin to this repository's
+//	                              fork/<repository> as a pull request (cmd/fork/propose.go): the forks workflow's
 //	fork list                     every fork the recipes build from: recipe, repository, branch, commit, a line each
 //	fork brand <recipe>           the fork's copies of brand's files (the palette), at the brand commit the image pins
 //	                              (cmd/fork/brand.go); check fails a copy or a brand.ref other than that commit's
@@ -17,7 +23,8 @@
 // upstream's commits since the fork's base, the fork's own with the ones upstream now carries
 // identically or touches the same files as, and the conflicts. The report is what a person or an
 // agent resolves from; check is what says the resolution holds; pin is what moves the image.
-// Nothing here pushes: the recipe builds from GitHub, so the branch is pushed by a person first.
+// Nothing here pushes but propose, the forks workflow's: the recipe builds from GitHub, so the
+// branch is pushed by a person first.
 package main
 
 import (
@@ -39,6 +46,9 @@ const usage = `usage:
   fork check <recipe> [-recipes dir] [-forks dir]
   fork pin   <recipe> [-recipes dir] [-forks dir] [-out dir]
   fork update <recipe> [-ours] [-recipes dir] [-forks dir] [-out dir]
+  fork clone [<recipe>] [-recipes dir] [-forks dir]
+  fork merge [-recipes dir] [-forks dir] [-out dir]
+  fork propose [-recipes dir] [-forks dir] [-out dir]
   fork list  [-recipes dir]
   fork brand <recipe> [-recipes dir] [-forks dir]`
 
@@ -70,6 +80,12 @@ func main() {
 		err = pinCmd(ctx, os.Args[2:], os.Stdout)
 	case "update":
 		err = updateCmd(ctx, os.Args[2:], os.Stdout)
+	case "clone":
+		err = cloneCmd(ctx, os.Args[2:], os.Stdout)
+	case "merge":
+		err = mergeCmd(ctx, os.Args[2:], os.Stdout)
+	case "propose":
+		err = proposeCmd(ctx, os.Args[2:], os.Stdout)
 	case "list":
 		err = listCmd(os.Args[2:], os.Stdout)
 	case "brand":

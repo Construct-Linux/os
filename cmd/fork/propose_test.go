@@ -1,0 +1,237 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Construct-Linux/os/internal/forks"
+	"github.com/Construct-Linux/os/internal/github"
+)
+
+// A hub is the forks workflow's world, setup's made into GitHub's and a runner's. GitHub's side:
+// the fork and this repository as bare repositories, the fork's upstream, an API that says which
+// was forked from which, and a gh that records what it is asked. The runner's: this repository's
+// checkout, its recipes the fork's and the brand's, and an empty directory to clone the forks in.
+type hub struct {
+	world
+	api *github.Client
+	// checkout is this repository's, and origin its repository on GitHub; forkOrigin is the fork's.
+	checkout, origin, forkOrigin string
+	ghCalls                      string
+}
+
+func newHub(t *testing.T) hub {
+	t.Helper()
+	w := setup(t)
+	root := filepath.Dir(w.forks)
+	h := hub{world: w, checkout: filepath.Join(root, "os"), origin: filepath.Join(root, "github", "os.git"),
+		forkOrigin: filepath.Join(root, "github", "thefork.git"), ghCalls: filepath.Join(root, "gh-calls")}
+	git(t, root, "clone", "-q", "--bare", w.fork, h.forkOrigin)
+	if err := os.RemoveAll(w.fork); err != nil {
+		t.Fatal(err)
+	}
+	git(t, root, "init", "-q", "--bare", h.origin)
+	git(t, root, "clone", "-q", h.origin, h.checkout)
+	recipe, err := os.ReadFile(filepath.Join(w.recipes, "thefork.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.recipes = filepath.Join(h.checkout, "recipes")
+	if err := os.Mkdir(h.recipes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, h.recipes, "thefork.yaml", string(recipe))
+	write(t, h.recipes, "construct-brand.yaml", "package:\n  name: construct-brand\n  version: \"1\"\n\npipeline:\n  - uses: git-checkout\n    with:\n"+
+		"      repository: https://github.com/Construct-Linux/brand\n      branch: main\n      expected-commit: 32b719201ebc44bf6971c0b875d920cec041bd80\n")
+	git(t, h.checkout, "add", "-A")
+	git(t, h.checkout, "commit", "-q", "-m", "the recipes")
+	git(t, h.checkout, "push", "-q", "origin", "main")
+
+	api := map[string]any{
+		"/repos/Construct-Linux/thefork": github.Repo{FullName: "Construct-Linux/thefork", CloneURL: h.forkOrigin,
+			Parent: &github.Repo{FullName: "upstream/thefork", DefaultBranch: "main", CloneURL: w.upstream}},
+		"/repos/Construct-Linux/brand": github.Repo{FullName: "Construct-Linux/brand", CloneURL: filepath.Join(root, "github", "brand.git")},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if v, ok := api[r.URL.Path]; ok {
+			_ = json.NewEncoder(rw).Encode(v)
+			return
+		}
+		http.NotFound(rw, r)
+	}))
+	t.Cleanup(srv.Close)
+	h.api = &github.Client{Base: srv.URL, HTTP: srv.Client()}
+
+	// gh records each call, its arguments apart by \x1f, and opens a pull request at once.
+	bin := filepath.Join(root, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, bin, "gh", "#!/bin/sh\n{ for a in \"$@\"; do printf '%s\\037' \"$a\"; done; printf '\\036'; } >> "+h.ghCalls+"\n"+
+		"[ \"$1 $2\" = \"pr create\" ] && echo https://github.com/Construct-Linux/os/pull/1\nexit 0\n")
+	if err := os.Chmod(filepath.Join(bin, "gh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// Nothing a test pushes reaches GitHub.
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "url."+filepath.Join(root, "nowhere")+".pushInsteadOf")
+	t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/")
+	return h
+}
+
+func (h hub) args() []string {
+	return []string{"-recipes", h.recipes, "-forks", h.forks, "-out", h.out}
+}
+
+// gh is what gh was asked, a call each.
+func (h hub) gh(t *testing.T) [][]string {
+	t.Helper()
+	b, err := os.ReadFile(h.ghCalls)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	var calls [][]string
+	for _, c := range strings.Split(string(b), "\x1e") {
+		if c != "" {
+			calls = append(calls, strings.Split(strings.TrimSuffix(c, "\x1f"), "\x1f"))
+		}
+	}
+	return calls
+}
+
+// results are what the last merge came to.
+func (h hub) results(t *testing.T) []outcome {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(h.out, outcomes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rs []outcome
+	if err := json.Unmarshal(b, &rs); err != nil {
+		t.Fatal(err)
+	}
+	return rs
+}
+
+// clone, as the workflow runs it for every fork.
+func (h hub) clone(t *testing.T) string {
+	t.Helper()
+	pins, err := forks.Read(h.recipes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := cloneForks(t.Context(), h.api, h.forks, pins, false, &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	return out.String()
+}
+
+// The forks workflow, step by step: clone puts the fork beside this repository on its branch,
+// with upstream as GitHub names its parent, and leaves out the brand, which is no fork; merge
+// merges upstream's new commit and checks it; propose pushes the merge to the fork's
+// upstream-merge and opens a pull request of its pin, from main, leaving the checkout as it was.
+func TestTheForksWorkflow(t *testing.T) {
+	h := newHub(t)
+	ctx := t.Context()
+	if said := h.clone(t); !strings.Contains(said, "brand: no upstream") {
+		t.Errorf("clone said:\n%s", said)
+	}
+	if got := git(t, h.fork, "remote", "get-url", "upstream"); got != h.upstream {
+		t.Errorf("upstream is %s, want GitHub's parent %s", got, h.upstream)
+	}
+	if b := git(t, h.fork, "branch", "--show-current"); b != "gnome-51" {
+		t.Errorf("cloned on %s", b)
+	}
+	if _, err := os.Stat(filepath.Join(h.forks, "brand")); !os.IsNotExist(err) {
+		t.Errorf("the brand was cloned: %v", err)
+	}
+	// Again, over a checkout already there: kept, its upstream GitHub's parent.
+	git(t, h.fork, "remote", "set-url", "upstream", "elsewhere")
+	h.clone(t)
+	if got := git(t, h.fork, "remote", "get-url", "upstream"); got != h.upstream {
+		t.Errorf("upstream is %s after a second clone", got)
+	}
+
+	write(t, h.upstream, "c.txt", "c\n")
+	git(t, h.upstream, "add", "c.txt")
+	git(t, h.upstream, "commit", "-q", "-m", "c: add")
+	var out bytes.Buffer
+	if err := mergeCmd(ctx, h.args(), &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	head := git(t, h.fork, "rev-parse", "HEAD")
+	want := outcome{Recipe: "thefork", Fork: "thefork", Branch: "gnome-51", Result: "merged", Commit: head}
+	if rs := h.results(t); len(rs) != 1 || rs[0] != want {
+		t.Fatalf("merge came to %+v, want %+v\n%s", rs, want, out.String())
+	}
+	if summary, _ := os.ReadFile(filepath.Join(h.out, "summary.md")); !strings.Contains(string(summary), "## thefork: merged") || !strings.Contains(string(summary), "# thefork: merged") {
+		t.Errorf("summary.md:\n%s", summary)
+	}
+
+	out.Reset()
+	if err := proposeCmd(ctx, h.args(), &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if got := git(t, h.forkOrigin, "rev-parse", "upstream-merge"); got != head {
+		t.Errorf("upstream-merge is %s, want the merge %s", got, head)
+	}
+	if pin := git(t, h.origin, "show", "fork/thefork:recipes/thefork.yaml"); !strings.Contains(pin, "expected-commit: "+head) {
+		t.Errorf("fork/thefork pins:\n%s", pin)
+	}
+	if parent, main := git(t, h.origin, "rev-parse", "fork/thefork^"), git(t, h.origin, "rev-parse", "main"); parent != main {
+		t.Errorf("fork/thefork is on %s, not main's %s", parent, main)
+	}
+	calls := h.gh(t)
+	if len(calls) != 1 || strings.Join(calls[0][:2], " ") != "pr create" || !hasArgs(calls[0], "--head", "fork/thefork", "--base", "main", "--label", "update") {
+		t.Errorf("gh was asked %q", calls)
+	}
+	if s := git(t, h.checkout, "status", "--porcelain"); s != "" || git(t, h.checkout, "branch", "--show-current") != "main" {
+		t.Errorf("the checkout moved: %q, on %s", s, git(t, h.checkout, "branch", "--show-current"))
+	}
+	if wts := git(t, h.checkout, "worktree", "list"); strings.Count(wts, "\n") != 0 {
+		t.Errorf("worktrees left:\n%s", wts)
+	}
+}
+
+// A merge that conflicts is left in its checkout for a person, and proposed by no one.
+func TestAConflictIsNotProposed(t *testing.T) {
+	h := newHub(t)
+	h.clone(t)
+	write(t, h.upstream, "a.txt", "one, upstream's way\ntwo\nthree\n")
+	git(t, h.upstream, "commit", "-q", "-a", "-m", "a: fix the first line")
+	var out bytes.Buffer
+	if err := mergeCmd(t.Context(), h.args(), &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if rs := h.results(t); len(rs) != 1 || rs[0].Result != "conflicts" || rs[0].Commit != "" {
+		t.Fatalf("merge came to %+v", rs)
+	}
+	if err := proposeCmd(t.Context(), h.args(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := git2(h.forkOrigin, "rev-parse", "-q", "--verify", "upstream-merge"); b != "" || len(h.gh(t)) != 0 {
+		t.Errorf("a conflict was proposed: upstream-merge %q, gh %q", b, h.gh(t))
+	}
+}
+
+// hasArgs says whether call holds each flag followed by its value.
+func hasArgs(call []string, pairs ...string) bool {
+	for i := 0; i < len(pairs); i += 2 {
+		found := false
+		for j := 0; j+1 < len(call); j++ {
+			found = found || (call[j] == pairs[i] && call[j+1] == pairs[i+1])
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}

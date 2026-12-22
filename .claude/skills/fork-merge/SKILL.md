@@ -11,8 +11,8 @@ the recipe names (`gnome-51`). `cmd/fork` does what needs no judgement: `sync` m
 conflict, deciding what of upstream's the desktop should not take, and saying why in words.
 
 The checkouts sit beside this repository, one per repository name (`../Vitals`), with `upstream`
-as a remote. Nothing here pushes: the recipe clones the fork from GitHub, so the person pushes
-`gnome-51` before `task build` can run.
+as a remote; `task fork:clone -- <recipe>` makes one that is missing. Nothing here pushes: the
+recipe clones the fork from GitHub, so the person pushes `gnome-51` before `task build` can run.
 
 ## Steps
 

@@ -77,3 +77,20 @@ func (c *Client) Do(ctx context.Context, method, path string, in, out any) error
 	}
 	return nil
 }
+
+// Repo is a repository as GitHub describes it.
+type Repo struct {
+	FullName      string `json:"full_name"`
+	DefaultBranch string `json:"default_branch"`
+	CloneURL      string `json:"clone_url"`
+	// Parent is the repository this one was forked from: a fork's upstream, whose default
+	// branch the fork follows. nil for a repository that is no fork, the project's own.
+	Parent *Repo `json:"parent"`
+}
+
+// Repo is the repository owner/name.
+func (c *Client) Repo(ctx context.Context, fullName string) (Repo, error) {
+	var r Repo
+	err := c.Do(ctx, http.MethodGet, "/repos/"+fullName, nil, &r)
+	return r, err
+}
