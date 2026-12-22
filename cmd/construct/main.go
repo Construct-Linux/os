@@ -173,7 +173,7 @@ func installCmd(ctx context.Context, args []string, in io.Reader, out io.Writer)
 	passwordFile := fl.String("password-file", "", "a file holding their password, - for standard input (default: asked)")
 	locale := fl.String("locale", "", "their language, a locale: es_AR.UTF-8 (default: $LANG)")
 	keyboard := fl.String("keyboard", "", "their keyboard layout, as GNOME's input sources write it: es, us+intl (default: /etc/vconsole.conf's)")
-	hostname := fl.String("hostname", "", "the computer's name, one label: ada-x9 (default: asked; with --yes, "+defaultHostname+")")
+	hostname := fl.String("hostname", "", "the computer's name, one label: ada-x9 (default: asked; with --yes, "+update.DefaultHostname+")")
 	var keyDevices stringList
 	fl.Var(&keyDevices, "security-key", "a FIDO2 key's hidraw node that opens the disk too, with its PIN and a touch; twice for a backup key")
 	keyPINFile := fl.String("key-pin-file", "", "the security keys' PINs, one a line in --security-key's order: a file, or - for the lines after the password on standard input (pkexec passes no other descriptor)")

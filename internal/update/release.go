@@ -29,6 +29,11 @@ const ImageID = "construct"
 // construct-update@ for, to update the machine the stick is plugged into.
 const StickPartition = "construct-update"
 
+// DefaultHostname is the name a machine has until its person gives it one: os-release's
+// DEFAULT_HOSTNAME, which systemd falls back to without /etc/hostname, and what construct install
+// offers.
+const DefaultHostname = "construct"
+
 // What a release holds besides its files: their digests, as sha256sum(1) writes them, and a
 // detached OpenPGP signature of that list (gpg --detach-sign) by the key the machine's root trusts.
 const (

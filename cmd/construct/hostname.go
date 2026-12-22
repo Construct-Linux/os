@@ -6,11 +6,9 @@ import (
 	"io"
 	"regexp"
 	"strings"
-)
 
-// defaultHostname is the name a machine has until its person gives it one: os-release's
-// DEFAULT_HOSTNAME (cmd/image), which systemd falls back to without /etc/hostname.
-const defaultHostname = "construct"
+	"github.com/Construct-Linux/os/internal/update"
+)
 
 // hostnameLabel is a name systemd and the network take as it is: one DNS label, which mDNS
 // announces as <name>.local.
@@ -29,13 +27,13 @@ func validHostname(name string) (string, error) {
 // askHostname asks for the machine's name, the default taken on an empty line.
 func askHostname(in *bufio.Reader, out io.Writer) (string, error) {
 	for {
-		fmt.Fprintf(out, "\n  Computer name [%s]: ", defaultHostname)
+		fmt.Fprintf(out, "\n  Computer name [%s]: ", update.DefaultHostname)
 		line, err := readLine(in)
 		if err != nil {
 			return "", err
 		}
 		if line == "" {
-			return defaultHostname, nil
+			return update.DefaultHostname, nil
 		}
 		name, err := validHostname(line)
 		if err == nil {

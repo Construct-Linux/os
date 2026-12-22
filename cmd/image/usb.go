@@ -581,12 +581,12 @@ ID=construct
 ID_LIKE=wolfi
 PRETTY_NAME="Construct %[1]s"
 VERSION_ID=%[1]s
-IMAGE_ID=construct
+IMAGE_ID=%[2]s
 IMAGE_VERSION=%[1]s
 LOGO=construct-logo
-DEFAULT_HOSTNAME=construct
+DEFAULT_HOSTNAME=%[3]s
 HOME_URL="https://github.com/Construct-Linux/os"
-`, version),
+`, version, update.ImageID, update.DefaultHostname),
 	}
 	for name, body := range files {
 		p := filepath.Join(root, name)

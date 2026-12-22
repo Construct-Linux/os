@@ -5,6 +5,8 @@ import (
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/Construct-Linux/os/internal/update"
 )
 
 func TestValidHostname(t *testing.T) {
@@ -30,7 +32,7 @@ func TestValidHostname(t *testing.T) {
 // An empty line is the default; a name that is none is asked again.
 func TestAskHostname(t *testing.T) {
 	got, err := askHostname(bufio.NewReader(strings.NewReader("\n")), io.Discard)
-	if err != nil || got != defaultHostname {
+	if err != nil || got != update.DefaultHostname {
 		t.Errorf("empty line: %q, %v", got, err)
 	}
 	got, err = askHostname(bufio.NewReader(strings.NewReader("bad name\nAda-X9\n")), io.Discard)
