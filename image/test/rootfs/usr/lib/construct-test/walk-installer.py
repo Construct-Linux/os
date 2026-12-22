@@ -52,9 +52,22 @@ if w.disk is None:
     w.disks = [w.disk]
 w.nav.push(w.disk_page())
 w.nav.push(w.person_page())
-w.name.set_text("Ada Lovelace")
 w.password.set_text("a b c")
 w.again.set_text("a b c")
+# The login suggested, and what is refused of the form, are construct install's: a full name
+# starting with digits suggests a login without them, and a login the system has is refused
+# before the install is started, saying so.
+w.name.set_text("2pac Shakur")
+w.on_name()
+w.check_person()
+assert w.login.get_text() == "pac", "login suggested: %r" % w.login.get_text()
+assert w.person_next.get_sensitive(), "Next off: %r" % w.person_hint.get_text()
+w.login.set_text("root")
+w.check_person()
+assert not w.person_next.get_sensitive() and "taken" in w.person_hint.get_text(), \
+    "root as the login: %r" % w.person_hint.get_text()
+w.login.set_text("")
+w.name.set_text("Ada Lovelace")
 w.on_name()
 w.check_person()
 assert w.login.get_text() == "ada", "login suggested: %r" % w.login.get_text()

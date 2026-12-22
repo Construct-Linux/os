@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Construct-Linux/os/internal/account"
+	"github.com/Construct-Linux/os/internal/update"
 )
 
 func TestAskPersonRetriesUntilItHasOne(t *testing.T) {
@@ -47,6 +50,40 @@ func TestSuggestLogin(t *testing.T) {
 		if got := suggestLogin(in); got != want {
 			t.Errorf("suggestLogin(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// construct install --check says, as JSON and writing nothing, what install refuses of the
+// person and the computer's name - which the graphical installer's form shows - the login it
+// suggests for a full name, and the computer's name it would set.
+func TestInstallCheckSaysWhatInstallRefuses(t *testing.T) {
+	check := func(args ...string) (got struct {
+		Login, Hostname string
+		Refused         map[string]string
+	}) {
+		t.Helper()
+		var out bytes.Buffer
+		if err := installCmd(t.Context(), append([]string{"--check"}, args...), strings.NewReader(""), &out); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatalf("%v: %s", err, out.String())
+		}
+		return got
+	}
+	got := check("--real-name", "2pac Shakur", "--user", "pac", "--hostname", " Ada-X9 ")
+	if got.Login != "pac" || got.Hostname != "ada-x9" || len(got.Refused) != 0 {
+		t.Errorf("a person install takes: %+v", got)
+	}
+	got = check("--real-name", "Ada: Lovelace", "--user", "root", "--hostname", "ada lovelace")
+	for _, field := range []string{"real_name", "user", "hostname"} {
+		if got.Refused[field] == "" {
+			t.Errorf("%s is not refused: %+v", field, got)
+		}
+	}
+	// Nothing typed: no login to suggest, and the name the computer has until one is given.
+	if got := check("--user", "ada"); got.Login != "" || got.Hostname != update.DefaultHostname || len(got.Refused) != 0 {
+		t.Errorf("nothing typed: %+v", got)
 	}
 }
 
