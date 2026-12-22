@@ -84,6 +84,11 @@ tasks:
       # A fork's branch merged and deleted fails a release minutes in; here it fails the next PR.
       - go run ./cmd/image packages sources
 
+  mutate:
+    desc: "The gate of a merge or a delete commit, minutes long and so not check's: the tests kill every gremlins mutant of the functions changed since the base (CONSTRUCT_BASE_REF, else the merge-base with origin/main), what is not committed too; task mutate -- ./internal/update narrows it to packages. The reports are in _output/mutate."
+    cmds:
+      - go run ./cmd/image mutate {{.CLI_ARGS}}
+
   kernel:config:
     desc: Merge and assert the desktop kernel's configuration, without compiling it.
     cmds:

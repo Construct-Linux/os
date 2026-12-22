@@ -39,6 +39,7 @@
 //	image check-lock rootfs.tar|initrd.tar      the root installs what its lock pins, and the recipes' packages, not Wolfi's
 //	image check-splits                          every package in the root comes with its translations, every command with its manual
 //	image growth                                no area grew since the base unless a commit's Grows: trailer says why (cmd/image/growth.go)
+//	image mutate [package dir...]               the tests kill every mutant of the functions changed since the base (cmd/image/mutate.go)
 //
 // A key is a reference (internal/sign): a PEM file, or kms:<key> for one in AWS KMS.
 package main
@@ -137,6 +138,8 @@ func main() {
 		}
 	case "growth":
 		err = checkGrowth(".", os.Stdout)
+	case "mutate":
+		err = mutate(os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
