@@ -211,6 +211,22 @@ func (g *guest) waitShell(d time.Duration) error {
 	return err
 }
 
+// shellUntil waits up to d for the JavaScript expression js to be true in GNOME Shell, asked every
+// quarter second, and says whether it came to that.
+func (g *guest) shellUntil(d time.Duration, js string) bool {
+	return until(d, 250*time.Millisecond, func() bool {
+		v, err := g.eval(js)
+		return err == nil && v == "true"
+	})
+}
+
+// overviewHidden and overviewShown are the overview at rest, hidden or shown: one asked to show
+// while it still hides shows its window picker, whatever was asked (Overview._hideDone).
+const (
+	overviewHidden = `!Main.overview.visible && !Main.overview.animationInProgress`
+	overviewShown  = `Main.overview.visible && !Main.overview.animationInProgress`
+)
+
 // windows is how many windows the app id has open, as the shell sees it: 0 for one not installed,
 // -1 when the shell does not answer.
 func (g *guest) windows(id string) int {

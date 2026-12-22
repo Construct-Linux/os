@@ -79,14 +79,14 @@ func (r *report) wifi(g *guest, l *lf) {
 	r.add("wifi scan", ok, fmt.Sprintf("wlan0 sees %d of %d networks", seenN, wifiAPs))
 	var s wifiMenuSeen
 	err = g.evalJSON(lfWifiMenu, &s)
-	time.Sleep(time.Second)
+	time.Sleep(time.Second) // the menu's opening is animated
 	l.shot(viewMeta{"shell-quick-settings-wifi", needle.GroupShell,
 		"Quick settings with the Wi-Fi menu open among a dozen networks: the menu whole on the screen, the networks listed in the well",
 		[]string{"S2", "E3"}}, nil)
 	r.add("wifi menu", err == nil && s.Toggle && s.Open && s.Mapped && s.Submenu && s.Items > 0 && s.Y >= 0 && s.Y+s.H <= s.Stage,
 		fmt.Sprintf("%+v%s", s, errText(err)))
 	_, _ = g.eval(lfPrelude + `const m = Main.panel.statusArea.quickSettings.menu; lfAll(m.box, lfClass('quick-toggle-has-menu')).forEach(t => t.menu?.close(false)); m.close(); true`)
-	time.Sleep(time.Second)
+	g.shellUntil(time.Second, `!Main.panel.statusArea.quickSettings.menu.isOpen`)
 	ok, detail := g.runPanel("wifi")
 	r.add("panel:wifi networks", ok, detail)
 	l.shot(viewMeta{"panel-wifi-networks", needle.GroupSettings,

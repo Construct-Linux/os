@@ -146,7 +146,7 @@ func test(args []string) error {
 	// Unrecorded, the order is the search's own.
 	_, _ = g.run(asLive+`gsettings set org.gnome.desktop.privacy remember-app-usage false`, "")
 	_, _ = g.eval(`Main.overview.hide(); true`)
-	time.Sleep(time.Second)
+	g.shellUntil(time.Second, overviewHidden)
 	// -only runs the scenarios it names and nothing else that can be left out: the session's own
 	// checks (system) and its measurement at rest (idle) took a third of a run that wanted a few
 	// views (a design review's capture). The desktop's view and the boot's are always taken.
@@ -266,7 +266,7 @@ func (r *report) appsAndPanels(g *guest, l *lf, want map[string]bool) {
 		// A shell dialog an app left open - the camera permission Snapshot asks for - outlives the
 		// app and would cover every screenshot after it.
 		_, _ = g.eval(`Main.layoutManager.modalDialogGroup.get_children().forEach(d => d.close?.()); true`)
-		time.Sleep(2 * time.Second)
+		g.shellUntil(2*time.Second, `Main.layoutManager.modalDialogGroup.get_n_children() === 0`)
 	}
 	for _, p := range panels {
 		if len(want) > 0 && !want["panel:"+p] {
@@ -874,7 +874,7 @@ func (r *report) shellViews(v *qemu.VM, g *guest, l *lf) {
 		}
 		if s.close != "" {
 			_, _ = g.eval(lfPrelude + s.close + "; true")
-			time.Sleep(time.Second)
+			g.shellUntil(time.Second, `!Main.overview.animationInProgress`)
 		}
 	}
 }
@@ -887,6 +887,8 @@ const plainDesktop = "#808080"
 
 // desktopViews are the desktop over each of the brand's wallpapers and over a flat colour (E2: the
 // bars' edge over every one), the desktop at 150%, and Settings in Spanish, whose strings run longer than English's.
+// Its fixed sleeps are the needles' settles: the shell loads a wallpaper and fades it in, and lays
+// itself out again at a scale, and says nothing when that is drawn.
 func (r *report) desktopViews(v *qemu.VM, g *guest, l *lf, sc screen) {
 	walls, err := g.run(`ls /usr/share/backgrounds/construct/*.png`, "")
 	if err != nil || strings.TrimSpace(walls) == "" {
@@ -959,12 +961,13 @@ func (r *report) desktopViews(v *qemu.VM, g *guest, l *lf, sc screen) {
 		_ = g.evalJSON(`return Shell.AppSystem.get_default().lookup_app("org.gnome.Settings.desktop").get_windows()[0]?.get_title() ?? "";`, &title)
 		return title != ""
 	})
-	time.Sleep(3 * time.Second)
+	time.Sleep(3 * time.Second) // the panel fills in after the window maps
 	r.add("view:panel-power-es", title != "", "window "+title)
 	l.shot(viewMeta{"panel-power-es", needle.GroupSettings,
 		"Settings' Power panel in Spanish, whose strings run longer than English's: rows and groups that still fit",
 		[]string{"S3", "TY4", "TY5"}}, nil)
 	g.quitApp(settingsApp)
+	// Its windows are gone; the last one's close is animated, and nothing says when it was drawn.
 	time.Sleep(2 * time.Second)
 }
 
@@ -983,6 +986,8 @@ func (r *report) unlockLeaves(v *qemu.VM, g *guest) {
 		return n
 	}
 	before := files()
+	// Each step is given a fixed time: GDM's worker takes it, opening a channel, asking for the
+	// password, closing, and the shell sees none of that.
 	for range 3 {
 		_, _ = g.eval(`Main.screenShield.lock(false); true`)
 		time.Sleep(2 * time.Second)
@@ -1029,11 +1034,12 @@ func (r *report) deadKeys(v *qemu.VM, g *guest) {
 	if err == nil {
 		_, err = g.run(asLive+`gsettings set `+sources+` "[('xkb', 'latam')]"`, "")
 	}
+	// The shell takes the source at once, and its keymap reaches mutter after: nothing says when.
 	time.Sleep(3 * time.Second)
 	if err == nil {
 		_, err = g.eval(`Main.overview.show(); true`)
+		g.shellUntil(2*time.Second, overviewShown)
 	}
-	time.Sleep(2 * time.Second)
 	if err == nil {
 		_, err = g.eval(`global.stage.set_key_focus(Main.overview.searchEntry); true`)
 	}
@@ -1043,15 +1049,17 @@ func (r *report) deadKeys(v *qemu.VM, g *guest) {
 			err = v.Key("a")
 		}
 	}
-	time.Sleep(time.Second)
+	composed := fmt.Sprintf(`Main.overview.searchEntry.get_text() === 'á'.repeat(%d)`, n)
 	typed := ""
 	if err == nil {
-		typed, err = g.eval(fmt.Sprintf(`Main.overview.searchEntry.get_text() === 'á'.repeat(%d)`, n))
+		g.shellUntil(time.Second, composed)
+		typed, err = g.eval(composed)
 	}
 	_, _ = g.eval(`Main.overview.hide(); true`)
-	time.Sleep(2 * time.Second)
+	g.shellUntil(2*time.Second, overviewHidden)
 	// The preedits' texts and lists are held by nothing but their wrappers now: each collection
-	// frees what it finds dead.
+	// frees what it finds dead, and the main loop's turns between them finalize what the last
+	// one freed, where a text freed under its list kills the session.
 	for range 3 {
 		_, _ = g.eval(`imports.system.gc(); true`)
 		time.Sleep(time.Second)
@@ -1176,12 +1184,13 @@ func (r *report) installer(v *qemu.VM, g *guest, l *lf, stick bool) {
 		// login, while they may still be reserving their room, and landed 12 px apart run to run.
 		_, _ = g.eval(installerWindows + `.forEach(w => { const a = w.get_work_area_current_monitor(), f = w.get_frame_rect(); ` +
 			`w.move_frame(true, a.x + Math.floor((a.width - f.width) / 2), a.y + Math.floor((a.height - f.height) / 2)); }); true`)
+		// The window is drawn again where it was moved, and nothing says when it was.
 		time.Sleep(2 * time.Second)
 		l.shot(viewMeta{"installer", needle.GroupInstaller,
 			"The graphical installer as a stick's live session offers it: its body f, its headerbar g with one rule under it, the ring outside it",
 			[]string{"S3", "E3", "C3"}}, (*lf).viewInstaller)
 		_, _ = g.eval(installerWindows + `.forEach(w => w.delete(global.get_current_time())); true`)
-		time.Sleep(time.Second)
+		until(time.Second, 250*time.Millisecond, func() bool { return g.installerWindowCount() == 0 })
 	}
 }
 
@@ -1293,7 +1302,9 @@ var gtkViewAbout = map[string]struct {
 // dialog, a warning banner, a maximized window, and a destructive confirmation, in Text Editor and
 // Files. They are screenshots for the needles; each passes when what opens it worked. light shoots
 // them in the light scheme, named -light: only Settings exercised light's own rules (the sheet,
-// the lines inside a state, the light accent) before, and every other GTK view ran dark.
+// the lines inside a state, the light accent) before, and every other GTK view ran dark. Its fixed
+// sleeps are the needles' settles: GTK draws a popover, a tooltip, a dialog, a state or a scheme
+// some frames after what asked for it, and nothing outside the app says when.
 func (r *report) gtkViews(v *qemu.VM, g *guest, l *lf, light bool) {
 	const id = "org.gnome.TextEditor.desktop"
 	suffix := ""
@@ -1435,8 +1446,12 @@ func (r *report) gtkViews(v *qemu.VM, g *guest, l *lf, light bool) {
 		// A string comes back JSON-quoted.
 		if pids = strings.Trim(pids, `" `); pids != "" {
 			_, _ = g.run(`kill `+pids, "")
+			// Gone, and gone from the shell: the next start must not find the old window.
+			until(2*time.Second, 250*time.Millisecond, func() bool {
+				_, err := g.run(`kill -0 `+pids+` 2>/dev/null`, "")
+				return err != nil && g.windows(id) == 0
+			})
 		}
-		time.Sleep(2 * time.Second)
 		// Killed, the editor sometimes saves its session and the unsaved document first, and the
 		// next start restores them under a "Draft Changes Restored" banner: gtk-destructive-light
 		// had it in one run and not the next. Each start is a fresh editor.

@@ -49,6 +49,7 @@ func (r *report) keyd(v *qemu.VM, g *guest) {
 		r.add("keyd", false, "the probe's window never had the focus")
 		return
 	}
+	// Each chord's clipboard transfer is the next one's ground, and GTK says nothing when it is done.
 	step := func(keys ...string) {
 		_ = v.Key(keys...)
 		time.Sleep(400 * time.Millisecond)
@@ -92,9 +93,10 @@ func (r *report) keyd(v *qemu.VM, g *guest) {
 	// GNOME's own Super+A and Super+S: the app grid (the overview's controls past the window
 	// picker, state 2), and quick settings.
 	step("meta_l", "a")
-	time.Sleep(time.Second)
+	const appGrid = `Main.overview.visible && Main.overview._overview.controls._stateAdjustment.value > 1.5`
+	g.shellUntil(time.Second, appGrid)
 	var grid string
-	_ = g.evalJSON(`return String(Main.overview.visible && Main.overview._overview.controls._stateAdjustment.value > 1.5);`, &grid)
+	_ = g.evalJSON(`return String(`+appGrid+`);`, &grid)
 	step("esc")
 	step("esc")
 	step("meta_l", "s")
@@ -293,6 +295,7 @@ func (r *report) terminalPaste(v *qemu.VM, g *guest) {
 	}
 	_, _ = g.eval(`const St = imports.gi.St; const c = St.Clipboard.get_default(); ` +
 		`c.set_text(St.ClipboardType.CLIPBOARD, "` + seedClip + `"); c.set_text(St.ClipboardType.PRIMARY, "` + seedPrim + `"); true`)
+	// The selections are offered to Ghostty over Wayland, after the shell has taken them.
 	time.Sleep(500 * time.Millisecond)
 	_ = v.Key("meta_l", "v")
 	var got string
@@ -313,6 +316,8 @@ func (r *report) terminalPaste(v *qemu.VM, g *guest) {
 func (r *report) filesKeys(v *qemu.VM, g *guest) {
 	const home, from, to = "/var/home/live", "construct-keys-from", "construct-keys-to"
 	const file = "moved.txt"
+	// Files takes a cut or a copy onto its clipboard, and a paste from it, after the chord: what
+	// each changed is waited for after, by the files it moved.
 	key := func(keys ...string) {
 		_ = v.Key(keys...)
 		time.Sleep(time.Second)
