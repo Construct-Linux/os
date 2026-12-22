@@ -90,8 +90,9 @@ func channelsOf(root string) ([]string, error) {
 }
 
 // currentChannel is the channel channelFile names, the default without it. A file construct
-// channel did not write - a value in quotes, a second line, another setting - is refused, not read
-// as one channel or another.
+// channel did not write - a value in quotes, a second line, another setting, a name not of
+// update.Channels - is refused, not read as one channel or another: linkDefault joins the name
+// into the directory it links the host target's transfers from.
 func currentChannel(root string) (string, error) {
 	file := filepath.Join(root, channelFile)
 	b, err := os.ReadFile(file)
@@ -108,7 +109,7 @@ func currentChannel(root string) (string, error) {
 		}
 	}
 	if len(named) == 1 {
-		if ch, ok := strings.CutPrefix(named[0], channelLine); ok && ch != "" {
+		if ch, ok := strings.CutPrefix(named[0], channelLine); ok && slices.Contains(update.Channels, ch) {
 			return ch, nil
 		}
 	}
