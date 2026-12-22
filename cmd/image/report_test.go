@@ -42,8 +42,22 @@ func TestReportWritesItsChecks(t *testing.T) {
 
 // report.json says how long the run took to each check from the one before it, from the run's
 // start for the first: a slow check is found by its own seconds, not by a builder's log read every
-// five minutes, and the seconds add up to the run.
+// five minutes, and the seconds add up to the run, never to more.
 func TestReportTimesEachCheck(t *testing.T) {
+	written := func(r *report) (got []harness.Check, total float64) {
+		t.Helper()
+		if err := r.write(nil); err != nil {
+			t.Fatal(err)
+		}
+		got, err := harness.Read(r.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range got {
+			total += c.Seconds
+		}
+		return got, total
+	}
 	began := time.Now()
 	time.Sleep(100 * time.Millisecond)
 	r := &report{dir: t.TempDir(), last: began}
@@ -51,22 +65,22 @@ func TestReportTimesEachCheck(t *testing.T) {
 	r.add("shell", true, "")
 	time.Sleep(200 * time.Millisecond)
 	r.skip("boot film", "no Plymouth")
-	if err := r.write(nil); err != nil {
-		t.Fatal(err)
-	}
-	got, err := harness.Read(r.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	got, total := written(r)
 	if len(got) != 3 || got[0].Seconds < 0.1 || got[1].Seconds >= 0.1 || got[2].Seconds < 0.2 {
 		t.Errorf("checks timed %+v, want boot at 0.1 s or more, shell under it, and the skip at 0.2 s or more", got)
 	}
-	total := 0.0
-	for _, c := range got {
-		total += c.Seconds
-	}
 	if took := time.Since(began).Seconds(); total > took {
 		t.Errorf("the checks' %.3f s are more than the run's %.3f s", total, took)
+	}
+
+	// Each rounded to the ms alone, these checks' seconds would add up to 0.303 s of a 0.3015 s run.
+	_, total = written(&report{dir: t.TempDir(), results: []result{
+		{name: "boot", ok: true, took: 100500 * time.Microsecond},
+		{name: "shell", ok: true, took: 500 * time.Microsecond},
+		{name: "boot film", ok: true, skipped: true, took: 200500 * time.Microsecond},
+	}})
+	if total < 0.3005 || total > 0.3015 {
+		t.Errorf("checks of 0.3015 s add up to %.4f s, want 0.301", total)
 	}
 }
 
