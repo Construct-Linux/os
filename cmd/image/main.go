@@ -4,7 +4,7 @@
 // screenshots with.
 //
 //	image disk  [-test]                         the baked root as an ext4 test disk, booted with the kernel given directly
-//	image boot  [-shot path.ppm -after 90s]     boot it; with -shot, take a screenshot and stop
+//	image boot  [-usb] [-shots n]               boot it behind VNC; with -shots, a screenshot a second into _output/boot, then stop
 //	image test  [-only a,b]                     boot the -test disk and drive the session (cmd/image/test.go)
 //	image usb   [-test] [-append opt] [-version v]  the stick's baked root, in build/tools as root
 //	image sign-efi -key ref -cert db.crt        on the host: the root's EFI programs signed for Secure Boot (cmd/image/usb.go)

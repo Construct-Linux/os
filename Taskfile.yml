@@ -217,7 +217,7 @@ tasks:
       - go run ./cmd/image test {{.CLI_ARGS}}
 
   boot:
-    desc: "Boot _output/disk.raw in QEMU (VNC :7); task boot -- -shot _output/shot.ppm takes a screenshot and stops."
+    desc: "Boot _output/disk.raw in QEMU (VNC :7); task boot -- -shots 30 takes a screenshot a second into _output/boot and stops."
     cmds:
       - go run ./cmd/image boot {{.CLI_ARGS}}
 

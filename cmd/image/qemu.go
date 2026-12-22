@@ -12,8 +12,6 @@ import (
 
 func boot(args []string) error {
 	fl := flag.NewFlagSet("boot", flag.ExitOnError)
-	shot := fl.String("shot", "", "take a screenshot (PPM) here after -after, then stop the VM")
-	after := fl.Duration("after", 90*time.Second, "how long after start to take the screenshot")
 	mem := fl.String("m", "4G", "memory")
 	stick := fl.Bool("usb", false, "boot the USB disk by UEFI from a stick, as a machine does")
 	shots := fl.Int("shots", 0, "take this many screenshots, one a second from the start, into _output/boot/, then stop")
@@ -46,13 +44,7 @@ func boot(args []string) error {
 		return nil
 	}
 	fmt.Println("VNC 127.0.0.1:5907, serial", filepath.Join(out, "serial.log"))
-	if *shot == "" {
-		return v.Wait()
-	}
-	time.Sleep(*after)
-	err = v.Screendump(*shot)
-	_ = v.Stop()
-	return err
+	return v.Wait()
 }
 
 // testMachine is the machine, in d, that boots _output/disk.raw with the kernel given directly, or
