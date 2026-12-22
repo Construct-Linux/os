@@ -298,15 +298,20 @@ func Sorted(rs []Rect) []Rect {
 func Union(a, b []Rect) []Rect {
 	var out []Rect
 	for _, r := range Sorted(slices.Concat(a, b)) {
-		i := slices.IndexFunc(out, func(o Rect) bool { return o.Why == r.Why && overlaps(o, r) })
-		if i < 0 {
-			out = append(out, r)
-			continue
+		// r takes in each region of its actor it overlaps, the one it has grown into included,
+		// so no two regions of an actor overlap however its rectangles chain.
+		for {
+			i := slices.IndexFunc(out, func(o Rect) bool { return o.Why == r.Why && overlaps(o, r) })
+			if i < 0 {
+				break
+			}
+			o := out[i]
+			x0, y0 := min(o.X, r.X), min(o.Y, r.Y)
+			x1, y1 := max(o.X+o.W, r.X+r.W), max(o.Y+o.H, r.Y+r.H)
+			r = Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0, Why: r.Why}
+			out = slices.Delete(out, i, i+1)
 		}
-		o := out[i]
-		x0, y0 := min(o.X, r.X), min(o.Y, r.Y)
-		x1, y1 := max(o.X+o.W, r.X+r.W), max(o.Y+o.H, r.Y+r.H)
-		out[i] = Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0, Why: o.Why}
+		out = append(out, r)
 	}
 	return Sorted(out)
 }
