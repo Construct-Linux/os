@@ -297,28 +297,10 @@ func TestOvertaken(t *testing.T) {
 		{File: "pcsc-lite", Name: "pcsc-lite", Version: "2.5.2", Epoch: 1},
 		{File: "mesa", Name: "mesa", Version: "26.2.5", Epoch: 1},
 	}
-	db, err := readAPKDB(strings.NewReader(`P:pcsc-lite
-V:2.5.3-r0
-o:pcsc-lite
-
-P:pcsc-lite-doc
-V:2.5.3-r0
-o:pcsc-lite
-
-P:mesa
-V:26.2.5-r1
-o:mesa
-
-P:mesa-dev
-V:26.2.5-r1
-o:mesa
-
-P:glib
-V:2.86.0-r0
-o:glib
-`))
-	if err != nil {
-		t.Fatal(err)
+	db := []apkPackage{
+		{Name: "pcsc-lite", Version: "2.5.3-r0", Origin: "pcsc-lite"}, {Name: "pcsc-lite-doc", Version: "2.5.3-r0", Origin: "pcsc-lite"},
+		{Name: "mesa", Version: "26.2.5-r1", Origin: "mesa"}, {Name: "mesa-dev", Version: "26.2.5-r1", Origin: "mesa"},
+		{Name: "glib", Version: "2.86.0-r0", Origin: "glib"},
 	}
 	got := overtaken(recipes, db)
 	want := []string{
@@ -327,5 +309,26 @@ o:glib
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("overtaken:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// apk's database and an index are blocks of one-letter fields, a package each: P: its name, V:
+// its version, o: its origin, F: a directory and the R: lines after it the files in it, relative
+// to the root. Fields nothing reads, and lines before the first package, are left.
+func TestReadAPKDB(t *testing.T) {
+	for _, c := range []struct {
+		why, db string
+		want    []apkPackage
+	}{
+		{"a database", "C:Q1abc=\nP:glib\nV:2.90.0-r0\nA:x86_64\no:glib\nD:so:libc.so.6\nF:usr/lib\nR:libglib-2.0.so.0\nR:libgio-2.0.so.0\nF:usr/bin\nR:gio\n\n" +
+			"P:glib-lang\nV:2.90.0-r0\no:glib\nR:at-the-root\n",
+			[]apkPackage{{"glib", "2.90.0-r0", "glib", []string{"usr/lib/libglib-2.0.so.0", "usr/lib/libgio-2.0.so.0", "usr/bin/gio"}}, {"glib-lang", "2.90.0-r0", "glib", []string{"at-the-root"}}}},
+		{"an index", "V:ignored\nP:zlib\nV:1.3.1-r0\nS:12345\no:zlib\n", []apkPackage{{Name: "zlib", Version: "1.3.1-r0", Origin: "zlib"}}},
+		{"nothing", "", nil},
+	} {
+		got, err := readAPKDB(strings.NewReader(c.db))
+		if err != nil || fmt.Sprintf("%q", got) != fmt.Sprintf("%q", c.want) {
+			t.Errorf("%s: %q, %v; want %q", c.why, got, err, c.want)
+		}
 	}
 }

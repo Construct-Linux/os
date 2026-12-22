@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -36,11 +37,16 @@ func TestDiffPackages(t *testing.T) {
 	}
 }
 
-// apk's database gives each package its version.
-func TestParseInstalled(t *testing.T) {
-	got, err := parseInstalled(strings.NewReader("P:gdm\nV:51.0-r3\nA:x86_64\n\nP:mesa\nV:26.2.1-r0\n"))
-	if err != nil || got["gdm"] != "51.0-r3" || got["mesa"] != "26.2.1-r0" || len(got) != 2 {
-		t.Errorf("%v %v", got, err)
+// packages.txt, a release's asset, holds each package the root installed at its version, and the
+// next release's notes read it back so.
+func TestPackagesListIsWhatTheNextNotesRead(t *testing.T) {
+	dir := t.TempDir()
+	installed, list := filepath.Join(dir, "installed"), filepath.Join(dir, "packages.txt")
+	writeFile(t, installed, []byte("P:mesa\nV:26.2.1-r0\nA:x86_64\n\nP:gdm\nV:51.0-r3\n"))
+	must(t, writePackages(installed, list))
+	got, err := readPackages(list)
+	if err != nil || len(got) != 2 || got["gdm"] != "51.0-r3" || got["mesa"] != "26.2.1-r0" {
+		t.Errorf("read back %v, %v", got, err)
 	}
 }
 

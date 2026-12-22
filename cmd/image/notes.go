@@ -112,30 +112,16 @@ func writePackages(installed, to string) error {
 		return err
 	}
 	defer f.Close()
-	pkgs, err := parseInstalled(f)
+	db, err := readAPKDB(f)
 	if err != nil {
 		return err
 	}
-	names := make([]string, 0, len(pkgs))
-	for n := range pkgs {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	var b strings.Builder
-	for _, n := range names {
-		fmt.Fprintf(&b, "%s %s\n", n, pkgs[n])
-	}
-	return os.WriteFile(to, []byte(b.String()), 0o644)
-}
-
-// parseInstalled is apk's installed database as each package's version, by name.
-func parseInstalled(r io.Reader) (map[string]string, error) {
-	db, err := readAPKDB(r)
-	pkgs := map[string]string{}
+	lines := make([]string, 0, len(db))
 	for _, p := range db {
-		pkgs[p.Name] = p.Version
+		lines = append(lines, p.Name+" "+p.Version+"\n")
 	}
-	return pkgs, err
+	sort.Strings(lines)
+	return os.WriteFile(to, []byte(strings.Join(lines, "")), 0o644)
 }
 
 func readPackages(file string) (map[string]string, error) {
