@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -273,7 +274,7 @@ func TestNeedlesProposeBatches(t *testing.T) {
 	n := newNeedles(t)
 	from := t.TempDir()
 	// propose proposes a view of each group given, and says what each pull request it opened holds.
-	propose := func(version string, groups ...string) [][]string {
+	propose := func(version string, groups ...string) ([]string, [][]string) {
 		t.Helper()
 		l := look{Version: version, OS: "abc"}
 		for i, g := range groups {
@@ -283,17 +284,23 @@ func TestNeedlesProposeBatches(t *testing.T) {
 		}
 		writeLook(t, from, l)
 		before := len(n.proposals(t))
-		if err := needlesPropose([]string{"-from", from, "-needles", n.checkout}); err != nil {
-			t.Fatal(err)
+		var err error
+		if _, stderr := reportStdio(t, func() { err = needlesPropose([]string{"-from", from, "-needles", n.checkout}) }); err != nil || stderr != "" {
+			t.Fatalf("%v, and said on stderr: %s", err, stderr)
 		}
 		var prs [][]string
-		for _, h := range n.proposals(t)[before:] {
+		heads := n.proposals(t)[before:]
+		for i, h := range heads {
 			prs = append(prs, strings.Fields(tGit(t, n.origin, "diff", "--name-only", "main", "refs/heads/"+h, "--", "*.png")))
+			// What is the whole repository's goes with the first proposal alone.
+			if got := tGit(t, n.origin, "diff", "--name-only", "main", "refs/heads/"+h, "--", toleranceFile); (got == toleranceFile) != (i == 0) {
+				t.Errorf("proposal %d of %v holds %q", i, heads, got)
+			}
 		}
-		return prs
+		return heads, prs
 	}
-	if prs := propose("20261221.1", needle.GroupGTK, needle.GroupShell); len(prs) != 1 || len(prs[0]) != 2 {
-		t.Errorf("two views: %v", prs)
+	if heads, prs := propose("20261221.1", needle.GroupGTK, needle.GroupShell); len(prs) != 1 || len(prs[0]) != 2 || !slices.Equal(heads, []string{"look/20261221.1"}) {
+		t.Errorf("two views: %v in %v", prs, heads)
 	}
 	// 29 app views, as many as the harness shoots, and 5 of the shell's among them.
 	var groups []string
@@ -304,7 +311,10 @@ func TestNeedlesProposeBatches(t *testing.T) {
 		}
 		groups = append(groups, g)
 	}
-	prs := propose("20261221.2", groups...)
+	heads, prs := propose("20261221.2", groups...)
+	if want := []string{"look/20261221.2-shell", "look/20261221.2-app-1", "look/20261221.2-app-2"}; !slices.Equal(heads, want) {
+		t.Errorf("proposed as %v, want %v", heads, want)
+	}
 	seen, last := map[string]bool{}, -1
 	for _, pr := range prs {
 		group, _, _ := strings.Cut(pr[0], "-")
@@ -446,5 +456,124 @@ func TestCompareNeedlesViewsOnly(t *testing.T) {
 	}
 	if len(l.Views) != 1 || l.Views[0].Name != "shell-x" || !l.Views[0].New || l.Views[0].Group != needle.GroupShell {
 		t.Errorf("views %+v", l.Views)
+	}
+}
+
+// tLookView writes a run's view in dir, its spec in r, and, unless differ is negative, its needle in
+// needles: the same picture but for differ of its pixels.
+func tLookView(t *testing.T, r *report, needles, name string, differ int) {
+	t.Helper()
+	s := tSpec(false, nil, nil)
+	r.views[name] = &s
+	if err := pixels.WritePNG(filepath.Join(r.dir, name+".png"), solid(100, 100, tInk)); err != nil {
+		t.Fatal(err)
+	}
+	if differ < 0 {
+		return
+	}
+	ref := solid(100, 100, tInk)
+	for i := range differ {
+		ref.SetNRGBA(i%100, i/100, tAccent)
+	}
+	if err := pixels.WritePNG(filepath.Join(needles, name+".png"), ref); err != nil {
+		t.Fatal(err)
+	}
+	writeSpec(t, filepath.Join(needles, name+".json"), tSpec(true, nil, nil))
+}
+
+// A view matches its needle when at most needle.MaxShare of it differs, which the check says in
+// percent; a view without a needle is a new one, said once for all of them, and only when there
+// is one. look.json says the same, in look.html's order, with the needle's noise beside the view's.
+func TestCompareNeedlesSaysWhatDiffers(t *testing.T) {
+	needles := t.TempDir()
+	r := &report{dir: t.TempDir(), views: map[string]*needle.Spec{}}
+	tLookView(t, r, needles, "shell-same", 0)
+	tLookView(t, r, needles, "shell-edge", 20)
+	tLookView(t, r, needles, "shell-over", 100)
+	tLookView(t, r, needles, "shell-new", -1)
+	r.compareNeedles(needles)
+	want := []result{
+		{name: "look: shell-edge", ok: true, detail: "0.200% differs (diff/shell-edge.png)"},
+		{name: "look: shell-over", detail: "1.000% differs (diff/shell-over.png)"},
+		{name: "look: shell-same", ok: true, detail: "0.000% differs (diff/shell-same.png)"},
+		{name: "look: new views", ok: true, skipped: true, detail: "shell-new: no needle yet (task needles:propose)"},
+	}
+	for i := range r.results {
+		r.results[i].took = 0
+	}
+	if !slices.Equal(r.results, want) {
+		t.Errorf("checks\n%+v\nwant\n%+v", r.results, want)
+	}
+	raw, err := os.ReadFile(filepath.Join(r.dir, "look.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l look
+	if err := json.Unmarshal(raw, &l); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, v := range l.Views {
+		share := "none"
+		if v.Share != nil {
+			share = fmt.Sprint(*v.Share)
+		}
+		got = append(got, fmt.Sprintf("%s ok=%v new=%v share=%s needle-noise=%v error=%q", v.Name, v.OK, v.New, share, v.NeedleNoise != nil, v.Error))
+	}
+	if w := []string{
+		"shell-over ok=false new=false share=0.01 needle-noise=true error=\"\"",
+		"shell-edge ok=true new=false share=0.002 needle-noise=true error=\"\"",
+		"shell-same ok=true new=false share=0 needle-noise=true error=\"\"",
+		"shell-new ok=false new=true share=none needle-noise=false error=\"\"",
+	}; !slices.Equal(got, w) {
+		t.Errorf("look.json\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(w, "\n"))
+	}
+
+	matched := &report{dir: t.TempDir(), views: map[string]*needle.Spec{}}
+	tLookView(t, matched, needles, "shell-same", 0)
+	matched.compareNeedles(needles)
+	if slices.ContainsFunc(matched.results, func(x result) bool { return x.name == "look: new views" }) {
+		t.Errorf("new views said with none: %+v", matched.results)
+	}
+}
+
+// The side by side lists the views that could not be compared first, then the rest by how much
+// differs, the most first and equals as they came; a view is marked bad past needle.MaxShare.
+func TestLookPageOrder(t *testing.T) {
+	page := lookPage("/needles", []lookResult{
+		{name: "a", share: 0.001}, {name: "b", err: errors.New("the screen size changed")}, {name: "c", share: 0.01},
+		{name: "d", share: needle.MaxShare}, {name: "e", share: 0.001},
+	})
+	var got []string
+	for _, m := range regexp.MustCompile(`<h2 class="([a-z]*)">([a-z]) <small>([^<]*)</small>`).FindAllStringSubmatch(page, -1) {
+		got = append(got, m[2]+" "+m[1]+" "+m[3])
+	}
+	want := []string{"b bad the screen size changed", "c bad 1.000% differs", "d  0.200% differs", "a  0.100% differs", "e  0.100% differs"}
+	if !slices.Equal(got, want) {
+		t.Errorf("the page lists\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A needle records the build and the os commit it was approved at: a look.json without both
+// proposes nothing.
+func TestNeedlesProposeNeedsTheBuild(t *testing.T) {
+	for _, l := range []look{{Version: "20261221.1"}, {OS: "abc"}} {
+		from := t.TempDir()
+		l.Views = []lookView{{Name: "shell-a", Group: needle.GroupShell, New: true}}
+		writeLook(t, from, l)
+		if err := needlesPropose([]string{"-from", from, "-needles", t.TempDir()}); err == nil || !strings.Contains(err.Error(), "a needle records both") {
+			t.Errorf("build %q at %q: %v", l.Version, l.OS, err)
+		}
+	}
+}
+
+// As many views as one proposal holds are one proposal, whatever their groups.
+func TestProposalBatchesHoldsAFullProposal(t *testing.T) {
+	var views []lookView
+	for i := range needlesPerProposal {
+		views = append(views, lookView{Name: fmt.Sprint(i), Group: needle.Groups[i%2]})
+	}
+	if b := proposalBatches(views); len(b) != 1 || b[0].name != "" || len(b[0].views) != needlesPerProposal {
+		t.Errorf("%d views proposed as %+v", len(views), b)
 	}
 }

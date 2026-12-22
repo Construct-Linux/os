@@ -234,10 +234,9 @@ func (r *report) compareNeedles(needles string) {
 		}
 		share, err := needle.Compare(ref, shot, filepath.Join(needles, name+".json"), filepath.Join(r.dir, "diff", name+".png"))
 		results = append(results, lookResult{name: name, share: share, err: err})
-		switch {
-		case err != nil:
+		if err != nil {
 			r.add("look: "+name, false, err.Error())
-		default:
+		} else {
 			r.add("look: "+name, share <= needle.MaxShare, fmt.Sprintf("%.3f%% differs (diff/%s.png)", share*100, name))
 		}
 	}
@@ -503,13 +502,11 @@ func proposeNeedle(from, needles string, l look, v lookView) error {
 	var old struct {
 		Ignore []needle.Rect `json:"ignore"`
 	}
-	raw, err := os.ReadFile(filepath.Join(needles, v.Name+".json"))
-	switch {
-	case err == nil:
+	if raw, err := os.ReadFile(filepath.Join(needles, v.Name+".json")); err == nil {
 		if err := json.Unmarshal(raw, &old); err != nil {
 			return fmt.Errorf("%s.json in the needles: %w", v.Name, err)
 		}
-	case !errors.Is(err, fs.ErrNotExist):
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	spec.Ignore = old.Ignore
