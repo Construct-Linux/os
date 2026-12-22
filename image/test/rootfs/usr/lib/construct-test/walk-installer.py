@@ -1,8 +1,9 @@
 #!/usr/bin/python3
 # Walks the graphical installer's pages as a person does, in the live session (cmd/image test):
-# the disk, the person - their login suggested, Next only for a complete form - the security key,
-# none plugged in, the confirmation, and install() up to starting construct, which fails here on
-# purpose, then the done page. A callback that raises fails the walk: GTK would only print it.
+# the disk - as construct's list decides it - the person - their login suggested, Next only for a
+# complete form - the security key, none plugged in, the confirmation, and install() up to
+# starting construct, which fails here on purpose, then the done page. A callback that raises
+# fails the walk: GTK would only print it.
 #
 # The window is shown at its own size, and on the installing and done pages what a person must
 # read is checked to be on the screen without scrolling: the step (which security key to touch,
@@ -105,6 +106,43 @@ def find(widget, match):
             return found
         child = child.get_next_sibling()
     return None
+
+
+# The disk page shows what construct disks --json says and decides nothing of its own: a disk
+# construct refuses is listed with why and cannot be chosen, and none is chosen for the person but
+# the one construct marks default - here none, as when the machine has only a USB disk.
+def disk_page_of(listed):
+    m.Installer.read_disks = lambda self: listed
+    try:
+        return m.Installer(app)
+    finally:
+        del m.Installer.read_disks
+
+
+small = {"path": "/dev/mmcblk0", "model": "", "size": 1 << 30, "serial": "", "removable": False, "usb": False,
+         "refused": "the disk is 1.0 GiB, and the desktop needs 25.3 GiB at least", "default": False}
+usb = {"path": "/dev/sda", "model": "USB disk", "size": 500 << 30, "serial": "", "removable": True, "usb": True,
+       "refused": "", "default": False}
+probe = disk_page_of([small, usb])
+assert probe.disk is None, "chosen for the person: %r" % probe.disk
+page = probe.disk_page()
+row = find(page, lambda c: isinstance(c, Adw.ActionRow) and c.get_title() == small["path"])
+assert row is not None and not row.get_sensitive() and small["refused"] in row.get_subtitle(), \
+    "a disk construct refuses is offered: %r" % (row and row.get_subtitle())
+next_button = find(page, lambda c: isinstance(c, Gtk.Button) and c.get_label() == m._("Next"))
+assert not next_button.get_sensitive(), "Next with no disk chosen"
+find(find(page, lambda c: isinstance(c, Adw.ActionRow) and c.get_title() == usb["model"]),
+     lambda c: isinstance(c, Gtk.CheckButton)).set_active(True)
+assert probe.disk is usb and next_button.get_sensitive(), "the USB disk chosen: %r" % probe.disk
+probe.destroy()
+# With only disks construct refuses, the first page says so and why, and offers no install.
+probe = disk_page_of([small])
+welcome = probe.nav.get_visible_page()
+assert find(welcome, lambda c: isinstance(c, Gtk.Button) and c.get_label() == m._("Install…")) is None, \
+    "an install is offered with only a disk construct refuses"
+assert find(welcome, lambda c: isinstance(c, Adw.StatusPage) and small["refused"] in c.get_description()), \
+    "the first page does not say why the disk is refused"
+probe.destroy()
 
 
 # The window whole: its content alone is drawn on nothing, and the theme's light text on a PNG's
