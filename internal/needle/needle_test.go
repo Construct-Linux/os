@@ -266,7 +266,7 @@ func TestStageActorsOnScreen(t *testing.T) {
 }
 
 // One region an actor: the clock measured at two places a few pixels apart is one rectangle that
-// holds both; an actor that did not move is one; two actors stay two.
+// holds both; an actor that did not move is one; two actors stay two, overlapping or not.
 func TestUnionActors(t *testing.T) {
 	clock := func(x, w int) Rect { return Rect{X: x, Y: 16, W: w, H: 64, Why: "the clock"} }
 	vitals := func(x, w int) Rect { return Rect{X: x, Y: 16, W: w, H: 64, Why: "the readings of Vitals"} }
@@ -277,6 +277,11 @@ func TestUnionActors(t *testing.T) {
 	}
 	if got := Union([]Rect{clock(1786, 258)}, []Rect{clock(1786, 258)}); len(got) != 1 {
 		t.Errorf("the same place twice: %+v", got)
+	}
+	// A rectangle that joins two of an actor's regions makes the three one.
+	at := func(x, y, w, h int) Rect { return Rect{X: x, Y: y, W: w, H: h, Why: "the time of a notification"} }
+	if got := Union([]Rect{at(0, 0, 10, 10), at(2, 20, 10, 10)}, []Rect{at(5, 5, 2, 20)}); !slices.Equal(got, []Rect{at(0, 0, 12, 30)}) {
+		t.Errorf("joined by a third: %+v", got)
 	}
 }
 
