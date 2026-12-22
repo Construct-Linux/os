@@ -10,9 +10,13 @@ on:
 permissions:
   contents: read
 
+# A pull request's newer run cancels its older, whose result nobody reads. A push to main's never
+# shares a group with another's: its recipes are compared with the commit before it alone, and a
+# run cancelled in progress - or, pending, replaced by the next, as GitHub does in one group
+# whatever cancel-in-progress says - is a push no check compared.
 concurrency:
-  group: check-${{ github.ref }}
-  cancel-in-progress: true
+  group: check-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
