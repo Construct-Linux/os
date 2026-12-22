@@ -98,21 +98,22 @@ func test(args []string) error {
 		return err
 	}
 	m.Width, m.Height = sc.W, sc.H
-	var v *qemu.VM
-	var g *guest
+	v, err := m.Start()
+	if err != nil {
+		return err
+	}
 	// A stick boots as a machine does, firmware, systemd-boot and Plymouth: it is filmed from the
 	// start until the shell has started, for what the person sees on the way (lf.go, filmReport).
 	var reel *film
 	if *stick {
-		if v, err = m.Start(); err != nil {
-			return err
-		}
 		reel = startFilm(v.Screendump, filepath.Join(dir, "film"))
-		if g, err = answer(v, 4*time.Minute); err != nil {
+	}
+	g, err := answer(v, 4*time.Minute)
+	if err != nil {
+		if reel != nil {
 			reel.stop()
 			return fmt.Errorf("%w; its boot, filmed: %s", err, filepath.Join(dir, "film"))
 		}
-	} else if v, g, err = bootGuest(m, 4*time.Minute); err != nil {
 		return err
 	}
 	defer v.Stop()
@@ -155,11 +156,10 @@ func test(args []string) error {
 	for _, n := range unknown {
 		r.add("-only "+n, false, "no app, panel:<name> or scenario ("+strings.Join(scenarios, ", ")+") is called that")
 	}
-	runs := func(name string) bool { return len(want) == 0 || want[name] }
-	if runs("installer") {
+	if want.runs("installer") {
 		r.installer(v, g, l, *stick)
 	}
-	if runs("system") {
+	if want.runs("system") {
 		// Before the desktop is shot: the stick's icon is gone again by then.
 		r.keyd(v, g)
 		r.usbStick(v, g)
@@ -180,11 +180,11 @@ func test(args []string) error {
 	l.shot(viewMeta{"desktop", needle.GroupDesktop,
 		"The desktop at login over the default dark wallpaper: both bars opaque g with their ring, the top bar a 36 px pill 6 px from the edge, its text Adwaita Sans 400, and no accent",
 		[]string{"S1", "SP2", "R1", "T2", "E2"}}, (*lf).viewDesktop)
-	if runs("system") {
+	if want.runs("system") {
 		r.systemChecks(g)
 	}
 	// With the desktop up and nothing asked of it yet: what it does by itself.
-	if runs("idle") {
+	if want.runs("idle") {
 		r.idle(g)
 	}
 	// Every view from here is shot at viewsTime and with the bar's readings held: Calendar's
@@ -196,7 +196,7 @@ func test(args []string) error {
 		r.add("views' readings", false, err.Error())
 	}
 	r.appsAndPanels(g, l, want)
-	if runs("views") {
+	if want.runs("views") {
 		r.gtkViews(v, g, l, false)
 		r.gtkViews(v, g, l, true)
 		r.shellViews(v, g, l)
@@ -206,15 +206,15 @@ func test(args []string) error {
 	}
 	// After the views: the radios it adds put a Wi-Fi toggle in quick settings, which their
 	// needles do not have.
-	if runs("wifi") {
+	if want.runs("wifi") {
 		r.wifi(g, l)
 	}
 	l.finish()
-	if runs("type") {
+	if want.runs("type") {
 		r.typeMatrix(v, g, l)
 	}
 	// After the views: the layout it switches to would be the views' too.
-	if runs("input") {
+	if want.runs("input") {
 		r.deadKeys(v, g)
 	}
 	// Only when named: a measurement of what each chord does in each kind of application, the
@@ -224,7 +224,7 @@ func test(args []string) error {
 	}
 	// After every view: the recording's errors - PipeWire refusing the DMA-BUF formats a VM
 	// without a GPU cannot give (withoutCastFormats) - are in the journal Logs shows.
-	if runs("system") {
+	if want.runs("system") {
 		r.screencast(g)
 		if *stick {
 			r.etcCopies(g)
@@ -234,10 +234,10 @@ func test(args []string) error {
 	r.memory(g)
 	r.console(g)
 	r.diagnose(g)
-	if runs("bench") {
+	if want.runs("bench") {
 		r.bench(g)
 	}
-	if runs("suspend") {
+	if want.runs("suspend") {
 		r.suspend(v, g)
 	}
 	r.compareNeedles(*needles)
@@ -248,9 +248,9 @@ func test(args []string) error {
 
 // appsAndPanels opens each app and Settings panel want names (every one when it names none), shoots
 // it and checks its surfaces: test's, and theme-dev's on a machine dev-up left running.
-func (r *report) appsAndPanels(g *guest, l *lf, want map[string]bool) {
+func (r *report) appsAndPanels(g *guest, l *lf, want wanted) {
 	for _, a := range apps {
-		if len(want) > 0 && !want[a.id] {
+		if !want.runs(a.id) {
 			continue
 		}
 		ok, detail := g.runApp(a)
@@ -272,7 +272,7 @@ func (r *report) appsAndPanels(g *guest, l *lf, want map[string]bool) {
 		g.shellUntil(2*time.Second, `Main.layoutManager.modalDialogGroup.get_n_children() === 0`)
 	}
 	for _, p := range panels {
-		if len(want) > 0 && !want["panel:"+p] {
+		if !want.runs("panel:" + p) {
 			continue
 		}
 		ok, detail := g.runPanel(p)
@@ -288,10 +288,16 @@ func (r *report) appsAndPanels(g *guest, l *lf, want map[string]bool) {
 // and not a check, runs only when named.
 var scenarios = []string{"views", "installer", "system", "idle", "type", "input", "shortcuts", "bench", "suspend", "wifi"}
 
+// wanted are the scenarios -only names: every one when it names none.
+type wanted map[string]bool
+
+// runs says whether the run takes the scenario name.
+func (w wanted) runs(name string) bool { return len(w) == 0 || w[name] }
+
 // parseOnly is the scenarios -only names, all when it names none, and those of its names nothing
 // answers to: such a name would run nothing, and pass.
-func parseOnly(only string) (want map[string]bool, unknown []string) {
-	want = map[string]bool{}
+func parseOnly(only string) (want wanted, unknown []string) {
+	want = wanted{}
 	for _, n := range strings.Split(only, ",") {
 		if n != "" {
 			want[n] = true
@@ -1190,7 +1196,7 @@ const settingsApp = "org.gnome.Settings.desktop"
 func (r *report) installer(v *qemu.VM, g *guest, l *lf, stick bool) {
 	// On a stick the installer autostarts a few seconds after the login; anywhere else, one look.
 	wait := map[bool]time.Duration{true: time.Minute, false: 0}[stick]
-	n := -1
+	var n int
 	until(wait, 2*time.Second, func() bool { n = g.installerWindowCount(); return n == 1 })
 	want := map[bool]int{true: 1, false: 0}[stick]
 	r.add("installer offered", n == want, fmt.Sprintf("%d installer windows on a stick=%v", n, stick))
