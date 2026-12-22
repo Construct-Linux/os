@@ -133,3 +133,35 @@ func TestAReportFileNotWrittenFails(t *testing.T) {
 		}
 	}
 }
+
+// A shell warning names the code that caused it: GJS logs an object used after its disposal and,
+// on the lines after, the JavaScript stack that used it, whose frame in an extension says which
+// one. Only the warnings count; their stacks are kept beside them in shell-log.txt.
+func TestTheShellLogNamesTheExtension(t *testing.T) {
+	bin := t.TempDir()
+	ssh := "#!/bin/sh\nfor a; do last=$a; done\ncase $last in\n" +
+		"*_COMM=gnome-shell*) printf 'GNOME Shell started\\n" +
+		"Object Gio.DBusProxy (0x55d0), has been already disposed — impossible to access it.\\n" +
+		"== Stack trace for context 0x55a1 ==\\n" +
+		"#0   7ffd1 b   resource:///org/gnome/shell/misc/signalTracker.js:41 (3a1 @ 25)\\n" +
+		"#1   7ffd2 b   file:///usr/share/gnome-shell/extensions/x@y.org/indicator.js:88 (3a2 @ 9)\\n" +
+		"Window manager warning: unrelated\\n' ;;\n" +
+		"esac\n"
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(ssh), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	r := &report{dir: t.TempDir()}
+	r.system(&guest{cid: 1})
+	i := slices.IndexFunc(r.results, func(x result) bool { return x.name == "shell log" })
+	if i < 0 {
+		t.Fatal("no shell log check")
+	}
+	got := r.results[i]
+	if got.ok || !strings.HasPrefix(got.detail, "1 lines") || !strings.Contains(got.detail, "x@y.org/indicator.js:88") {
+		t.Errorf("shell log: ok %v, %q; want a failure of 1 line naming x@y.org/indicator.js:88", got.ok, got.detail)
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.dir, "shell-log.txt")); !strings.Contains(string(b), "signalTracker.js:41") || strings.Contains(string(b), "unrelated") {
+		t.Errorf("shell-log.txt: %q, want the warning with its stack and nothing else", b)
+	}
+}

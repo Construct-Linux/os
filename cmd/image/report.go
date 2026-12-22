@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -183,13 +184,14 @@ func (r *report) system(g *guest) {
 	// exception, an actor used after it was destroyed (both typical of a lock/unlock cycle, which
 	// disables and enables every extension), a cursor the theme lacks, and St's CSS warnings - a
 	// property the theme writes that the shell ignores ("at line L, col C" of its stylesheet).
-	shell, shellErr := g.run(`journalctl -b --no-pager -o cat _COMM=gnome-shell | grep -E 'JS ERROR|already disposed|Could not load cursor|at line [0-9]+, col [0-9]+' || true`, "")
+	journal, shellErr := g.run(`journalctl -b --no-pager -o cat _COMM=gnome-shell`, "")
+	shell, lines, where := shellLog(journal)
 	r.save("shell-log.txt", shell)
-	lines := 0
-	if s := strings.TrimSpace(shell); s != "" {
-		lines = strings.Count(s, "\n") + 1
+	detail := fmt.Sprintf("%d lines in shell-log.txt: %s", lines, oneLine(firstLine(shell)))
+	if where != "" {
+		detail += " (" + where + ")"
 	}
-	r.add("shell log", shellErr == nil && lines == 0, fmt.Sprintf("%d lines in shell-log.txt: %s", lines, oneLine(firstLine(shell)))+errText(shellErr))
+	r.add("shell log", shellErr == nil && lines == 0, detail+errText(shellErr))
 	r.add("system units", failedErr == nil && strings.TrimSpace(failed) == "", "failed: "+oneLine(failed)+errText(failedErr))
 	// Each failed unit's own log, while the machine that has it is still up.
 	for _, u := range strings.Fields(failed) {
@@ -246,6 +248,51 @@ func (r *report) system(g *guest) {
 		r.save("plymouth-debug.log", ply)
 	}
 
+}
+
+// shellBug is what GNOME Shell logs below error priority that is a bug all the same (system says
+// which), and stackFrame a line of the JavaScript stack GJS logs after a warning.
+var (
+	shellBug   = regexp.MustCompile(`JS ERROR|already disposed|Could not load cursor|at line [0-9]+, col [0-9]+`)
+	stackFrame = regexp.MustCompile(`^(== Stack trace for context|#[0-9]+\s)`)
+)
+
+// shellLog is the shell's journal cut to its bugs, each with the stack GJS logged after it, how
+// many bugs, and the first frame that names an extension's file - the stack's own first frames
+// are the shell's, through which the extension's code called - or else the first frame.
+func shellLog(journal string) (log string, bugs int, where string) {
+	var kept []string
+	var first string
+	inStack := false
+	for l := range strings.Lines(journal) {
+		l = strings.TrimRight(l, "\n")
+		switch {
+		case shellBug.MatchString(l):
+			bugs++
+			inStack = true
+		case inStack && stackFrame.MatchString(l):
+			if f := strings.Fields(l); len(f) > 3 && strings.HasPrefix(l, "#") {
+				frame := f[3]
+				if first == "" {
+					first = frame
+				}
+				if where == "" && strings.Contains(frame, "/extensions/") {
+					where = frame[strings.Index(frame, "/extensions/")+len("/extensions/"):]
+				}
+			}
+		default:
+			inStack = false
+			continue
+		}
+		kept = append(kept, l)
+	}
+	if where == "" {
+		where = first
+	}
+	if len(kept) == 0 {
+		return "", 0, ""
+	}
+	return strings.Join(kept, "\n") + "\n", bugs, where
 }
 
 func firstLine(s string) string {
