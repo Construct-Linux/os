@@ -753,16 +753,6 @@ func TestKeygenIsDoneOnlyWithBothHalvesOfTheKey(t *testing.T) {
 // of its own: task usb, the public keys of keys:kms, and the stick's and the channels' indexes in
 // release:publish and release:index.
 func TestEveryKMSStepSignsWithTheKeyItsRoleNames(t *testing.T) {
-	if _, err := exec.LookPath("task"); err != nil {
-		t.Skip("task is not installed")
-	}
-	taskfile, err := os.ReadFile(filepath.Join("..", "..", "Taskfile.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A copy, so a checkout's .env names no key.
-	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "Taskfile.yml"), taskfile)
 	// Each step's key by role, by the command and the flag that take it.
 	roles := map[string]string{
 		"release-key -key": "RELEASE", "sign-release -key": "RELEASE", "channel-index -key": "RELEASE",
@@ -799,13 +789,8 @@ func TestEveryKMSStepSignsWithTheKeyItsRoleNames(t *testing.T) {
 				{"release:publish", "VERSION=20261004.1"},
 				{"release:withdraw", "VERSION=20261004.1", "CHANNEL=testing", "CONSTRUCT_DIST_BUCKET=dist"},
 			} {
-				dry := exec.Command("task", append([]string{"--dry", "--force"}, args...)...)
-				dry.Dir, dry.Env = dir, env
-				out, err := dry.CombinedOutput()
-				if err != nil {
-					t.Fatalf("task %s: %v\n%s", strings.Join(args, " "), err, out)
-				}
-				for _, step := range steps.FindAllStringSubmatch(string(out), -1) {
+				out := strings.Join(taskSteps(t, env, args...), "\n")
+				for _, step := range steps.FindAllStringSubmatch(out, -1) {
 					for _, k := range keys.FindAllStringSubmatch(step[2], -1) {
 						role, ok := roles[step[1]+" -"+k[1]]
 						if !ok {

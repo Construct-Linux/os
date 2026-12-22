@@ -13,25 +13,28 @@ import (
 	"github.com/Construct-Linux/os/internal/update"
 )
 
-// taskSteps are the commands task runs for name with vars, in order and with the tasks it calls
-// among them, as task --dry prints them: what the Taskfile does, read by task itself. Without
-// colour: task colours its lines when CI is set, as GitHub's runners set it, and a coloured line
-// does not start "task: [".
-func taskSteps(t *testing.T, name string, vars ...string) []string {
+// taskSteps are the commands task runs for args (a task, and its variables), in order and with
+// the tasks it calls among them, as task --dry --force prints them: what the Taskfile does, read by
+// task itself. It reads a copy of Taskfile.yml, so no checkout's .env names a key, in env (nil:
+// the test's). Without colour: task colours its lines when CI is set, as GitHub's runners set it,
+// and a coloured line does not start "task: [".
+func taskSteps(t *testing.T, env []string, args ...string) []string {
 	t.Helper()
 	if _, err := exec.LookPath("task"); err != nil {
 		t.Skip("task is not installed")
 	}
-	root, err := filepath.Abs("../..")
+	taskfile, err := os.ReadFile(filepath.Join("..", "..", "Taskfile.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("task", append([]string{"--color=false", "--dry", name}, vars...)...)
-	cmd.Dir = root
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "Taskfile.yml"), taskfile)
+	cmd := exec.Command("task", append([]string{"--color=false", "--dry", "--force"}, args...)...)
+	cmd.Dir, cmd.Env = dir, env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("task --dry %s: %v\n%s", name, err, stderr.Bytes())
+		t.Fatalf("task --dry %s: %v\n%s", strings.Join(args, " "), err, stderr.Bytes())
 	}
 	var steps []string
 	for _, line := range strings.Split(strings.TrimSpace(stderr.String()), "\n") {
@@ -82,13 +85,13 @@ func publishes(step string) bool {
 // half published, such as a GitHub Release, a stick at dl or a release's files with no index that
 // lists them. A withdrawal is not held to it: each index it puts up offers the release to fewer.
 func TestReleaseTasksSignBeforeTheyPublish(t *testing.T) {
-	for name, vars := range map[string][]string{
+	for name, args := range map[string][]string{
 		"release:publish":            {"release:publish", "VERSION=20261004.1"},
 		"release:publish, the first": {"release:publish", "VERSION=20261004.1", "NEW=true"},
 		"release:promote":            {"release:promote", "VERSION=20261004.1", "CONSTRUCT_DIST_BUCKET=dist"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			steps := taskSteps(t, vars[0], vars[1:]...)
+			steps := taskSteps(t, nil, args...)
 			lastSign, firstPublish := -1, -1
 			for i, s := range steps {
 				if signs(s) {
@@ -115,7 +118,7 @@ func TestReleaseTasksSignBeforeTheyPublish(t *testing.T) {
 // this checkout lacks, and stops there.
 func TestReleasePublishSignsTheSticksSumsOfItsBuild(t *testing.T) {
 	const version = "20261004.1"
-	steps := taskSteps(t, "release:publish", "VERSION="+version, "NEW=true")
+	steps := taskSteps(t, nil, "release:publish", "VERSION="+version, "NEW=true")
 	stageRelease(t, built{Version: version, Release: true, RootHash: testRootHash})
 	co, err := os.Getwd()
 	if err != nil {
