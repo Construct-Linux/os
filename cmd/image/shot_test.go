@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"image"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -55,20 +57,14 @@ func screenVM(t *testing.T, img image.Image) *qemu.VM {
 	return qemu.Attach(sock, 3)
 }
 
-// shellAnswers puts first on PATH an ssh whose nth eval is answered with stages[n], as the shell's
-// Eval prints it; a nil stage is a measurement that failed.
-func shellAnswers(t *testing.T, stages ...*needle.Stage) {
+// shellSays puts first on PATH an ssh whose nth call prints printed[n], as gdbus prints the
+// shell's Eval.
+func shellSays(t *testing.T, printed ...string) {
 	t.Helper()
 	bin := t.TempDir()
 	script := "#!/bin/sh\nn=$(cat " + bin + "/n 2>/dev/null || echo 0); n=$((n+1)); echo $n > " + bin + "/n\ncat " + bin + "/answer-$n\n"
-	for i, s := range stages {
-		printed := "(false, 'Error: no shell')"
-		if s != nil {
-			inner, _ := json.Marshal(s)
-			raw, _ := json.Marshal(string(inner))
-			printed = "(true, '" + strings.ReplaceAll(string(raw), `\`, `\\`) + "')"
-		}
-		if err := os.WriteFile(filepath.Join(bin, "answer-"+string(rune('1'+i))), []byte(printed+"\n"), 0o644); err != nil {
+	for i, p := range printed {
+		if err := os.WriteFile(filepath.Join(bin, fmt.Sprintf("answer-%d", i+1)), []byte(p+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -76,6 +72,33 @@ func shellAnswers(t *testing.T, stages ...*needle.Stage) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// evalSays is how gdbus prints the shell's Eval answering js: eval's value, JSON. An evalJSON
+// body's value is itself JSON in a string.
+func evalSays(js string) string {
+	return "(true, '" + strings.ReplaceAll(js, `\`, `\\`) + "')"
+}
+
+func evalJSONSays(v any) string {
+	inner, _ := json.Marshal(v)
+	raw, _ := json.Marshal(string(inner))
+	return evalSays(string(raw))
+}
+
+const evalFails = "(false, 'Error: no shell')"
+
+// shellAnswers is shellSays for measureActors: each stage measured, nil for one that failed.
+func shellAnswers(t *testing.T, stages ...*needle.Stage) {
+	t.Helper()
+	printed := make([]string, len(stages))
+	for i, s := range stages {
+		printed[i] = evalFails
+		if s != nil {
+			printed[i] = evalJSONSays(s)
+		}
+	}
+	shellSays(t, printed...)
 }
 
 // A view shot is its screenshot and its spec: the screen it was drawn on, its noise in the
@@ -167,5 +190,70 @@ func TestShotLookSpecNotWritten(t *testing.T) {
 	r.shotLook(screenVM(t, solid(64, 40, tG)), &guest{cid: 3}, viewMeta{"shell-w", needle.GroupShell, "a view", []string{"C1"}})
 	if res := lastResult(t, r); res.name != "look: shell-w spec" || res.ok {
 		t.Errorf("%+v", res)
+	}
+}
+
+// An app opened is one the shell launched and that has a window, which the run names by its
+// title: the app's normal window, lfAppWindow's.
+func TestRunApp(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		printed []string
+		ok      bool
+		detail  string
+	}{
+		{"opened", []string{evalSays(`"launched"`), evalJSONSays(2), evalJSONSays("Text Editor")}, true, `window "Text Editor"`},
+		{"no window", []string{evalSays(`"launched"`), evalJSONSays(0)}, false, "no window within 0s"},
+		{"not installed", []string{evalSays(`"missing"`)}, false, "not installed (no desktop file)"},
+		{"no shell", []string{evalFails}, false, "eval: " + evalFails},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			shellSays(t, c.printed...)
+			ok, detail := (&guest{cid: 3}).runApp(app{"org.gnome.TextEditor.desktop", 0})
+			if ok != c.ok || detail != c.detail {
+				t.Errorf("runApp = %v, %q; want %v, %q", ok, detail, c.ok, c.detail)
+			}
+		})
+	}
+}
+
+// An app's window is its first normal one, whatever window it opened since - a popover over it
+// is the app's newest: lfAppWindow, in the prelude every measurement runs with, over a shell
+// that has such an app.
+func TestAppWindowIsTheFirstNormal(t *testing.T) {
+	gjs, err := exec.LookPath("gjs")
+	if err != nil {
+		t.Skip("no gjs")
+	}
+	shell := `const imports = {gi: {Meta: {WindowType: {NORMAL: 0, POPUP_MENU: 8}}, St: {Side: {}, Corner: {}}, Gio: {}}};
+const win = (t, title) => ({get_window_type: () => t, get_title: () => title});
+const apps = {editor: [win(8, 'menu'), win(0, 'Text Editor'), win(0, 'second')], menus: [win(8, 'menu')]};
+const Shell = {AppSystem: {get_default: () => ({lookup_app: id => apps[id] ? {get_windows: () => apps[id]} : null})}};
+`
+	js := shell + lfPrelude + `print(JSON.stringify(['editor', 'menus', 'gone'].map(id => lfAppWindow(id)?.get_title() ?? null)));`
+	f := filepath.Join(t.TempDir(), "t.js")
+	if err := os.WriteFile(f, []byte(js), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(gjs, f).CombinedOutput()
+	if got := strings.TrimSpace(string(out)); err != nil || got != `["Text Editor",null,null]` {
+		t.Errorf("lfAppWindow of an editor, an app with only a menu, none: %s (%v)", got, err)
+	}
+}
+
+// appWindow is the frame of the window lfAppWindow chose; an app with none, or a shell that does
+// not answer, has no frame to measure.
+func TestAppWindow(t *testing.T) {
+	l := testLF(t, 2)
+	l.g = &guest{cid: 3}
+	shellSays(t, evalJSONSays(map[string]any{"win": pixels.Rect{X: 10, Y: 20, W: 300, H: 200}}), evalJSONSays(map[string]any{"win": nil}), evalFails)
+	if r, err := l.appWindow("a.desktop"); err != nil || r != (pixels.Rect{X: 10, Y: 20, W: 300, H: 200}) {
+		t.Errorf("a window: %v, %v", r, err)
+	}
+	if _, err := l.appWindow("a.desktop"); err == nil || err.Error() != "no window" {
+		t.Errorf("no window: %v", err)
+	}
+	if _, err := l.appWindow("a.desktop"); err == nil || err.Error() == "no window" {
+		t.Errorf("no shell: %v", err)
 	}
 }

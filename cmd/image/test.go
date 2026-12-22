@@ -636,8 +636,9 @@ func (g *guest) runApp(a app) (bool, string) {
 	if !until(a.timeout, time.Second, func() bool { return g.windows(a.id) > 0 }) {
 		return false, fmt.Sprintf("no window within %v", a.timeout)
 	}
-	title, _ := g.eval(fmt.Sprintf(`Shell.AppSystem.get_default().lookup_app(%q).get_windows()[0].get_title()`, a.id))
-	return true, "window " + title
+	var title string
+	_ = g.evalJSON(fmt.Sprintf(`return lfAppWindow(%q)?.get_title() ?? "";`, a.id), &title)
+	return true, fmt.Sprintf("window %q", title)
 }
 
 func (g *guest) runPanel(p string) (bool, string) {

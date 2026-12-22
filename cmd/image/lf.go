@@ -298,6 +298,9 @@ function lfDock() {
     const panels = global.dashToPanel?.panels ?? [];
     return panels.find(p => p.isPrimary) ?? panels[0] ?? null;
 }
+function lfAppWindow(id) {
+    return Shell.AppSystem.get_default().lookup_app(id)?.get_windows().find(w => w.get_window_type() === imports.gi.Meta.WindowType.NORMAL) ?? null;
+}
 function lfWindow(w) {
     if (!w)
         return null;
@@ -1270,7 +1273,7 @@ func (l *lf) installer(img image.Image, s windowSeen) {
 }
 
 // lfSettingsWindow is Settings' first window.
-const lfSettingsWindow = `return {win: lfWindow(Shell.AppSystem.get_default().lookup_app('org.gnome.Settings.desktop')?.get_windows()[0])};`
+const lfSettingsWindow = `return {win: lfWindow(lfAppWindow('org.gnome.Settings.desktop'))};`
 
 // settingsLight is S5, S6 and C11 on Settings in the light scheme, from the pixels: the window on
 // the desk with the ring line outside it, the sidebar the shelf, the selected row the white sheet
@@ -1551,11 +1554,11 @@ func (l *lf) selectedRow(img image.Image, side pixels.Rect) {
 		fmt.Sprintf("the %s sheet %v; its darkest ink %s, want %s", pixels.Hex(sheet), band, pixels.Hex(darkest), pixels.Hex(text)))
 }
 
-// appWindow is the frame of an app's first normal window: a popover open over it is a window of
-// its own, the app's newest.
+// appWindow is the frame of an app's window, lfAppWindow's: its first normal one, since a popover
+// open over it is a window of its own, the app's newest.
 func (l *lf) appWindow(id string) (pixels.Rect, error) {
 	var s windowSeen
-	if err := l.g.evalJSON(fmt.Sprintf(`return {win: lfWindow(Shell.AppSystem.get_default().lookup_app(%q)?.get_windows().find(w => w.get_window_type() === imports.gi.Meta.WindowType.NORMAL))};`, id), &s); err != nil {
+	if err := l.g.evalJSON(fmt.Sprintf(`return {win: lfWindow(lfAppWindow(%q))};`, id), &s); err != nil {
 		return pixels.Rect{}, err
 	}
 	if s.Win == nil {
