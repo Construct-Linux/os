@@ -180,14 +180,16 @@ func (g *guest) eval(js string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// gdbus prints (true, '"value"') or (false, 'error').
+	// gdbus prints (true, '"value"') or (false, 'error'), the string as GVariant text: between
+	// double quotes when it holds a single one, and a backslash before each backslash and quote.
 	outs = strings.TrimSpace(outs)
 	ok := strings.HasPrefix(outs, "(true, ")
-	i, j := strings.Index(outs, "'"), strings.LastIndex(outs, "'")
 	val := ""
-	if i >= 0 && j > i {
-		// gdbus prints the string as GVariant text, which escapes backslashes and quotes.
-		val = strings.NewReplacer(`\\`, `\`, `\'`, `'`).Replace(outs[i+1 : j])
+	if _, s, found := strings.Cut(outs, ", "); found && len(s) > 0 {
+		q := s[:1]
+		if j := strings.LastIndex(s, q); (q == "'" || q == `"`) && j > 0 {
+			val = strings.NewReplacer(`\\`, `\`, `\`+q, q).Replace(s[1:j])
+		}
 	}
 	if !ok {
 		return val, fmt.Errorf("eval: %s", outs)
