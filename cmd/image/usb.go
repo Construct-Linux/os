@@ -315,8 +315,9 @@ func readBuilt(stage string) (built, error) {
 // build takes it here. A release's key (KMS) is refused for a build with the test layer, one
 // without a release's version (image usb without -version), or one with -append's options on its
 // signed command line, and, when dir is not "", for any directory but the release usb-sign wrote
-// for the build or the stick usb-xz compressed of it, wherever it is: signed with it, any of these
-// would be a release, or a stick, to every machine.
+// for the build or the stick usb-xz compressed of it, wherever it is, and for a root whose keyring
+// is not keys/release.pgp: signed with it, any of these would be a release, or a stick, to every
+// machine.
 func buildToSign(ref, dir string) (built, error) {
 	b, err := readBuilt(filepath.Join(out, "usb"))
 	if err != nil || !sign.IsKMS(ref) {
@@ -337,6 +338,18 @@ func buildToSign(ref, dir string) (built, error) {
 	if dir != "" && !stickOf(b, dir) {
 		if err := releaseOf(b, dir); err != nil {
 			return b, fmt.Errorf("%w, nor its stick: it is never signed with a release's key (%s)", err, ref)
+		}
+	}
+	// A root that trusts another keyring takes updates its key signed, whoever holds it. The
+	// baked tree is what usb-seal seals, and it stays beside the stage.
+	trusted, err := os.ReadFile(releasePubring)
+	if err != nil {
+		return b, err
+	}
+	for _, at := range rootKeyrings {
+		p := filepath.Join(out, "usb", "root", at)
+		if ring, err := os.ReadFile(p); err != nil || !bytes.Equal(ring, trusted) {
+			return b, fmt.Errorf("%s is not %s: a root that trusts another key is never signed with a release's key (%s)", p, releasePubring, ref)
 		}
 	}
 	return b, nil

@@ -42,9 +42,19 @@ func TestBuildToSign(t *testing.T) {
 		{built{Version: "20261004.150701"}, "kms:alias/construct-release", true},
 	} {
 		inOutput(t, c.b)
+		trustingRoot(t)
 		if _, err := buildToSign(c.ref, ""); (err != nil) != c.refuse {
 			t.Errorf("%+v with %s: %v", c.b, c.ref, err)
 		}
+	}
+}
+
+// trustingRoot lays the baked root's keyrings as task usb does, keys/release.pgp's.
+func trustingRoot(t *testing.T) {
+	t.Helper()
+	writeFile(t, releasePubring, []byte("the release key"))
+	for _, at := range rootKeyrings {
+		writeFile(t, filepath.Join(out, "usb", "root", at), []byte("the release key"))
 	}
 }
 
@@ -556,6 +566,7 @@ func TestAReleasesPCRKeySignsOnlyUnderThePinnedHalf(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			inOutput(t, built{Version: "20261004.1", Release: true, RootHash: testRootHash})
+			trustingRoot(t)
 			writeFile(t, filepath.Join("keys", "pcr-public.pem"), pinned)
 			writeFile(t, filepath.Join(out, "usb", pcrPublic), c.carried)
 			was := filesUnder(t, out)

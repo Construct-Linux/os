@@ -157,13 +157,17 @@ func rootLayers(test bool) []layer {
 	// without one, which then can verify no update.
 	keyring := filepath.Join(keyDir, "release.pgp")
 	if _, err := os.Stat(keyring); err == nil {
-		layers = append(layers, fileLayer{file: keyring, at: []string{update.KeyringPath, "usr/lib/systemd/import-pubring.pgp"}})
+		layers = append(layers, fileLayer{file: keyring, at: rootKeyrings})
 	}
 	if test {
 		layers = append(layers, dirLayer{dir: "image/test/rootfs"})
 	}
 	return layers
 }
+
+// rootKeyrings are where the root carries the release key's keyring: construct reads it at
+// update.KeyringPath, systemd-sysupdate checks an update's signature with import-pubring.pgp.
+var rootKeyrings = []string{update.KeyringPath, "usr/lib/systemd/import-pubring.pgp"}
 
 func disk(args []string) error {
 	// The ext4 image's size: the root's 6.5 GiB, the 3.3 GiB the harness adds in /var (Flathub's
