@@ -2,79 +2,21 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
-	"os"
 	"slices"
 	"sort"
 	"strings"
 	"testing"
 )
 
-// keyd's file holds exactly the chords the table says copy, paste and cut send, and nothing else:
-// every other Super chord is GNOME's.
+// Every keyd file the checkout lays in the root holds exactly the chords the table says copy,
+// paste and cut send, and nothing else: every other Super chord is GNOME's. The build holds the
+// baked root's to it as well (refs), whatever laid them.
 func TestKeydFollowsTheKeysTable(t *testing.T) {
-	t.Chdir("../..")
-	table, err := readKeysTable("image/rootfs/usr/share/construct/keys.json")
-	if err != nil {
-		t.Fatal(err)
+	r := refChecker{root: "../../image/rootfs"}
+	r.keyd()
+	if len(r.problems) > 0 {
+		t.Errorf("image/rootfs/etc/keyd departs from keys.json:\n%s", strings.Join(r.problems, "\n"))
 	}
-	conf, err := os.ReadFile("image/rootfs/etc/keyd/default.conf")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strays := keydStrays(table, string(conf)); len(strays) > 0 {
-		t.Errorf("etc/keyd/default.conf departs from keys.json:\n%s", strings.Join(strays, "\n"))
-	}
-}
-
-// keydStrays are where a keyd file departs from the table: a part of it but [ids] and [meta],
-// where it could bind or remap Super, and a [meta] binding the table does not list, lists sending
-// another chord, or lists and the file lacks.
-func keydStrays(table keysTable, conf string) []string {
-	sections := keydConf(conf)
-	var out []string
-	for name := range sections {
-		if name != "ids" && name != "meta" {
-			out = append(out, fmt.Sprintf("[%s]: keyd's file holds only [ids] and [meta]", name))
-		}
-	}
-	want := map[string]string{}
-	for _, e := range table.Everywhere {
-		want[strings.ToLower(e.Key)] = accelChord(e.Sends)
-	}
-	got := map[string]string{}
-	for k, v := range sections["meta"] {
-		got[strings.ToLower(k)] = keydChordKey(v)
-	}
-	for k, v := range got {
-		if want[k] != v {
-			out = append(out, fmt.Sprintf("[meta] %s sends %s; keys.json says %q", k, v, want[k]))
-		}
-	}
-	for k := range want {
-		if _, ok := got[k]; !ok {
-			out = append(out, fmt.Sprintf("[meta] lacks %s", k))
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-// keydMods are keyd's modifier prefixes, by chordKey's name for each.
-var keydMods = map[string]string{"C": "ctrl", "S": "shift", "A": "alt", "M": "super"}
-
-// keydChordKey is what keyd sends for a binding ("C-insert") in chordKey's spelling, or the
-// binding itself, marked, when it is no chord (layer(control), macro(...)).
-func keydChordKey(sends string) string {
-	parts := strings.Split(sends, "-")
-	keys := []string{parts[len(parts)-1]}
-	for _, m := range parts[:len(parts)-1] {
-		keys = append(keys, keydMods[m])
-	}
-	if strings.ContainsAny(sends, "()") || slices.Contains(keys, "") {
-		return "keyd:" + sends
-	}
-	return chordKey(keys)
 }
 
 // What keyd reads, not how the file spells it, is compared, and every part of the file: a

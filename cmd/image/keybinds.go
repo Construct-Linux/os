@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
+	"sort"
 	"strings"
 )
 
@@ -91,4 +93,54 @@ func keydConf(conf string) map[string]map[string]string {
 		sections[section][strings.TrimSpace(k)] = strings.TrimSpace(v)
 	}
 	return sections
+}
+
+// keydStrays are where a keyd file departs from the table: a part of it but [ids] and [meta],
+// where it could bind or remap Super, and a [meta] binding the table does not list, lists sending
+// another chord, or lists and the file lacks.
+func keydStrays(table keysTable, conf string) []string {
+	sections := keydConf(conf)
+	var out []string
+	for name := range sections {
+		if name != "ids" && name != "meta" {
+			out = append(out, fmt.Sprintf("[%s]: keyd's file holds only [ids] and [meta]", name))
+		}
+	}
+	want := map[string]string{}
+	for _, e := range table.Everywhere {
+		want[strings.ToLower(e.Key)] = accelChord(e.Sends)
+	}
+	got := map[string]string{}
+	for k, v := range sections["meta"] {
+		got[strings.ToLower(k)] = keydChordKey(v)
+	}
+	for k, v := range got {
+		if want[k] != v {
+			out = append(out, fmt.Sprintf("[meta] %s sends %s; keys.json says %q", k, v, want[k]))
+		}
+	}
+	for k := range want {
+		if _, ok := got[k]; !ok {
+			out = append(out, fmt.Sprintf("[meta] lacks %s", k))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// keydMods are keyd's modifier prefixes, by chordKey's name for each.
+var keydMods = map[string]string{"C": "ctrl", "S": "shift", "A": "alt", "M": "super"}
+
+// keydChordKey is what keyd sends for a binding ("C-insert") in chordKey's spelling, or the
+// binding itself, marked, when it is no chord (layer(control), macro(...)).
+func keydChordKey(sends string) string {
+	parts := strings.Split(sends, "-")
+	keys := []string{parts[len(parts)-1]}
+	for _, m := range parts[:len(parts)-1] {
+		keys = append(keys, keydMods[m])
+	}
+	if strings.ContainsAny(sends, "()") || slices.Contains(keys, "") {
+		return "keyd:" + sends
+	}
+	return chordKey(keys)
 }

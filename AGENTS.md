@@ -97,8 +97,9 @@ falling back from a release that does not come up.
   what Ctrl+letter means per application grows with every application (#107). Where an
   application binds those chords otherwise, its recipe fixes it (Ghostty's Shift+Insert, Code's
   terminal), never a table. `usr/share/construct/keys.json` lists the three and what the shell
-  binds, each entry with the GSettings key that binds it; `go test ./cmd/image` holds keyd's file
-  to it, the build its shell half to the baked root's GSettings (refs), and `construct-keys`
+  binds, each entry with the GSettings key that binds it; `go test ./cmd/image` holds the
+  checkout's keyd files to it, the build every `etc/keyd/*.conf` of the baked root (keyd reads
+  them all) and its shell half to the baked root's GSettings (refs), and `construct-keys`
   (Super+K) shows it.
   keyd's socket stays closed to the session (recipes/keyd). `task test` pastes with Super+V in a
   GTK field and in Ghostty with different text on the clipboard and the primary selection, and
@@ -132,7 +133,8 @@ falling back from a release that does not come up.
   baked at build (`cmd/image/usb.go` `bake`); add to it when a new package needs one. The USB disk
   and the ext4 test disk come from the same baked tree.
 - **Units are enabled by preset**, never by a hand-made link: `usr/lib/systemd/system-preset/`
-  and `user-preset/10-construct.preset` list what runs, everything else is off.
+  and `user-preset/10-construct.preset` list what runs, everything else is off. The first match
+  decides, so the build refuses a package's preset that sorts before them (refs).
 - **Mutable state lives in `/var`**, a partition on the root's own disk, its UUID derived from the
   machine id so that only its own machine designates it. The initrd mounts it and lays `/etc` over
   it before the switch. Home is `/var/home`; `/home`, `/opt`, `/srv`, `/mnt` and `/root` link into

@@ -37,6 +37,7 @@ func refs(root string) []string {
 	r.cups()
 	r.tmpfilesOverrides()
 	r.shellKeys()
+	r.keyd()
 	r.locales()
 	r.libraries()
 	sort.Strings(r.problems)
@@ -127,6 +128,9 @@ func (r *refChecker) units() {
 	}
 }
 
+// constructPreset is the image's preset file, in each scope: what it lists runs, and nothing else.
+const constructPreset = "10-construct.preset"
+
 // presetDirs are where systemctl preset reads each scope's preset files: a file in etc replaces
 // one of the same name in usr/lib.
 var presetDirs = map[string][]string{
@@ -137,7 +141,8 @@ var presetDirs = map[string][]string{
 // presets checks that every unit a preset enables is in the root: systemctl preset-all passes
 // over a line whose unit no package ships any more, and the service stays off without a word.
 // The first line that matches a unit decides it, so nothing after a catch-all ("disable *", the
-// end of 10-construct.preset) takes effect, and it is not checked.
+// end of 10-construct.preset) takes effect, and it is not checked; and a package's file that
+// sorts before 10-construct.preset would decide before it, which is to decide alone.
 func (r *refChecker) presets() {
 	for scope, dirs := range presetDirs {
 		files := map[string]string{}
@@ -158,6 +163,10 @@ func (r *refChecker) presets() {
 			for _, line := range lines {
 				w := strings.Fields(line)
 				if len(w) < 2 {
+					continue
+				}
+				if n < constructPreset {
+					r.fail("%s: %s %s, read before %s, which alone decides what runs", rel, w[0], w[1], constructPreset)
 					continue
 				}
 				if w[1] == "*" {
@@ -496,6 +505,31 @@ func (r *refChecker) shellKeys() {
 			case !slices.ContainsFunc(gvariantStrings(v), func(a string) bool { return accelChord(a) == chords[i] }):
 				r.fail("%s: %s (%s): %s is %s", keysJSON, e.label(), e.Does, b, v)
 			}
+		}
+	}
+}
+
+// keyd checks every file keyd reads, etc/keyd/*.conf, against keys.json: each binds what the
+// keyboards it matches do, so each holds the chords the table says copy, paste and cut send, and
+// nothing else - every other Super chord is GNOME's.
+func (r *refChecker) keyd() {
+	files, _ := filepath.Glob(filepath.Join(r.root, "etc/keyd/*.conf"))
+	if len(files) == 0 {
+		return
+	}
+	table, err := readKeysTable(filepath.Join(r.root, keysJSON))
+	if err != nil {
+		r.fail("etc/keyd: %v", err)
+		return
+	}
+	for _, f := range files {
+		conf, err := os.ReadFile(f)
+		if err != nil {
+			r.fail("%v", err)
+			continue
+		}
+		for _, s := range keydStrays(table, string(conf)) {
+			r.fail("etc/keyd/%s: %s", filepath.Base(f), s)
 		}
 	}
 }
