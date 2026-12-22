@@ -1,6 +1,7 @@
 package lenovo
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,6 +99,46 @@ func TestParseListing(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("no %s", want)
+	}
+}
+
+// What an installer holds is innoextract's listing of it, read as ParseListing reads one.
+func TestList(t *testing.T) {
+	listing, err := filepath.Abs(filepath.Join("testdata", "n4qa226w.list"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\n[ \"$1 $2 $3\" = \"--list --quiet n4qa226w.exe\" ] || exit 1\ncat %s\n", listing)
+	if err := os.WriteFile(filepath.Join(bin, "innoextract"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	files, err := List(t.Context(), "n4qa226w.exe")
+	if err != nil || len(files) != 524 {
+		t.Errorf("List: %d files, %v", len(files), err)
+	}
+	if _, err := List(t.Context(), "other.exe"); err == nil {
+		t.Error("innoextract refusing an installer listed it")
+	}
+}
+
+// A descriptor's installer without a size, or without a sha256 of it, is refused; one with no
+// title is the package without one.
+func TestADescriptorsInstallerIsChecked(t *testing.T) {
+	const crc = "0000000000000000000000000000000000000000000000000000000000000000"
+	descriptor := func(size, crc string) []byte {
+		return []byte(`<Package id="x" version="1"><Files><Installer><File><Name>x.exe</Name><Size>` + size +
+			`</Size><CRC>` + crc + `</CRC></File></Installer></Files></Package>`)
+	}
+	const url = "https://download.lenovo.com/pccbbs/mobiles/x.xml"
+	for _, d := range [][]byte{descriptor("", crc), descriptor("12", crc[:40])} {
+		if p, err := ParsePackage(d, url); err == nil {
+			t.Errorf("%s taken: %+v", d, p.Installer)
+		}
+	}
+	if p, err := ParsePackage(descriptor("12", crc), url); err != nil || p.Title != "" || p.Installer.Size != 12 {
+		t.Errorf("a package with no title: %+v, %v", p, err)
 	}
 }
 
