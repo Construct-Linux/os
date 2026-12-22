@@ -65,16 +65,25 @@ func filmStats(img *image.RGBA) filmFrame {
 	box := image.Rectangle{}
 	black := 0
 	cover := make([]int, len(filmGrounds))
+	// No ground is near a pixel outside their bounds, lfSurfaceTol wider, which most of a frame is:
+	// one comparison for it, not one a ground.
+	lo, hi := [3]int{255, 255, 255}, [3]int{}
+	for _, c := range filmGrounds {
+		for k, v := range [3]uint8{c.R, c.G, c.B} {
+			lo[k], hi[k] = min(lo[k], int(v)-lfSurfaceTol), max(hi[k], int(v)+lfSurfaceTol)
+		}
+	}
 	for y := b.Min.Y; y < b.Max.Y; y++ {
+		row := img.Pix[img.PixOffset(b.Min.X, y):][:4*b.Dx()]
 		run, runC := 0, [3]uint8{}
-		for x := b.Min.X; x < b.Max.X; x++ {
-			i := img.PixOffset(x, y)
-			r, g, bl := img.Pix[i], img.Pix[i+1], img.Pix[i+2]
+		for i := 0; i < len(row); i += 4 {
+			r, g, bl := row[i], row[i+1], row[i+2]
 			if max(r, g, bl) <= 2 {
 				black++
 			}
 			if markHue(r, g, bl) {
 				f.cyan++
+				x := b.Min.X + i/4
 				p := image.Rect(x, y, x+1, y+1)
 				if box.Empty() {
 					box = p
@@ -82,9 +91,11 @@ func filmStats(img *image.RGBA) filmFrame {
 					box = box.Union(p)
 				}
 			}
-			for k, c := range filmGrounds {
-				if pixels.ChannelDelta(color.NRGBA{r, g, bl, 255}, c) <= lfSurfaceTol {
-					cover[k]++
+			if int(r) >= lo[0] && int(r) <= hi[0] && int(g) >= lo[1] && int(g) <= hi[1] && int(bl) >= lo[2] && int(bl) <= hi[2] {
+				for k, c := range filmGrounds {
+					if pixels.Near(color.NRGBA{r, g, bl, 255}, c, lfSurfaceTol) {
+						cover[k]++
+					}
 				}
 			}
 			grey := r >= 0x60 && r <= 0xE0 && abs(int(r)-int(g)) <= 2 && abs(int(g)-int(bl)) <= 2

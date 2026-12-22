@@ -111,10 +111,30 @@ func TestFilmStats(t *testing.T) {
 	if !f.plymouth() || f.mark != (pixels.Rect{X: 150, Y: 40, W: 100, H: 102}) {
 		t.Errorf("Plymouth: %+v", f)
 	}
+	// A part of a frame is measured in the frame's own coordinates.
+	if f := filmStats(rgba(ply).SubImage(image.Rect(100, 20, 400, 200)).(*image.RGBA)); f.mark != (pixels.Rect{X: 150, Y: 40, W: 100, H: 102}) {
+		t.Errorf("a part of Plymouth's frame: %+v", f)
+	}
 	ground := solid(400, 200, tBlack)
 	fill(ground, pixels.Rect{X: 0, Y: 0, W: 400, H: 120}, color.NRGBA{0x28, 0x28, 0x28, 255})
 	if f := filmStats(rgba(ground)); math.Abs(f.cover-0.6) > 1e-9 || f.coverHex != "#282828" {
 		t.Errorf("SystemBackground: %+v", f)
+	}
+	// A ground lfSurfaceTol off on each channel, the brightest's above and the darkest's below,
+	// still covers; one more off does not.
+	for _, c := range []struct {
+		c   color.NRGBA
+		hex string
+	}{
+		{color.NRGBA{0x2A, 0x26, 0x2A, 255}, "#282828"}, {color.NRGBA{0x0F, 0x1A, 0x1C, 255}, "#11181E"},
+		{color.NRGBA{0x2B, 0x28, 0x28, 255}, ""}, {color.NRGBA{0x11, 0x18, 0x1B, 255}, ""},
+	} {
+		off := solid(400, 200, tBlack)
+		fill(off, pixels.Rect{X: 0, Y: 0, W: 400, H: 120}, c.c)
+		f := filmStats(rgba(off))
+		if want := map[bool]float64{true: 0.6, false: 0}[c.hex != ""]; math.Abs(f.cover-want) > 1e-9 || f.coverHex != c.hex {
+			t.Errorf("%s: %+v", pixels.Hex(c.c), f)
+		}
 	}
 }
 
