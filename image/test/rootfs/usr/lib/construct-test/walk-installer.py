@@ -176,13 +176,16 @@ w.keys = [("/dev/hidraw4", KeyRow("Yubico YubiKey OTP+FIDO+CCID"), KeyRow("")),
           ("/dev/hidraw7", KeyRow("Yubico YubiKey OTP+FIDO+CCID"), KeyRow(""))]
 
 
-# construct, as the installing page reads it: the first key's touch, missed once and asked again.
+# construct, as the installing page reads it: by each record's step, never its words, which are
+# the journal's - slot A written whole, then the first key's touch, missed once and asked again.
 class NoCLI:
     @staticmethod
     def new(*args):
-        w.on_record(json.dumps({"msg": "progress", "file": "x.root.raw.xz", "percent": 100}))
-        w.on_record(json.dumps({"msg": "touch the security key", "key": 1, "of": 2,
-                                "device": "/dev/hidraw4", "try": 2}))
+        w.on_record(json.dumps({"msg": "", "step": "table"}))
+        assert w.step.get_label() != m._("Starting"), "the partition table's step is not shown"
+        w.on_record(json.dumps({"msg": "", "step": "slot-a", "file": "x", "percent": 100}))
+        assert w.progress.get_fraction() >= 0.9, "slot A written whole shows %.2f" % w.progress.get_fraction()
+        w.on_record(json.dumps({"msg": "", "step": "key", "key": 1, "of": 2, "device": "/dev/hidraw4", "try": 2}))
         settle()
         step = w.step.get_label()
         assert "key 1 of 2" in step and "not touched" in step, "the step says %r" % step

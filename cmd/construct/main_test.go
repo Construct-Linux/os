@@ -30,8 +30,8 @@ func TestAnInstallAsksForTheDisksName(t *testing.T) {
 	}
 }
 
-// The graphical installer sees whole percents, each once, per file; a file of unknown length
-// shows none.
+// The graphical installer sees whole percents, each once, per file, as slot A's step; a file of
+// unknown length shows none.
 func TestPercents(t *testing.T) {
 	var b strings.Builder
 	p := percents(slog.New(slog.NewJSONHandler(&b, &slog.HandlerOptions{ReplaceAttr: dropTime})))
@@ -42,7 +42,7 @@ func TestPercents(t *testing.T) {
 	if got, want := strings.Count(b.String(), `"msg":"progress"`), 4; got != want {
 		t.Errorf("%d progress records, want %d:\n%s", got, want, b.String())
 	}
-	if !strings.Contains(b.String(), `{"level":"INFO","msg":"progress","file":"root","percent":100}`) {
+	if !strings.Contains(b.String(), `{"level":"INFO","msg":"progress","step":"slot-a","file":"root","percent":100}`) {
 		t.Errorf("no 100%%:\n%s", b.String())
 	}
 }

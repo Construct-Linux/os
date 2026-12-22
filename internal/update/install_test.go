@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -129,6 +130,45 @@ func TestAnInstallLaysOutTheDiskAsAnUpdateReadsIt(t *testing.T) {
 	order, err := in.vars.Read("BootOrder", Global)
 	if err != nil || len(order) != 2 || binary.LittleEndian.Uint16(order) != 0 {
 		t.Errorf("BootOrder is %v, %v", order, err)
+	}
+}
+
+// Every record an install writes names its step, which the graphical installer shows by: the
+// partition table, slot A, the ESP, /var, the firmware's boot entry, in that order. The bar it
+// shows follows slot A's root, whose bytes are the install's time; its hash tree, a hundredth of
+// it, is not told.
+func TestAnInstallNamesItsSteps(t *testing.T) {
+	in := newInstaller(t, installSize)
+	dir, _ := release(t, "20261001.134321", newRoot, newVerity, signer(), 0xb)
+	o := in.options(t, dir, installSize)
+	var records bytes.Buffer
+	o.Log = slog.New(slog.NewJSONHandler(&records, nil))
+	var told []string
+	o.Progress = func(file string, done, total int64) { told = append(told, fmt.Sprintf("%s %d/%d", file, done, total)) }
+	must(t, Install(t.Context(), o))
+	var steps []string
+	for _, line := range strings.Split(strings.TrimSpace(records.String()), "\n") {
+		var rec struct{ Msg, Step string }
+		must(t, json.Unmarshal([]byte(line), &rec))
+		if rec.Step == "" {
+			t.Errorf("%q names no step", rec.Msg)
+		}
+		if len(steps) == 0 || steps[len(steps)-1] != rec.Step {
+			steps = append(steps, rec.Step)
+		}
+	}
+	if want := []string{"table", "slot-a", "esp", "var", "boot-entry"}; !slices.Equal(steps, want) {
+		t.Errorf("the steps are %q, want %q", steps, want)
+	}
+	root, _, _ := Names("20261001.134321", newRoot, newVerity)
+	last := told[len(told)-1]
+	for _, p := range told {
+		if !strings.HasPrefix(p, root+" ") {
+			t.Fatalf("told how far %s is", p)
+		}
+	}
+	if done, total, _ := strings.Cut(strings.TrimPrefix(last, root+" "), "/"); done != total {
+		t.Errorf("the root's last is %s", last)
 	}
 }
 
