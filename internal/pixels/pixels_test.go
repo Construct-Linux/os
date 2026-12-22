@@ -272,6 +272,22 @@ func TestStrokeRatio(t *testing.T) {
 	if _, err := StrokeRatio(solid(50, 50, tBlack), Rect{0, 0, 50, 50}, tAccent, tBlack); err == nil {
 		t.Error("no ink: no error")
 	}
+	short := solid(50, 50, tBlack)
+	fill(short, Rect{10, 10, 30, 3}, tAccent)
+	if _, err := StrokeRatio(short, Rect{0, 0, 50, 50}, tAccent, tBlack); err == nil {
+		t.Error("no glyph tall enough for a stem: no error")
+	}
+}
+
+// A stem off the pixel grid is as wide for StrokeRatio as for MeasureStems: the same coverage.
+func TestStrokeRatioIsMeasureStems(t *testing.T) {
+	img := solid(60, 90, tTypeBG)
+	ink(img, 20.25, 10, 28.75, 80)
+	got, err := StrokeRatio(img, Rect{0, 0, 60, 90}, tTypeFG, tTypeBG)
+	stems := MeasureStems(CoverageOf(img, img.Bounds(), tTypeFG, tTypeBG), nil)
+	if err != nil || !near64(got*70, stems.StemMean, 1e-9) || !near64(stems.StemMean, 8.5, 0.02) {
+		t.Errorf("StrokeRatio %v (x70 = %v, %v), MeasureStems %v, want 8.5 px both", got, got*70, err, stems.StemMean)
+	}
 }
 
 // A pill's end over the light desk: its apex pixel is the ring antialiased against the desk, a

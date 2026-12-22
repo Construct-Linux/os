@@ -10,7 +10,6 @@ import (
 	"image/png"
 	"math"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -488,54 +487,22 @@ func LightSlab(img image.Image, r Rect, l float64) int {
 	return largest
 }
 
-// StrokeRatio is a line of text's stem width over its cap height, in r: pixels nearer fg than bg
-// are ink, the cap height is the ink's height, and the stem the median horizontal run of ink no
-// longer than a third of it (longer runs are bars and bowls' tops).
+// StrokeRatio is a line of text's stem width over its cap height, in r, on its coverage of fg
+// over bg: the stem is MeasureStems' mean width, the cap height its tallest glyph's.
 func StrokeRatio(img image.Image, r Rect, fg, bg color.NRGBA) (float64, error) {
-	b := r.Image().Intersect(img.Bounds())
-	dist := func(a, c color.NRGBA) int {
-		dr, dg, db := int(a.R)-int(c.R), int(a.G)-int(c.G), int(a.B)-int(c.B)
-		return dr*dr + dg*dg + db*db
+	c := CoverageOf(img, r.Image(), fg, bg)
+	capH := 0
+	for _, g := range c.glyphs() {
+		capH = max(capH, g.y1-g.y0+1)
 	}
-	top, bottom := b.Max.Y, b.Min.Y-1
-	var runs [][]int
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		var row []int
-		run := 0
-		for x := b.Min.X; x <= b.Max.X; x++ {
-			if x < b.Max.X {
-				if c := At(img, x, y); dist(c, fg) < dist(c, bg) {
-					run++
-					continue
-				}
-			}
-			if run > 0 {
-				row = append(row, run)
-				run = 0
-			}
-		}
-		if len(row) > 0 {
-			top, bottom = min(top, y), max(bottom, y)
-		}
-		runs = append(runs, row)
+	if capH == 0 {
+		return 0, errors.New("no ink: nothing of the text's colour over its surface")
 	}
-	if bottom < top {
-		return 0, errors.New("no ink: nothing nearer the text's colour than its surface's")
+	s := MeasureStems(c, nil)
+	if s.Stems == 0 {
+		return 0, errors.New("no stems: no glyph is tall enough to measure")
 	}
-	capH := bottom - top + 1
-	var stems []int
-	for _, row := range runs {
-		for _, n := range row {
-			if n*3 <= capH {
-				stems = append(stems, n)
-			}
-		}
-	}
-	if len(stems) == 0 {
-		return 0, errors.New("no stems: every run of ink is a bar")
-	}
-	sort.Ints(stems)
-	return float64(stems[len(stems)/2]) / float64(capH), nil
+	return s.StemMean / float64(capH), nil
 }
 
 // MarkBox is the extents of r's pixels brighter than level, out of 255, in any channel: an image's
