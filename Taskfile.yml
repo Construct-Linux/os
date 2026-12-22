@@ -445,11 +445,6 @@ tasks:
         vars: {CMD: forge -stick _output/lifecycle/v2.raw, OWN: _output/lifecycle}
       - go run ./cmd/image lifecycle -keys {{.TEST_KEYS}}
 
-  gap:
-    desc: How far Wolfi is from GNOME's desktop, in recipes CONSTRUCT would own.
-    cmds:
-      - go run ./cmd/gap
-
   labels:
     desc: "Create or update the repository's issue labels from .github/labels.json, never deleting one it does not list: GITHUB_REPOSITORY and GITHUB_TOKEN; task labels -- -dry-run prints what would change."
     cmds:
