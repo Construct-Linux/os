@@ -56,15 +56,15 @@ func Lock(ctx context.Context, run string) (func(), error) {
 
 // Enroll adds a slot to partition's LUKS2 header that the key at device opens with pin and a touch
 // (systemd-cryptenroll's FIDO2 token, which the initrd's var-key reads), unlocked for it by the
-// person's password, and answers the slot; failing, it takes back a slot it wrote: the one new
-// security key slot, which is its own while no other enrollment runs - on a disk in use, its caller
+// person's password, and answers the slot; failing, it takes back a slot it wrote: any slot new
+// since it began, which is its own while no other enrollment runs - on a disk in use, its caller
 // holds Lock. A new key is given pin first. It asks to be touched. run is /run, where the PIN is
 // held for systemd-cryptenroll.
 func Enroll(ctx context.Context, run, partition, password, device, pin string) (int, error) {
 	if err := ensurePIN(ctx, device, pin); err != nil {
 		return 0, err
 	}
-	before, err := tokenSlots(ctx, partition)
+	before, err := ReadHeader(ctx, partition)
 	if err != nil {
 		return 0, err
 	}
@@ -90,18 +90,25 @@ func Enroll(ctx context.Context, run, partition, password, device, pin string) (
 	// wiped opens the disk with a key nothing lists or removes.
 	cctx, cancel := program.Cleanup(ctx)
 	defer cancel()
-	after, aerr := tokenSlots(cctx, partition)
+	after, aerr := ReadHeader(cctx, partition)
 	for aerr != nil && cctx.Err() == nil {
 		select {
 		case <-cctx.Done():
 		case <-time.After(250 * time.Millisecond):
-			after, aerr = tokenSlots(cctx, partition)
+			after, aerr = ReadHeader(cctx, partition)
 		}
 	}
 	if err != nil {
-		if slot, serr := newSlot(before, after); aerr == nil && serr == nil {
-			if werr := Wipe(cctx, partition, password, slot); werr != nil {
-				return 0, fmt.Errorf("%w; and its slot %d, which stays in the disk's header: %v", err, slot, werr)
+		// Every slot that was not there before, its token's or not: systemd-cryptenroll writes the
+		// slot before the token that names it, and can be ended between the two.
+		if aerr == nil {
+			for s := range after.Keyslots {
+				if _, ok := before.Keyslots[s]; ok {
+					continue
+				}
+				if werr := (program.With{Env: []string{"PASSWORD=" + password}}).Run(cctx, "systemd-cryptenroll", "--wipe-slot="+s, partition); werr != nil {
+					return 0, fmt.Errorf("%w; and its slot %s, which stays in the disk's header: %v", err, s, werr)
+				}
 			}
 		}
 		return 0, notTouched(err)
@@ -109,7 +116,15 @@ func Enroll(ctx context.Context, run, partition, password, device, pin string) (
 	if aerr != nil {
 		return 0, fmt.Errorf("the key's slot is written, and the disk's header, which says which slot it is, cannot be read: %w; the slot stays in the header", aerr)
 	}
-	return newSlot(before, after)
+	was, err := before.fido2Slots()
+	if err != nil {
+		return 0, err
+	}
+	now, err := after.fido2Slots()
+	if err != nil {
+		return 0, err
+	}
+	return newSlot(was, now)
 }
 
 // Wipe removes slot from partition's header, only when a security key's token opens it: a slot

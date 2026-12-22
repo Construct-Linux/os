@@ -66,6 +66,8 @@ func cancelOnceWritten(ctx context.Context, cancel context.CancelFunc, file stri
 const (
 	unenrolled = `{"keyslots":{"0":{"type":"luks2"}},"tokens":{}}`
 	enrolled   = `{"keyslots":{"0":{"type":"luks2"},"3":{"type":"luks2"}},"tokens":{"0":{"type":"systemd-fido2","keyslots":["3"]}}}`
+	// slot3NoToken is slot 3 written and its token not yet.
+	slot3NoToken = `{"keyslots":{"0":{"type":"luks2"},"3":{"type":"luks2"}},"tokens":{}}`
 )
 
 // writeSlot3 is what the fake systemd-cryptenroll does to enroll a key: it writes slot 3, with a
@@ -149,6 +151,16 @@ func TestAnInterruptedKeyAddLeavesNoSlot(t *testing.T) {
 	})
 	t.Run("as systemd-cryptenroll writes the slot", func(t *testing.T) {
 		root, header := keyAddOnAFakeDisk(t, writeSlot3+`; touch "$d/written"; exec sleep 60`)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go cancelOnceWritten(ctx, cancel, filepath.Join(filepath.Dir(header), "written"))
+		err := add(ctx, root, io.Discard)
+		leftNoSlot(t, err, root, header)
+	})
+	// systemd-cryptenroll writes the slot, then the token that names it: ended between the two, it
+	// leaves a slot no token names.
+	t.Run("before systemd-cryptenroll writes the slot's token", func(t *testing.T) {
+		root, header := keyAddOnAFakeDisk(t, `echo '`+slot3NoToken+`' > "$d/header"; touch "$d/written"; exec sleep 60`)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		go cancelOnceWritten(ctx, cancel, filepath.Join(filepath.Dir(header), "written"))
