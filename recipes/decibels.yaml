@@ -1,7 +1,7 @@
 package:
   name: decibels
   version: 49.6.1
-  epoch: 1
+  epoch: 2
   description: Play audio files
   copyright:
     - license: GPL-3.0-or-later
@@ -45,7 +45,9 @@ pipeline:
       expected-sha256: 9a67ba14df23517c849fcfdea764c73a241e59055299b125e98aeab2a7801ad5
 
   # Wolfi's TypeScript is 7, which rejects the node10 resolution and baseUrl this tsconfig uses
-  # and needs rootDir to keep the src/ output layout meson installs from.
+  # and needs rootDir to keep the src/ output layout meson installs from. Its "*" paths mapping
+  # goes too: the gi:// imports are gi-types' ambient modules, and 7.1 panics substituting one's
+  # ?version= query into a path ("path must not contain a URL query or fragment").
   - uses: patch
     with:
       patches: decibels/typescript-7.patch

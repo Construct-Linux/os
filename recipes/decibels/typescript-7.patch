@@ -1,6 +1,6 @@
 --- a/tsconfig.json
 +++ b/tsconfig.json
-@@ -8,14 +8,14 @@
+@@ -8,16 +8,9 @@
      "allowJs": true,
      "checkJs": true,
      "outDir": "_build/tsc-out",
@@ -8,15 +8,14 @@
      "strict": true,
 -    "moduleResolution": "node",
 -    "baseUrl": ".",
-+    "moduleResolution": "bundler",
-     "paths": {
-       "*": [
+-    "paths": {
+-      "*": [
 -        "*",
 -        "types",
 -        "gi-types"
-+        "./*",
-+        "./types",
-+        "./gi-types"
-       ]
-     },
+-      ]
+-    },
++    "moduleResolution": "bundler",
      "typeRoots": [
+       "gi-types",
+     ],
