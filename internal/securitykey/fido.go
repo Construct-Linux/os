@@ -23,17 +23,33 @@ import (
 // does not orphan its keys.
 const origin = "pam://construct"
 
-// Devices are the hidraw nodes of the FIDO2 keys plugged in, as fido2-token lists them.
-func Devices(ctx context.Context) ([]string, error) {
+// Device is a FIDO2 key plugged in: its hidraw node, and the name it gives itself, its node when
+// it gives none.
+type Device struct {
+	Path string `json:"device"`
+	Name string `json:"name"`
+}
+
+// Devices are the FIDO2 keys plugged in, as fido2-token lists them: "/dev/hidraw4: vendor=0x1050,
+// product=0x0407 (Yubico YubiKey OTP+FIDO+CCID)".
+func Devices(ctx context.Context) ([]Device, error) {
 	var out bytes.Buffer
 	if err := (program.With{Stdout: &out}).Run(ctx, "fido2-token", "-L"); err != nil {
 		return nil, err
 	}
-	var devs []string
+	var devs []Device
 	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
-		if dev, _, ok := strings.Cut(line, ":"); ok && strings.HasPrefix(dev, "/dev/") {
-			devs = append(devs, dev)
+		path, rest, ok := strings.Cut(line, ":")
+		if !ok || !strings.HasPrefix(path, "/dev/") {
+			continue
 		}
+		d := Device{Path: path, Name: path}
+		if rest = strings.TrimSpace(rest); strings.HasSuffix(rest, ")") {
+			if i := strings.LastIndex(rest, "("); i >= 0 {
+				d.Name = rest[i+1 : len(rest)-1]
+			}
+		}
+		devs = append(devs, d)
 	}
 	return devs, nil
 }

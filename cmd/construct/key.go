@@ -38,8 +38,31 @@ func keyCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 		return keyLockOnRemoval(args[1:], stdout, "/etc")
 	case "removed":
 		return keyRemoved(ctx, "/etc")
+	case "devices":
+		return keyDevices(ctx, args[1:], stdout)
 	}
-	return fmt.Errorf("key: %q is none of list, add, remove, lock-on-removal, removed", args[0])
+	return fmt.Errorf("key: %q is none of list, add, remove, lock-on-removal, removed, devices", args[0])
+}
+
+// keyDevices lists the security keys plugged in - what can be added, or enrolled at install - as
+// text or, for the graphical installer, JSON.
+func keyDevices(ctx context.Context, args []string, stdout io.Writer) error {
+	fl := flag.NewFlagSet("key devices", flag.ContinueOnError)
+	asJSON := fl.Bool("json", false, "JSON: a list of {device, name}")
+	if err := fl.Parse(args); err != nil {
+		return err
+	}
+	devs, err := securitykey.Devices(ctx)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return json.NewEncoder(stdout).Encode(append([]securitykey.Device{}, devs...))
+	}
+	for _, d := range devs {
+		fmt.Fprintf(stdout, "%s\t%s\n", d.Path, d.Name)
+	}
+	return nil
 }
 
 func keyList(args []string, stdout io.Writer, root string) error {
@@ -257,7 +280,7 @@ func onlyKey(ctx context.Context) (string, error) {
 	if len(devs) != 1 {
 		return "", fmt.Errorf("%d security keys plugged in: plug in the one to add, or name it with --device", len(devs))
 	}
-	return devs[0], nil
+	return devs[0].Path, nil
 }
 
 // keyPassword is the person's password, which unlocks the LUKS2 header for a key's slot: typed

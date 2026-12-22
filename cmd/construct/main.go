@@ -52,7 +52,7 @@ const usage = `usage:
   construct diagnose   [-o DIR] [--power-seconds N]
   construct channel    [CHANNEL]
   construct key        list [--json] | add --name NAME [--device DEV] [--user NAME] [--pin-file FILE|-] | remove --name NAME | lock-on-removal [on|off]
-                   | removed (udev's, when a key is unplugged)
+                   | devices [--json] | removed (udev's, when a key is unplugged)
   construct 1password  install | update`
 
 // interruptible is the context every command runs on, cancelled by what ends a command early, so

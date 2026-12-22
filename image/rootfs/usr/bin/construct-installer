@@ -7,7 +7,6 @@ import argparse
 import gettext
 import json
 import os
-import re
 import sys
 
 import gi
@@ -263,21 +262,14 @@ class Installer(Adw.ApplicationWindow):
         self.person_hint.set_text(hint)
         self.person_next.set_sensitive(hint == "" and self.name.get_text().strip() != "")
 
-    # The security keys plugged in, as fido2-token lists them: "/dev/hidraw4: vendor=..., product=...
-    # (Yubico YubiKey OTP+FIDO+CCID)".
+    # The security keys plugged in, each by its node and its name: construct's list.
     def read_keys(self):
         try:
-            proc = Gio.Subprocess.new(["fido2-token", "-L"], Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE)
+            proc = Gio.Subprocess.new([CLI, "key", "devices", "--json"], Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE)
             _ok, out, _err = proc.communicate_utf8(None, None)
-        except GLib.Error:
+            return json.loads(out) if proc.get_successful() and out else []
+        except (GLib.Error, ValueError):
             return []
-        keys = []
-        for line in (out or "").splitlines():
-            dev, sep, rest = line.partition(":")
-            if sep and dev.startswith("/dev/"):
-                name = re.search(r"\(([^)]*)\)\s*$", rest)
-                keys.append({"device": dev, "name": name.group(1) if name else dev})
-        return keys
 
     # A security key opens the disk at start with its PIN and a touch, beside the password, and
     # signs the person in with a touch. Optional: Next with none chosen installs without one.
