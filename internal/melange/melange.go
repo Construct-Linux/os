@@ -1,8 +1,9 @@
 // Package melange reads the recipes in recipes/, melange's YAML, for what the build, the locks,
 // the forks and the weekly watch need of them: the package a recipe makes and at which version
-// and epoch, its subpackages, what its build and its package need, and what its git-checkouts
-// clone. It is the one reader of them, line by line - no YAML library - in the layout melange's
-// own recipes use, two spaces a level; a name or a source it cannot make is refused, not guessed.
+// and epoch, its subpackages, what its build and its package need, what its git-checkouts clone
+// and what its patch steps apply. It is the one reader of them, line by line - no YAML library -
+// in the layout melange's own recipes use, two spaces a level; a name or a source it cannot make
+// is refused, not guessed.
 package melange
 
 import (
@@ -29,6 +30,9 @@ type Recipe struct {
 	Makes []string
 	// Checkouts are its git-checkouts, in the recipe's order.
 	Checkouts []Checkout
+	// Patches are what its patch steps apply, in order, named as the steps name them: from the
+	// directory melange builds in, the recipes'.
+	Patches []string
 }
 
 // Checkout is a git-checkout, its ${{...}} substituted: the repository, the branch or the tag it
@@ -58,7 +62,7 @@ func Read(path string) (Recipe, error) {
 	defer f.Close()
 	r := Recipe{File: strings.TrimSuffix(filepath.Base(path), ".yaml")}
 	vals := map[string]string{} // what ${{group.key}} stands for, by "group.key"
-	var transforms, checkouts, subs []map[string]string
+	var transforms, checkouts, patches, subs []map[string]string
 	data := map[string][]string{} // the keys of each of the recipe's data ranges, by its name
 	var top, list, dataRange string
 	var cur map[string]string // the git-checkout or var-transform being read
@@ -125,6 +129,9 @@ func Read(path string) (Recipe, error) {
 		case item && isKey && key == "uses" && value == "git-checkout":
 			cur, curIndent = map[string]string{}, indent+2
 			checkouts = append(checkouts, cur)
+		case item && isKey && key == "uses" && value == "patch":
+			cur, curIndent = map[string]string{}, indent+2
+			patches = append(patches, cur)
 		case cur != nil && isKey && key != "with":
 			cur[key] = value
 		}
@@ -189,6 +196,14 @@ func Read(path string) (Recipe, error) {
 			return Recipe{}, fmt.Errorf("%s: git-checkout: a repository and one of branch or tag", path)
 		}
 		r.Checkouts = append(r.Checkouts, co)
+	}
+	for _, p := range patches {
+		for _, name := range strings.Fields(subst(p["patches"])) {
+			if strings.Contains(name, "${{") {
+				return Recipe{}, fmt.Errorf("%s: patch %s is not one this reader substitutes", path, name)
+			}
+			r.Patches = append(r.Patches, name)
+		}
 	}
 	return r, nil
 }

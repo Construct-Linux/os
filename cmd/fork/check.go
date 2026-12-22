@@ -11,11 +11,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/Construct-Linux/os/internal/forks"
+	"github.com/Construct-Linux/os/internal/melange"
 )
 
 // checkCmd says whether the fork's tree holds after a merge or a resolution: no conflict left,
@@ -131,7 +131,11 @@ func checkFork(ctx context.Context, w where, name string, out io.Writer) error {
 			fail("%s: does not parse:\n%s", f, strings.TrimSpace(stderr.String()))
 		}
 	}
-	for _, patch := range recipePatches(pin) {
+	patches, err := recipePatches(pin)
+	if err != nil {
+		fail("%v", err)
+	}
+	for _, patch := range patches {
 		// git apply runs in the checkout: the patch is named from there.
 		if abs, err := filepath.Abs(patch); err == nil {
 			patch = abs
@@ -223,23 +227,15 @@ func shell51(metadata []byte) error {
 	return nil
 }
 
-// patchLine is a patch step's list, its names apart by spaces.
-var patchLine = regexp.MustCompile(`(?m)^[ \t]+patches:[ \t]*([^#\n]*)`)
-
-// recipePatches are the patches the recipe applies over the checkout, relative to the recipes
-// directory, as melange's patch pipeline reads them.
-func recipePatches(pin forks.Pin) []string {
-	b, err := os.ReadFile(pin.Recipe)
-	if err != nil {
-		return nil
-	}
+// recipePatches are the patches the recipe's patch steps apply over the checkout, from the
+// recipes directory melange builds in.
+func recipePatches(pin forks.Pin) ([]string, error) {
+	r, err := melange.Read(pin.Recipe)
 	var paths []string
-	for _, m := range patchLine.FindAllStringSubmatch(string(b), -1) {
-		for _, p := range strings.Fields(m[1]) {
-			paths = append(paths, filepath.Join(filepath.Dir(pin.Recipe), p))
-		}
+	for _, p := range r.Patches {
+		paths = append(paths, filepath.Join(filepath.Dir(pin.Recipe), p))
 	}
-	return paths
+	return paths, err
 }
 
 // readded are the files the fork had deleted since the base that the merge, in progress or just
