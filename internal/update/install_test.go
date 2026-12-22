@@ -211,16 +211,18 @@ func sysfs(t *testing.T, files map[string]string, links map[string]string) strin
 // itself is the first that is neither removable nor on USB: the machine's own.
 func TestTheDiskPickedIsTheMachinesOwn(t *testing.T) {
 	sys := sysfs(t, map[string]string{
-		"devices/pci0000:00/0000:00:14.0/usb2/2-1/block/sda/size":         "61440000\n",
-		"devices/pci0000:00/0000:00:14.0/usb2/2-1/block/sda/removable":    "1\n",
-		"devices/pci0000:00/0000:00:1d.0/nvme/nvme0/nvme0n1/size":         "2000409264\n",
-		"devices/pci0000:00/0000:00:1d.0/nvme/nvme0/nvme0n1/removable":    "0\n",
-		"devices/pci0000:00/0000:00:1d.0/nvme/nvme0/nvme0n1/device/model": "Samsung SSD 990 PRO 1TB  \n",
-		"devices/virtual/block/sdb/size":                                  "61440000\n",
-		"devices/virtual/block/sr0/size":                                  "1064960\n",
-		"devices/virtual/block/loop0/size":                                "100\n",
-		"devices/virtual/block/dm-0/size":                                 "100\n",
-		"devices/virtual/block/sdc/size":                                  "0\n",
+		"devices/pci0000:00/0000:00:14.0/usb2/2-1/block/sda/size":                     "61440000\n",
+		"devices/pci0000:00/0000:00:14.0/usb2/2-1/block/sda/removable":                "1\n",
+		"devices/pci0000:00/0000:00:1d.0/nvme/nvme0/nvme0n1/size":                     "2000409264\n",
+		"devices/pci0000:00/0000:00:1d.0/nvme/nvme0/nvme0n1/removable":                "0\n",
+		"devices/pci0000:00/0000:00:1d.0/nvme/nvme0/nvme0n1/device/model":             "Samsung SSD 990 PRO 1TB  \n",
+		"devices/pci0000:00/0000:00:1d.0/nvme/nvme0/nvme0n1/queue/logical_block_size": "512\n",
+		"devices/pci0000:00/0000:00:14.0/usb2/2-1/block/sda/queue/logical_block_size": "512\n",
+		"devices/virtual/block/sdb/size":                                              "61440000\n",
+		"devices/virtual/block/sr0/size":                                              "1064960\n",
+		"devices/virtual/block/loop0/size":                                            "100\n",
+		"devices/virtual/block/dm-0/size":                                             "100\n",
+		"devices/virtual/block/sdc/size":                                              "0\n",
 	}, map[string]string{
 		"block/sda":     "../devices/pci0000:00/0000:00:14.0/usb2/2-1/block/sda",
 		"block/nvme0n1": "../devices/pci0000:00/0000:00:1d.0/nvme/nvme0/nvme0n1",
@@ -276,6 +278,7 @@ func TestADiskInUseIsRefused(t *testing.T) {
 		files[dir+"/size"] = "2000409264\n"
 		files[dir+"/removable"] = "0\n"
 		files[dir+"/dev"] = d.dev + "\n"
+		files[dir+"/queue/logical_block_size"] = "512\n"
 		files[dir+"/"+d.part+"/partition"] = d.part[len(d.part)-1:] + "\n"
 		files[dir+"/"+d.part+"/dev"] = d.partDev + "\n"
 		links["block/"+d.name] = "../" + dir
@@ -306,6 +309,53 @@ func TestADiskInUseIsRefused(t *testing.T) {
 	write(t, filepath.Join(dev, "sda"), "")
 	if _, err := Resolve(filepath.Join(dev, "sda"), dev, disks); err == nil || !strings.Contains(err.Error(), "mounted") {
 		t.Errorf("an install on sda, whose sda1 is mounted, is not refused: %v", err)
+	}
+}
+
+// A disk an install cannot lay its table on is listed with why, and never picked: one smaller than
+// the table, or of 4096-byte sectors (the table is written in 512-byte ones). An eMMC's boot areas
+// and its replay-protected one, which the kernel lists as disks beside it, are no disks at all,
+// and an eMMC comes after an NVMe: soldered on beside one, it is the smaller and slower.
+func TestADiskTheInstallCannotTakeIsNeverPicked(t *testing.T) {
+	files, links := map[string]string{}, map[string]string{}
+	for _, d := range []struct {
+		name          string
+		sectors, size int64
+	}{
+		{"mmcblk0", 512, 64 << 30}, {"mmcblk0boot0", 512, 4 << 20}, {"mmcblk0boot1", 512, 4 << 20}, {"mmcblk0rpmb", 512, 4 << 20},
+		{"nvme0n1", 4096, 1 << 40}, {"nvme1n1", 512, 1 << 40}, {"sda", 512, 1 << 30},
+	} {
+		dir := "devices/pci0000:00/" + d.name
+		files[dir+"/size"] = fmt.Sprintf("%d\n", d.size/512)
+		files[dir+"/removable"] = "0\n"
+		files[dir+"/queue/logical_block_size"] = fmt.Sprintf("%d\n", d.sectors)
+		links["block/"+d.name] = "../" + dir
+	}
+	disks, err := Disks(sysfs(t, files, links), procfs(t, "", ""), "")
+	must(t, err)
+	var names []string
+	refused := map[string]string{}
+	for _, d := range disks {
+		names = append(names, d.Name)
+		refused[d.Name] = d.Refused
+	}
+	if !slices.Equal(names, []string{"mmcblk0", "nvme0n1", "nvme1n1", "sda"}) {
+		t.Errorf("the disks are %v", names)
+	}
+	for name, want := range map[string]string{"nvme0n1": "4096", "sda": "needs"} {
+		if !strings.Contains(refused[name], want) {
+			t.Errorf("%s is refused for %q, want %q", name, refused[name], want)
+		}
+	}
+	if refused["mmcblk0"] != "" || refused["nvme1n1"] != "" {
+		t.Errorf("a disk an install takes is refused: %v", refused)
+	}
+	if d, err := Default(disks); err != nil || d.Name != "nvme1n1" {
+		t.Errorf("picked %+v, %v", d, err)
+	}
+	alone := slices.DeleteFunc(slices.Clone(disks), func(d BlockDisk) bool { return d.Name == "nvme1n1" })
+	if d, err := Default(alone); err != nil || d.Name != "mmcblk0" {
+		t.Errorf("with no NVMe an install takes, picked %+v, %v", d, err)
 	}
 }
 
