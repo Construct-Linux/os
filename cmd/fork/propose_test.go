@@ -235,3 +235,86 @@ func hasArgs(call []string, pairs ...string) bool {
 	}
 	return true
 }
+
+// week is one run of the forks workflow after upstream committed file: merge and propose, the
+// fork already cloned. It says what propose answered.
+func (h hub) week(t *testing.T, file string) error {
+	t.Helper()
+	write(t, h.upstream, file, file+"\n")
+	git(t, h.upstream, "add", file)
+	git(t, h.upstream, "commit", "-q", "-m", file+": add")
+	var out bytes.Buffer
+	if err := mergeCmd(t.Context(), h.args(), &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if rs := h.results(t); len(rs) != 1 || rs[0].Result != "merged" {
+		t.Fatalf("merge came to %+v\n%s", rs, out.String())
+	}
+	return proposeCmd(t.Context(), h.args(), &out)
+}
+
+// personCommits pushes a commit of a person's onto branch of the bare repository origin, as one
+// would who took up the workflow's pull request or upstream-merge, and says what it is.
+func personCommits(t *testing.T, origin, branch string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "person")
+	git(t, filepath.Dir(dir), "clone", "-q", "-b", branch, origin, dir)
+	write(t, dir, "person.txt", "a person's\n")
+	git(t, dir, "add", "person.txt")
+	git(t, dir, "-c", "user.email=person@example.com", "commit", "-q", "-m", "a person's fix")
+	git(t, dir, "push", "-q", "origin", branch)
+	return git(t, dir, "rev-parse", "HEAD")
+}
+
+// What the workflow pushed, it replaces the next week; a commit a person pushed on either of its
+// branches - the fork's upstream-merge, this repository's fork/<fork> - it leaves where it is,
+// and says so.
+func TestProposeKeepsAPersonsCommit(t *testing.T) {
+	h := newHub(t)
+	h.clone(t)
+	if err := h.week(t, "c.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.week(t, "d.txt"); err != nil {
+		t.Fatalf("the workflow's own branches, a week on: %v", err)
+	}
+	head := git(t, h.fork, "rev-parse", "HEAD")
+	if got := git(t, h.forkOrigin, "rev-parse", "upstream-merge"); got != head {
+		t.Errorf("upstream-merge is %s, not the second week's merge %s", got, head)
+	}
+	if pin := git(t, h.origin, "show", "fork/thefork:recipes/thefork.yaml"); !strings.Contains(pin, "expected-commit: "+head) {
+		t.Errorf("fork/thefork pins:\n%s", pin)
+	}
+
+	merge := personCommits(t, h.forkOrigin, "upstream-merge")
+	pr := personCommits(t, h.origin, "fork/thefork")
+	if err := h.week(t, "e.txt"); err == nil {
+		t.Error("propose said nothing of the branches it left")
+	}
+	if got := git(t, h.forkOrigin, "rev-parse", "upstream-merge"); got != merge {
+		t.Errorf("the person's commit on upstream-merge was replaced by %s", got)
+	}
+	if got := git(t, h.origin, "rev-parse", "fork/thefork"); got != pr {
+		t.Errorf("the person's commit on fork/thefork was replaced by %s", got)
+	}
+}
+
+// A person's commit on this repository's fork/<fork> alone is theirs as well, while the fork's
+// upstream-merge, still the workflow's own, moves on to the week's merge.
+func TestProposeKeepsAPersonsPullRequestBranch(t *testing.T) {
+	h := newHub(t)
+	h.clone(t)
+	if err := h.week(t, "c.txt"); err != nil {
+		t.Fatal(err)
+	}
+	pr := personCommits(t, h.origin, "fork/thefork")
+	if err := h.week(t, "d.txt"); err == nil {
+		t.Error("propose said nothing of the branch it left")
+	}
+	if got := git(t, h.origin, "rev-parse", "fork/thefork"); got != pr {
+		t.Errorf("the person's commit on fork/thefork was replaced by %s", got)
+	}
+	if got, head := git(t, h.forkOrigin, "rev-parse", "upstream-merge"), git(t, h.fork, "rev-parse", "HEAD"); got != head {
+		t.Errorf("upstream-merge is %s, not the week's merge %s", got, head)
+	}
+}
