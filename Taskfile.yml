@@ -25,6 +25,9 @@ vars:
   # Gives the person back, with all they hold, the paths that follow it, which a container wrote
   # as root: in build/versions.env's wolfi-base, to their uid and gid.
   HANDBACK: docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.WOLFI_BASE_IMAGE}} chown -R {{.UID}}:{{.GID}}
+  # The channel every release goes to first, and machines follow by default (internal/update
+  # DefaultChannel).
+  FIRST_CHANNEL: testing
   # The signing keys as files, outside the repository and never in a container (task usb): a
   # person's own builds and the harness's throwaway keys.
   SIGNING_HOME: '{{.SIGNING_HOME | default (print .HOME "/.local/share/construct/keys")}}'
@@ -695,7 +698,7 @@ tasks:
       - aws s3 sync --only-show-errors keys/ {{.DIST}}/keys/
       - aws s3 cp --only-show-errors _output/release-key/pcr-public.pem {{.DIST}}/keys/pcr-public.pem
       - task: release:index
-        vars: {VERSION: '{{.VERSION}}', CHANNEL: testing, ADD: '{{.REL}}/SHA256SUMS', NEW: '{{.NEW}}'}
+        vars: {VERSION: '{{.VERSION}}', CHANNEL: '{{.FIRST_CHANNEL}}', ADD: '{{.REL}}/SHA256SUMS', NEW: '{{.NEW}}'}
 
   release:index:
     internal: true
@@ -727,7 +730,7 @@ tasks:
     desc: "Offer a release testing proved to the next channel: task release:promote VERSION=20261004.1 [FROM=testing] [TO=stable] [NEW=true, the first time TO gets a release]. Signs with the KMS release key: AWS credentials that may, and CONSTRUCT_DIST_BUCKET (infra output buckets.dist)."
     requires: {vars: [VERSION, CONSTRUCT_DIST_BUCKET]}
     vars:
-      FROM: '{{.FROM | default "testing"}}'
+      FROM: '{{.FROM | default .FIRST_CHANNEL}}'
       TO: '{{.TO | default "stable"}}'
     cmds:
       - mkdir -p _output/channel

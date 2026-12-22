@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Construct-Linux/os/internal/fsx"
+	"github.com/Construct-Linux/os/internal/update"
 )
 
 // A machine follows a channel: testing, the default sysupdate component (usr/lib/sysupdate.d), or
@@ -19,10 +20,7 @@ import (
 // nothing for testing. GNOME Software reads none of it: it updates through systemd-sysupdated's
 // host target, the default component, which linkDefault makes the followed channel's.
 
-const (
-	channelFile    = "etc/construct/channel"
-	defaultChannel = "testing"
-)
+const channelFile = "etc/construct/channel"
 
 // channelCmd prints the channel the machine follows and those it could, or, given one, follows it
 // from the next check on.
@@ -47,7 +45,7 @@ func channelCmd(args []string, w io.Writer, root string) error {
 		return errors.New("following a channel changes the machine's updates: sudo construct channel " + ch)
 	}
 	file := filepath.Join(root, channelFile)
-	if ch == defaultChannel {
+	if ch == update.DefaultChannel {
 		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -86,14 +84,14 @@ func channelsOf(root string) ([]string, error) {
 func currentChannel(root string) string {
 	b, err := os.ReadFile(filepath.Join(root, channelFile))
 	if err != nil {
-		return defaultChannel
+		return update.DefaultChannel
 	}
 	for _, line := range strings.Split(string(b), "\n") {
 		if v, ok := strings.CutPrefix(line, "SYSUPDATE_COMPONENT=--component="); ok && v != "" {
 			return v
 		}
 	}
-	return defaultChannel
+	return update.DefaultChannel
 }
 
 // linkedDefault is where linkDefault puts the default component's transfers: /run's sysupdate.d,

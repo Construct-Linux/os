@@ -22,13 +22,6 @@ import (
 // <updates>/releases/<version>/, which the CDN redirects a channel's file to, so an index is the
 // only thing a channel holds.
 
-// channels are the channels machines follow, each its own sysupdate component
-// (sysupdate.<channel>.d, construct channel). The first is also the default component, which a
-// machine that names none follows: testing, which every release goes to (release:publish); stable
-// has only what a person promoted, and a machine following a channel no release reaches never
-// updates.
-var channels = []string{"testing", "stable"}
-
 // stickName is a version's stick at dl.<domain>, one file a version, which dl's SHA256SUMS lists
 // as a channel's index lists releases.
 func stickName(version string) string { return update.ImageID + "_" + version + ".raw.xz" }
