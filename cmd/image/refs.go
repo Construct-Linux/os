@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/Construct-Linux/os/internal/account"
 )
@@ -36,6 +37,7 @@ func refs(root string) []string {
 	r.cups()
 	r.tmpfilesOverrides()
 	r.shellKeys()
+	r.locales()
 	r.libraries()
 	sort.Strings(r.problems)
 	return slices.Compact(r.problems)
@@ -509,6 +511,43 @@ func gvariantStrings(v string) []string {
 }
 
 var gvariantString = regexp.MustCompile(`'([^']*)'|"([^"]*)"`)
+
+// locales checks that the locales etc/locale.conf gives the system are ones the root compiles.
+// The installer gives a machine the live session's locale, which starts at this one and changes
+// only in GNOME's chooser, and the chooser lists the locales the root has: so this is the one an
+// installer could offer without its glibc-locale-*, and glibc would fall back to C, the desktop
+// speaking English whatever its catalogs.
+func (r *refChecker) locales() {
+	eachLine(filepath.Join(r.root, "etc/locale.conf"), func(line string) {
+		k, v, ok := strings.Cut(line, "=")
+		if v = strings.Trim(v, `"`); ok && (k == "LANG" || strings.HasPrefix(k, "LC_")) && !r.compiledLocale(v) {
+			r.fail("etc/locale.conf: %s=%s is no locale the root has: its glibc-locale-* in image/apko.yaml", k, v)
+		}
+	})
+}
+
+// compiledLocale is whether glibc finds name's data in the root: under its name, or with its
+// codeset normalized as glibc names the directory (UTF-8 is utf8), or built in (C, POSIX).
+func (r *refChecker) compiledLocale(name string) bool {
+	if name == "C" || name == "POSIX" {
+		return true
+	}
+	dirs := []string{name}
+	lang, modifier, hasModifier := strings.Cut(name, "@")
+	if base, codeset, ok := strings.Cut(lang, "."); ok {
+		n := base + "." + strings.Map(func(c rune) rune {
+			if unicode.IsLetter(c) || unicode.IsDigit(c) {
+				return unicode.ToLower(c)
+			}
+			return -1
+		}, codeset)
+		if hasModifier {
+			n += "@" + modifier
+		}
+		dirs = append(dirs, n)
+	}
+	return slices.ContainsFunc(dirs, func(d string) bool { return r.exists("usr/lib/locale/" + d + "/LC_CTYPE") })
+}
 
 // libraries checks that the loader finds every library the root's ELF files link.
 func (r *refChecker) libraries() {
