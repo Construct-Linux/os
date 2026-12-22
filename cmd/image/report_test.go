@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -92,6 +93,29 @@ func TestTheWholeJournalIsFetchedOnce(t *testing.T) {
 	for file, want := range map[string]string{"journal.txt": "before it", "journal-context.txt": "before it"} {
 		if b, err := os.ReadFile(filepath.Join(r.dir, file)); err != nil || !strings.Contains(string(b), want) {
 			t.Errorf("%s: %q, %v", file, b, err)
+		}
+	}
+}
+
+// A file the report names for a person to read - the boot's times, the journal's errors - and
+// cannot write is a failure of its own, as a screenshot it cannot take is: a run whose logs went
+// nowhere said nothing of it.
+func TestAReportFileNotWrittenFails(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// A directory that is a file: nothing can be written under it.
+	dir := filepath.Join(t.TempDir(), "test")
+	if err := os.WriteFile(dir, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := &report{dir: dir}
+	r.system(&guest{cid: 1})
+	for _, file := range []string{"boot.txt", "journal-errors.txt"} {
+		if !slices.ContainsFunc(r.results, func(x result) bool { return x.name == "file "+file && !x.ok }) {
+			t.Errorf("%s was not written, and no check failed for it", file)
 		}
 	}
 }
