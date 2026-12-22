@@ -286,6 +286,22 @@ func TestDropPackages(t *testing.T) {
 	}
 }
 
+// A trim that matches nothing in the initrd, or a package to drop that it does not install, is
+// a stale entry: it fails the build, as setuid.go's lists do, instead of piling up.
+func TestStaleInitrdEntriesFail(t *testing.T) {
+	stage := tree(t, map[string]string{
+		"usr/lib/apk/db/installed": "P:curl\nV:8-r0\nF:usr/bin\nR:curl\n",
+		"usr/bin/curl":             "x",
+		"usr/share/doc/a":          "a",
+	})
+	if err := removeGlobs(stage, []string{"usr/share/doc", "usr/share/man"}); err == nil || !strings.Contains(err.Error(), "usr/share/man") {
+		t.Errorf("a trim that matches nothing: %v", err)
+	}
+	if err := dropPackages(stage, []string{"curl", "libssl3"}); err == nil || !strings.Contains(err.Error(), "libssl3") {
+		t.Errorf("a package the initrd does not install: %v", err)
+	}
+}
+
 // Files with the same contents and mode become one inode; a file that differs stays its own.
 func TestLinkDuplicates(t *testing.T) {
 	root := tree(t, map[string]string{"a/lib.so": "same", "b/lib.so": "same", "c/other.so": "different"})

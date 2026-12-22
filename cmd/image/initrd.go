@@ -60,6 +60,22 @@ var initrdDrop = []string{
 	"cyrus-sasl-heimdal-libs", "libldap-2.7", "quota-tools", "libcrypto3", "libssl3",
 }
 
+// removeGlobs removes what each of globs matches under stage.
+func removeGlobs(stage string, globs []string) error {
+	for _, p := range globs {
+		matches, err := filepath.Glob(filepath.Join(stage, p))
+		if err != nil {
+			return err
+		}
+		for _, m := range matches {
+			if err := os.RemoveAll(m); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // dropPackages removes the files the apk database under stage lists for each of names.
 func dropPackages(stage string, names []string) error {
 	f, err := os.Open(filepath.Join(stage, "usr/lib/apk/db/installed"))
@@ -139,16 +155,8 @@ func buildInitrd(osRelease, dst string) error {
 			return err
 		}
 	}
-	for _, p := range initrdTrim {
-		matches, err := filepath.Glob(filepath.Join(stage, p))
-		if err != nil {
-			return err
-		}
-		for _, m := range matches {
-			if err := os.RemoveAll(m); err != nil {
-				return err
-			}
-		}
+	if err := removeGlobs(stage, initrdTrim); err != nil {
+		return err
 	}
 	if err := dropPackages(stage, initrdDrop); err != nil {
 		return err
