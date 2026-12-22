@@ -9,7 +9,9 @@ import (
 	"flag"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"testing"
 )
@@ -17,22 +19,19 @@ import (
 // As runs the calling test again as uid and gid in a user namespace and reports how that run
 // went. It answers true in that run and false in the caller's, which then returns. A CI runner
 // that cannot make the namespace, or a run that skips, fails the test instead of skipping it:
-// check.yml lets the runner make one, and what a test needs one for would go unchecked.
+// check.yml lets the runner make one, and what a test needs one for would go unchecked. The run
+// has a mount namespace of its own too: what it mounts over the root's directories, as root, is
+// its alone and gone with it.
 func As(t *testing.T, uid, gid int) bool {
 	t.Helper()
 	const env = "CONSTRUCT_TEST_USERNS"
 	if os.Getenv(env) != "" {
 		return true
 	}
-	// An empty -test.gocoverdir is the flag's default: a run without coverage writes none.
-	dir, err := coverDir(testing.CoverMode() != "", flag.Lookup("test.gocoverdir").Value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v", "-test.gocoverdir="+dir)
-	cmd.Env = append(os.Environ(), env+"="+strconv.Itoa(uid))
+	cmd := Again(t, env+"="+strconv.Itoa(uid))
+	cmd.Args = append(cmd.Args, "-test.v")
 	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Cloneflags:  syscall.CLONE_NEWUSER,
+		Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS,
 		UidMappings: []syscall.SysProcIDMap{{ContainerID: uid, HostID: os.Getuid(), Size: 1}},
 		GidMappings: []syscall.SysProcIDMap{{ContainerID: gid, HostID: os.Getgid(), Size: 1}},
 	}
@@ -50,23 +49,40 @@ func As(t *testing.T, uid, gid int) bool {
 	return false
 }
 
-// coverDir is where a covered run's counters go: where the caller's go, of which its profile is
-// made once its tests end; otherwise what runs only in the namespace is covered by no test, and no
-// mutant of it is ever run. go test names that directory (dir); a binary given -test.coverprofile
-// alone makes one only as it ends, so it is given one now, left behind since the profile is made
-// after every cleanup. A run without coverage has none.
-func coverDir(covered bool, dir flag.Value) (string, error) {
-	if !covered {
-		return "", nil
+// Again is the command that runs the calling test again, alone, in a process of its own, with env
+// added to its environment. What that run executes counts toward the caller's coverage as the
+// caller's own: go test -cover's, and the map of which test runs which line that task mutate's
+// gremlins selects a mutant's tests by, which would otherwise find nothing run in such a process
+// and leave its mutants not covered.
+func Again(t *testing.T, env ...string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), env...)
+	if dir := coverDir(t); dir != "" {
+		// The flag for a run that ends as tests do, the variable for one that calls os.Exit.
+		cmd.Args = append(cmd.Args, "-test.gocoverdir="+dir)
+		cmd.Env = append(cmd.Env, "GOCOVERDIR="+dir)
 	}
-	if dir.String() == "" {
-		d, err := os.MkdirTemp("", "testns-cover-")
+	return cmd
+}
+
+// coverMu keeps one test's coverDir from racing another's, as parallel tests would.
+var coverMu sync.Mutex
+
+// coverDir is the directory this test binary merges coverage counters from as it ends, "" when it
+// counts none. go test -cover names one; a binary given only -test.coverprofile, as gremlins runs
+// each test for its map, makes its own at the end, which no other process could write to, so it is
+// named here first: beside the profile, which gremlins removes with its own directory.
+func coverDir(t *testing.T) string {
+	coverMu.Lock()
+	defer coverMu.Unlock()
+	dir, profile := flag.Lookup("test.gocoverdir").Value, flag.Lookup("test.coverprofile").Value
+	if dir.String() == "" && filepath.IsAbs(profile.String()) {
+		d, err := os.MkdirTemp(filepath.Dir(profile.String()), "gocoverdir-")
 		if err != nil {
-			return "", err
+			t.Fatal(err)
 		}
-		if err := dir.Set(d); err != nil {
-			return "", err
-		}
+		_ = dir.Set(d) // a string flag takes any value
 	}
-	return dir.String(), nil
+	return dir.String()
 }
