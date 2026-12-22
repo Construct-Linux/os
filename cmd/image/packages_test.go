@@ -131,13 +131,16 @@ func unbumpedRecipes(t *testing.T, root string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Each changed recipe, and whether a file in its directory changed: a patch its pipeline
+	// applies changes the package as surely as its yaml does.
 	names := map[string]bool{}
 	for _, p := range strings.Fields(changed) {
-		name, _, _ := strings.Cut(strings.TrimPrefix(p, "recipes/"), "/")
-		names[strings.TrimSuffix(name, ".yaml")] = true
+		name, _, inDir := strings.Cut(strings.TrimPrefix(p, "recipes/"), "/")
+		name = strings.TrimSuffix(name, ".yaml")
+		names[name] = names[name] || inDir
 	}
 	var unbumped []string
-	for name := range names {
+	for name, dirChanged := range names {
 		file := filepath.Join(root, "recipes", name+".yaml")
 		if _, err := os.Stat(file); err != nil {
 			continue // removed
@@ -162,7 +165,7 @@ func unbumpedRecipes(t *testing.T, root string) []string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if was.APK() == now.APK() && withoutComments(old) != withoutComments(string(text)) {
+		if was.APK() == now.APK() && (dirChanged || withoutComments(old) != withoutComments(string(text))) {
 			unbumped = append(unbumped, fmt.Sprintf("recipes/%s changed since %.12s but still makes %s: raise its epoch", name, base, now.APK()))
 		}
 	}
