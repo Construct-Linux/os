@@ -47,7 +47,7 @@ app.register(None)
 w = m.Installer(app)
 # A VM with the stick alone has no disk to install on: one stands in, as construct disks lists them.
 if w.disk is None:
-    w.disk = {"path": "/dev/nvme0n1", "model": "Test disk", "size": 64 << 30, "serial": "",
+    w.disk = {"path": "/dev/nvme0n1", "model": "Test disk", "size": 64 << 30, "size_text": "64.0 GiB", "serial": "",
               "removable": False, "usb": False, "refused": "", "default": True}
     w.disks = [w.disk]
 w.nav.push(w.disk_page())
@@ -122,6 +122,11 @@ def find(widget, match):
     return None
 
 
+# The disk's size reads as construct says it, on the confirmation as on the disk page.
+confirm = find(w.nav.get_visible_page(), lambda c: isinstance(c, Adw.StatusPage))
+assert w.disk["size_text"] in confirm.get_description(), "the confirmation says: %r" % confirm.get_description()
+
+
 # The disk page shows what construct disks --json says and decides nothing of its own: a disk
 # construct refuses is listed with why and cannot be chosen, and none is chosen for the person but
 # the one construct marks default - here none, as when the machine has only a USB disk.
@@ -133,10 +138,10 @@ def disk_page_of(listed):
         del m.Installer.read_disks
 
 
-small = {"path": "/dev/mmcblk0", "model": "", "size": 1 << 30, "serial": "", "removable": False, "usb": False,
-         "refused": "the disk is 1.0 GiB, and the desktop needs 25.3 GiB at least", "default": False}
-usb = {"path": "/dev/sda", "model": "USB disk", "size": 500 << 30, "serial": "", "removable": True, "usb": True,
-       "refused": "", "default": False}
+small = {"path": "/dev/mmcblk0", "model": "", "size": 1 << 30, "size_text": "1.0 GiB", "serial": "", "removable": False,
+         "usb": False, "refused": "the disk is 1.0 GiB, and the desktop needs 25.3 GiB at least", "default": False}
+usb = {"path": "/dev/sda", "model": "USB disk", "size": 500107862016, "size_text": "465.8 GiB", "serial": "",
+       "removable": True, "usb": True, "refused": "", "default": False}
 probe = disk_page_of([small, usb])
 assert probe.disk is None, "chosen for the person: %r" % probe.disk
 page = probe.disk_page()
@@ -145,8 +150,10 @@ assert row is not None and not row.get_sensitive() and small["refused"] in row.g
     "a disk construct refuses is offered: %r" % (row and row.get_subtitle())
 next_button = find(page, lambda c: isinstance(c, Gtk.Button) and c.get_label() == m._("Next"))
 assert not next_button.get_sensitive(), "Next with no disk chosen"
-find(find(page, lambda c: isinstance(c, Adw.ActionRow) and c.get_title() == usb["model"]),
-     lambda c: isinstance(c, Gtk.CheckButton)).set_active(True)
+usb_row = find(page, lambda c: isinstance(c, Adw.ActionRow) and c.get_title() == usb["model"])
+# A disk's size reads as construct disks says it, not as the installer would count it.
+assert usb_row.get_subtitle().startswith(usb["size_text"] + " "), "the USB disk's row: %r" % usb_row.get_subtitle()
+find(usb_row, lambda c: isinstance(c, Gtk.CheckButton)).set_active(True)
 assert probe.disk is usb and next_button.get_sensitive(), "the USB disk chosen: %r" % probe.disk
 probe.destroy()
 # With only disks construct refuses, the first page says so and why, and offers no install.
