@@ -105,4 +105,14 @@ func TestMove(t *testing.T) {
 	if moved.Version != "75" || moved.Epoch != 0 || moved.Commit != head {
 		t.Errorf("%+v", moved)
 	}
+	// A recipe whose lines the rewrite would miss is refused and left as it was.
+	noEpoch := strings.Replace(recipe, "  epoch: 8\n", "", 1)
+	write(t, dir, "gnome-shell-extension-dash-to-panel.yaml", noEpoch)
+	p, _ = Find(dir, "dash-to-panel")
+	if err := p.Move(head, "74", 9); err == nil {
+		t.Error("an epoch the recipe has no line for moved")
+	}
+	if b, _ := os.ReadFile(p.Recipe); string(b) != noEpoch {
+		t.Errorf("a refused move rewrote the recipe:\n%s", b)
+	}
 }
