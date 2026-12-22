@@ -23,6 +23,9 @@ type fakeVM struct {
 	// guest answers a shell command run in the machine as root: what it prints, and its exit status.
 	// 255 is ssh's own failure, which says why on stderr.
 	guest func(script string) (stdout string, code int)
+	// guestIn, when set, answers in guest's place, with what the command read on its standard
+	// input: GNOME Shell's Eval takes its JavaScript there.
+	guestIn func(script, stdin string) (stdout string, code int)
 	// boots is a machine the step starts: its sshd answers only while its QEMU runs, so a step
 	// that asks before the QEMU it started is up hears nothing, as from a machine still booting.
 	boots bool
@@ -127,7 +130,12 @@ func (fm *fakeVM) serve(c net.Conn) {
 		fm.mu.Lock()
 		out, code := connectionRefused, 255
 		if !fm.boots || fm.running != nil {
-			out, code = fm.guest(call.SSH[len(call.SSH)-1])
+			script := call.SSH[len(call.SSH)-1]
+			if fm.guestIn != nil {
+				out, code = fm.guestIn(script, call.Stdin)
+			} else {
+				out, code = fm.guest(script)
+			}
 		}
 		fm.mu.Unlock()
 		reply := fakeReply{Stdout: out, Code: code}

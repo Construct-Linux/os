@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -23,6 +26,7 @@ func TestNotConnected(t *testing.T) {
 		"ssh: connect to host vsock/4207 port 22: Connection refused":                                                              true,
 		"ssh: connect to host vsock/4207 port 22: Connection timed out":                                                            true,
 		"Timeout, server UNKNOWN not responding.":                                                                                  false,
+		"Read from remote host UNKNOWN: Connection timed out":                                                                      false,
 		"cat: /run/user/1000/construct-test/keyd.txt: No such file or directory":                                                   false,
 		"": false,
 	} {
@@ -290,6 +294,8 @@ func TestEvalReadsTheShellsAnswer(t *testing.T) {
 		`(true, "\"both ' and \\\"\"")`:    `"both ' and \""`,
 		`(true, '"á"')`:                    `"á"`,
 		`(true, '')`:                       ``,
+		`(true, nothing quoted)`:           ``,
+		`(true, '"cut short`:               ``,
 		`(false, "SyntaxError: it's bad")`: `SyntaxError: it's bad`,
 	} {
 		bin := t.TempDir()
@@ -331,4 +337,227 @@ func TestUntil(t *testing.T) {
 			t.Errorf("a d of 0 asked %d times", asked)
 		}
 	})
+}
+
+// fakeShell is a machine's root shell and its GNOME Shell as a test answers them, on a fakeVM of
+// its own: sh answers a shell command and what it read on its standard input, js the JavaScript
+// Shell's Eval runs - its value, as the
+// script makes it, or ok false for one that threw. Either is asked holding fm.mu, under which a
+// test reads what they kept.
+type fakeShell struct {
+	fm *fakeVM
+	sh func(script, stdin string) (string, int)
+	js func(src string) (value any, ok bool)
+}
+
+func newFakeShell(t *testing.T, sh func(script, stdin string) (string, int), js func(string) (any, bool)) *fakeShell {
+	t.Helper()
+	fs := &fakeShell{sh: sh, js: js}
+	fs.fm = newFakeVM(t, nil)
+	fs.fm.guestIn = fs.answer
+	return fs
+}
+
+func (fs *fakeShell) answer(script, stdin string) (string, int) {
+	if script != evalScript {
+		if fs.sh == nil {
+			return "", 0
+		}
+		return fs.sh(script, stdin)
+	}
+	_, enc, _ := strings.Cut(stdin, "base64_decode('")
+	enc, _, _ = strings.Cut(enc, "')")
+	b, _ := base64.StdEncoding.DecodeString(enc)
+	src := string(b)
+	var v any
+	ok := false
+	if fs.js != nil {
+		v, ok = fs.js(src)
+	}
+	if !ok {
+		return "(false, 'Error: the script threw')\n", 0
+	}
+	// evalJSON's script makes its value JSON text, which Eval encodes again.
+	if strings.Contains(src, "JSON.stringify(x ?? null)") {
+		j, _ := json.Marshal(v)
+		v = string(j)
+	}
+	j, _ := json.Marshal(v)
+	return "(true, '" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(string(j)) + "')\n", 0
+}
+
+// run tries a guest whose sshd did not answer again, 5 s later and then 10, three times in all,
+// and answers what the try that reached it printed, or why the last did not.
+func TestRunTriesAGuestThatDidNotAnswerAgain(t *testing.T) {
+	for _, c := range []struct {
+		refused int
+		out     string
+		took    time.Duration
+	}{{0, "up\n", 0}, {1, "up\n", 5 * time.Second}, {2, "up\n", 15 * time.Second}, {3, "", 15 * time.Second}} {
+		t.Run(strconv.Itoa(c.refused), func(t *testing.T) {
+			asked := 0
+			fm := newFakeVM(t, func(string) (string, int) {
+				if asked++; asked <= c.refused {
+					return connectionRefused, 255
+				}
+				return "up\n", 0
+			})
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				out, err := (&guest{cid: 3}).run("uptime", "")
+				if took := time.Since(start); out != c.out || took != c.took {
+					t.Errorf("run answered %q after %v, want %q after %v", out, took, c.out, c.took)
+				}
+				if refused := c.refused == connectTries; refused != (err != nil) || refused && !strings.Contains(err.Error(), "Connection refused") {
+					t.Errorf("run: %v", err)
+				}
+			})
+			fm.mu.Lock()
+			defer fm.mu.Unlock()
+			if want := min(c.refused+1, connectTries); asked != want {
+				t.Errorf("asked %d times, want %d", asked, want)
+			}
+		})
+	}
+}
+
+// shellUntil asks GNOME Shell every quarter second until the expression is true, an Eval that threw
+// being no answer.
+func TestShellUntilAsksEveryQuarterSecond(t *testing.T) {
+	asked := 0
+	newFakeShell(t, nil, func(src string) (any, bool) {
+		if !strings.Contains(src, "Main.overview.visible") {
+			return nil, false
+		}
+		asked++
+		return asked == 3, asked > 1
+	})
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		if !(&guest{cid: 3}).shellUntil(5*time.Second, overviewShown) {
+			t.Error("an expression true at the third ask never held")
+		}
+		if took := time.Since(start); took != 500*time.Millisecond {
+			t.Errorf("held after %v, want the third ask's 500 ms", took)
+		}
+	})
+}
+
+// quitApp asks an app to quit once, and waits for its windows to go, asking every half second.
+func TestQuitAppWaitsForTheWindowsToGo(t *testing.T) {
+	quits, asked := 0, 0
+	fs := newFakeShell(t, nil, func(src string) (any, bool) {
+		switch {
+		case strings.Contains(src, "request_quit"):
+			quits++
+			return true, true
+		case strings.Contains(src, "get_windows().length"):
+			if asked++; asked < 4 {
+				return 1, true
+			}
+			return 0, true
+		}
+		return nil, false
+	})
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		if !(&guest{cid: 3}).quitApp("org.gnome.Nautilus.desktop") {
+			t.Error("an app whose windows went is not gone")
+		}
+		if took := time.Since(start); took != 1500*time.Millisecond {
+			t.Errorf("gone after %v, want the fourth ask's 1.5 s", took)
+		}
+	})
+	fs.fm.mu.Lock()
+	defer fs.fm.mu.Unlock()
+	if quits != 1 {
+		t.Errorf("asked the app to quit %d times; its windows went after the first", quits)
+	}
+}
+
+// A reboot waits for the guest to stop answering, which a busy one takes a while to.
+func TestRebootWaitsForTheGuestToGo(t *testing.T) {
+	rebooting, answered := false, 0
+	newFakeVM(t, func(script string) (string, int) {
+		if strings.Contains(script, "systemctl reboot") {
+			rebooting = true
+		} else if rebooting {
+			if answered++; answered > 5 {
+				return connectionRefused, 255
+			}
+		}
+		return "", 0
+	})
+	synctest.Test(t, func(t *testing.T) {
+		if err := (&guest{cid: 3}).reboot(); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// image run boots the test disk, or with -vars the firmware's with the sticks named, waits for the
+// guest's sshd - a while, as a guest coming up takes - runs the command as root, and stops the
+// machine. An -append that a boot without the firmware would drop without a word is refused.
+func TestRunBootsAndRunsTheCommand(t *testing.T) {
+	stick := filepath.Join(out, "usb", "stick.raw")
+	for _, c := range []struct {
+		name    string
+		args    []string
+		kernel  bool
+		sticks  []string
+		cmdline bool
+		err     string
+	}{
+		{"the test disk", nil, true, nil, false, ""},
+		{"-append to the test disk", []string{"-append", "debug"}, false, nil, false, "-append needs a boot through the firmware"},
+		{"-usb", []string{"-usb", "-append", "debug"}, false, []string{stick}, true, ""},
+		{"-vars", []string{"-vars", "vars.fd", "-append", "debug"}, false, nil, true, ""},
+		{"-vars -sticks", []string{"-vars", "vars.fd", "-sticks", "a.raw,b.raw"}, false, []string{"a.raw", "b.raw"}, false, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			fakeFirmware(t)
+			writeFile(t, filepath.Join(out, "usb", "disk.raw"), []byte("the image"))
+			asked := 0
+			var ran []string
+			fm := newFakeVM(t, func(script string) (string, int) {
+				if script != "true" {
+					ran = append(ran, script)
+				} else if asked++; asked < 3 {
+					return connectionRefused, 255
+				}
+				return "", 0
+			})
+			synctest.Test(t, func(t *testing.T) {
+				err := runIn(append(c.args, "--", "echo", "hello"))
+				if (err == nil) != (c.err == "") || err != nil && !strings.Contains(err.Error(), c.err) {
+					t.Errorf("run: %v, want %q", err, c.err)
+				}
+			})
+			starts := fm.qemus(t, map[bool]int{true: 1}[c.err == ""])
+			fm.mu.Lock()
+			defer fm.mu.Unlock()
+			if c.err != "" {
+				if len(starts) > 0 || len(ran) > 0 {
+					t.Errorf("a refused run started %q and ran %q", starts, ran)
+				}
+				return
+			}
+			if len(starts) != 1 || !slices.Equal(ran, []string{"echo hello"}) {
+				t.Fatalf("started %q, ran %q", starts, ran)
+			}
+			var sticks []string
+			for _, a := range starts[0] {
+				if _, file, ok := strings.Cut(a, ",format=raw,file="); ok && strings.HasPrefix(a, "if=none,id=stick") {
+					sticks = append(sticks, file)
+				}
+			}
+			if kernel := slices.Contains(starts[0], filepath.Join(out, "kernel", "bzImage")); kernel != c.kernel || !slices.Equal(sticks, c.sticks) {
+				t.Errorf("booted the kernel directly: %v, sticks %q; want %v, %q", kernel, sticks, c.kernel, c.sticks)
+			}
+			if cmdline := slices.Contains(starts[0], "type=11,value=io.systemd.stub.kernel-cmdline-extra=debug"); cmdline != c.cmdline {
+				t.Errorf("the boot's kernel options: %v, want %v", cmdline, c.cmdline)
+			}
+		})
+	}
 }

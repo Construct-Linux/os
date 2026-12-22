@@ -57,22 +57,23 @@ type guest struct {
 }
 
 func (g *guest) run(script string, stdin string) (string, error) {
-	var out string
+	var out, stderr string
 	var err error
-	for try := 1; ; try++ {
-		var stderr string
-		out, stderr, err = g.ssh(script, stdin)
-		// A connection that never reached the guest's shell ran nothing, and is tried again: a
-		// busy guest's sshd can take longer than ConnectTimeout to send its banner - on the release
-		// builder one did, during the type matrix, and failed a release on a check that never ran.
-		if err == nil || !notConnected(err, stderr) || try == connectTries {
-			if err != nil {
-				err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr))
-			}
-			return out, err
-		}
+	for try := range connectTries {
+		// A connection that never reached the guest's shell ran nothing, and is tried again, 5 s
+		// later and then 10: a busy guest's sshd can take longer than ConnectTimeout to send its
+		// banner - on the release builder one did, during the type matrix, and failed a release on a
+		// check that never ran.
 		time.Sleep(time.Duration(try) * 5 * time.Second)
+		out, stderr, err = g.ssh(script, stdin)
+		if err == nil || !notConnected(err, stderr) {
+			break
+		}
 	}
+	if err != nil {
+		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr))
+	}
+	return out, err
 }
 
 // connectTries is how many times run connects before a guest that does not answer is a failure.
@@ -185,7 +186,8 @@ func (g *guest) eval(js string) (string, error) {
 	outs = strings.TrimSpace(outs)
 	ok := strings.HasPrefix(outs, "(true, ")
 	val := ""
-	if _, s, found := strings.Cut(outs, ", "); found && len(s) > 0 {
+	// outs has no space left at its end, so what follows ", " is never empty.
+	if _, s, found := strings.Cut(outs, ", "); found {
 		q := s[:1]
 		if j := strings.LastIndex(s, q); (q == "'" || q == `"`) && j > 0 {
 			val = strings.NewReplacer(`\\`, `\`, `\`+q, q).Replace(s[1:j])
