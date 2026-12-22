@@ -526,7 +526,7 @@ tasks:
   # promotes what testing proved (release:promote).
 
   release:
-    desc: "Launch an EC2 builder (infra) for this commit, which runs JOB - release:build by default, release:check for the harness alone - and terminates, at 2 hours at the latest. NEW=true for the first release, which starts dl's and testing's indexes. The commit must be pushed; needs AWS credentials. infra's release workflow does the same from GitHub Actions. Follow it with task release:log."
+    desc: "Launch an EC2 builder (infra) for this commit, which runs JOB - release:build by default, release:check for the harness alone, release:lock for task lock - and terminates, at 2 hours at the latest. NEW=true for the first release, which starts dl's and testing's indexes. The commit must be pushed; needs AWS credentials. infra's release workflow does the same from GitHub Actions. Follow it with task release:log."
     vars:
       COMMIT:
         sh: git rev-parse HEAD
@@ -536,8 +536,8 @@ tasks:
         msg: commit first - the builder builds the commit, not this checkout
       - sh: git fetch -q origin main && git merge-base --is-ancestor {{.COMMIT}} origin/main
         msg: push to main first - the builder clones the commit from GitHub, and builds only main's
-      - sh: '[ "{{.JOB}}" = release:build ] || [ "{{.JOB}}" = release:check ]'
-        msg: JOB is release:build or release:check
+      - sh: '[ "{{.JOB}}" = release:build ] || [ "{{.JOB}}" = release:check ] || [ "{{.JOB}}" = release:lock ]'
+        msg: JOB is release:build, release:check or release:lock
     cmds:
       # What would fail melange's clone fails here, not on a builder 25 minutes in.
       - go run ./cmd/image packages sources
@@ -600,6 +600,38 @@ tasks:
           go run ./cmd/watch harness -commit $(git rev-parse HEAD) -builder "$CONSTRUCT_BUILDER"
       - set -o pipefail; task test:usb 2>&1 | tee _output/logs/test-usb.log
       - set -o pipefail; task test:lifecycle 2>&1 | tee _output/logs/test-lifecycle.log
+
+  release:lock:
+    desc: "On the builder (CONSTRUCT_BUILDER): task lock for main's commit - the cache, the recipes it lacks, the locks, both roots built from them - and the commit of the locks pushed to the branch lock/<commit>, for a person to put on main. task lock fetches Wolfi's index and every package of both roots, hours on a slow link. Its arguments are task lock's: -- -all moves every Wolfi pin."
+    preconditions:
+      - sh: test -n "$CONSTRUCT_BUILDER"
+        msg: release:lock runs on the builder (infra's release workflow, or task release JOB=release:lock, launches one)
+      - sh: git merge-base --is-ancestor HEAD origin/main
+        msg: "the builder locks main's commits only"
+    vars:
+      BRANCH:
+        sh: echo "lock/$(git rev-parse --short=12 HEAD)"
+    cmds:
+      - echo "lock of $(git rev-parse --short HEAD)"
+      - defer: >-
+          {{if .EXIT_CODE}}for r in $(sort -u .cache/failed 2>/dev/null); do
+          echo "FAILED: recipe $r (recipes/$r.log)"; tail -30 .cache/logs/$r.log | sed 's/^/  /';
+          done{{end}}
+      - task: cache:pull
+      - defer: go run ./cmd/image cache push
+      - task: packages:prune
+      - task: packages
+      - task: lock
+        vars: {CLI_ARGS: '{{.CLI_ARGS}}'}
+      # main takes no push but a person's, past its required checks: the branch is the builder's,
+      # and a run again replaces it.
+      - >-
+        if git diff --quiet image/; then echo "release:lock: the locks already pin what the recipes build";
+        else git add image/apko.lock.yaml image/initrd/apko.lock.yaml &&
+        git -c user.name="construct builder" -c user.email="construct-builder@users.noreply.github.com"
+        commit -q -m "image: lock what the recipes build at $(git rev-parse --short HEAD)"
+        -m "task lock {{.CLI_ARGS}} on builder $CONSTRUCT_BUILDER, which built both roots from these locks." -m "$(git diff --cached -U0 image/ | grep -E '^[-+] ')" &&
+        git push -q origin "+HEAD:refs/heads/{{.BRANCH}}" && echo "release:lock: pushed {{.BRANCH}}"; fi
 
   release:build:
     desc: "On the builder (CONSTRUCT_BUILDER): release:check, then the release - built with the next vYYYYMMDD.N, signed with KMS - scanned, published and offered to testing."

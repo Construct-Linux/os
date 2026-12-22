@@ -166,7 +166,10 @@ falling back from a release that does not come up.
   Wolfi fix (the `watch` workflow's security issues, `lock:outdated`): `task lock -- -all`, which
   moves every Wolfi pin together; there is no one-package move, for the reason above. A recipe:
   `task build -- <name>`, then `task lock`. `task lock` resolves the recipes from `packages/`, so
-  every recipe must be built at its current version first (`task packages`). `task update` is the
+  every recipe must be built at its current version first (`task packages`). Where that is hours of
+  downloads, `release:lock` (infra's release workflow, or `task release JOB=release:lock`) runs
+  it on the builder from its cache and pushes the locks' commit to `lock/<commit>`, for a person
+  to put on main, which takes no push past its checks but a person's. `task update` is the
   whole move before a release: it stops at a recipe Wolfi passed (`image lock passed`), then the
   builder's cache when `CONSTRUCT_PACKAGES_BUCKET` is set, prune, `task packages`,
   `task lock -- -all`, `task check`. Then the
