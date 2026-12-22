@@ -105,7 +105,7 @@ contents:
 		mark string
 		pins []Pin
 	}{{oursMark, l.Ours}, {wolfiMark, l.Wolfi}} {
-		sort.Slice(part.pins, func(i, j int) bool { return part.pins[i].Name < part.pins[j].Name })
+		sort.Slice(part.pins, func(i, j int) bool { return part.pins[i].Name < part.pins[j].Name }) //nomutant:conditionals-boundary a part pins a name once: no two pins tie, so none has an order to keep
 		b.WriteString(part.mark + "\n")
 		for _, p := range part.pins {
 			fmt.Fprintf(&b, "    - %s=%s", p.Name, p.Version)
@@ -137,7 +137,7 @@ func (l File) Uncovered(names []string) []string {
 
 // Pinned is every pin of the lock, by name.
 func (l File) Pinned() map[string]string {
-	m := make(map[string]string, len(l.Ours)+len(l.Wolfi))
+	m := make(map[string]string, len(l.Ours)+len(l.Wolfi)) //nomutant:arithmetic-base the hint only sizes the first allocation, and the runtime takes a negative one as none
 	for _, p := range l.Ours {
 		m[p.Name] = p.Version
 	}
