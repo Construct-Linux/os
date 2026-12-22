@@ -184,6 +184,22 @@ func TestARecipeChangedOnAPushToMainNeedsABump(t *testing.T) {
 	}
 }
 
+// A recipe's package changes with the files in its directory as surely as with its yaml: the
+// patches melange's patch step applies (recipes/ghostty/*.patch). One changed, the yaml kept,
+// makes the same apk, which the builder's cache serves; with the epoch raised it passes.
+func TestARecipesPatchChangedNeedsABump(t *testing.T) {
+	const recipe = "package:\n  name: x\n  version: 1.0\n  epoch: %d\npipeline:\n  - uses: patch\n    with:\n      patches: x/fix.patch\n"
+	for epoch, want := range map[int]int{0: 1, 1: 0} {
+		clone, before := pushedRepo(t,
+			map[string][]byte{"recipes/x.yaml": fmt.Appendf(nil, recipe, 0), "recipes/x/fix.patch": []byte("-old\n+new\n")},
+			map[string][]byte{"recipes/x.yaml": fmt.Appendf(nil, recipe, epoch), "recipes/x/fix.patch": []byte("-old\n+other\n")})
+		t.Setenv("CONSTRUCT_BASE_REF", before)
+		if got := unbumpedRecipes(t, clone); len(got) != want {
+			t.Errorf("recipes/x/fix.patch changed, the epoch now %d: unbumped = %q, want %d", epoch, got, want)
+		}
+	}
+}
+
 // withoutComments is a recipe without its blank lines and the lines that are only a comment, so
 // a recipe whose comments alone changed builds what it built. A # inside a block scalar (a
 // pipeline's runs: |) is the block's own text, which may land in a package, and stays.
