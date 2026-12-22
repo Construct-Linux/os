@@ -100,11 +100,7 @@ func securityFindings(r grype.Report, release string, ours map[string]bool) []fi
 		fmt.Fprintln(&b, "| CVE | severity | fixed in | EPSS |")
 		fmt.Fprintln(&b, "|---|---|---|---:|")
 		for _, m := range ms {
-			epss := ""
-			if len(m.Vulnerability.EPSS) > 0 {
-				epss = fmt.Sprintf("%.2f%%", 100*m.EPSS())
-			}
-			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", m.Vulnerability.ID, m.Vulnerability.Severity, strings.Join(m.Vulnerability.Fix.Versions, ", "), epss)
+			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", m.Vulnerability.ID, m.Vulnerability.Severity, strings.Join(m.Vulnerability.Fix.Versions, ", "), m.EPSSPercent())
 		}
 		fmt.Fprintln(&b)
 		switch {

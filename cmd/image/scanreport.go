@@ -87,11 +87,7 @@ func writeScanReport(w io.Writer, g grype.Report, ours map[string]bool) {
 				if ours[m.Artifact.Name] {
 					from = "recipes/"
 				}
-				epss := ""
-				if len(m.Vulnerability.EPSS) > 0 {
-					epss = fmt.Sprintf("%.2f%%", 100*m.Vulnerability.EPSS[0].EPSS)
-				}
-				fmt.Fprintf(w, "| %s | %s | %s | %s | %s | %s |\n", m.Vulnerability.ID, m.Artifact.Name, m.Artifact.Version, fixedIn, from, epss)
+				fmt.Fprintf(w, "| %s | %s | %s | %s | %s | %s |\n", m.Vulnerability.ID, m.Artifact.Name, m.Artifact.Version, fixedIn, from, m.EPSSPercent())
 			}
 		}
 	}

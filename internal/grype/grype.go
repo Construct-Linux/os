@@ -2,6 +2,8 @@
 // weekly watch (cmd/watch) both read it.
 package grype
 
+import "fmt"
+
 // Match is what is needed of one of Grype's matches.
 type Match struct {
 	Vulnerability struct {
@@ -69,4 +71,12 @@ func (m Match) EPSS() float64 {
 		return 0
 	}
 	return m.Vulnerability.EPSS[0].EPSS
+}
+
+// EPSSPercent is EPSS as a report shows it, "" when Grype does not know it: unknown is not 0%.
+func (m Match) EPSSPercent() string {
+	if len(m.Vulnerability.EPSS) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%.2f%%", 100*m.EPSS())
 }
