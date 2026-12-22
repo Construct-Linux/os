@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"slices"
 	"sort"
@@ -26,24 +27,36 @@ func TestKeydFollowsTheKeysTable(t *testing.T) {
 	}
 }
 
-// keydStrays are where a keyd file departs from the table.
+// keydStrays are where a keyd file departs from the table: a part of it but [ids] and [meta],
+// where it could bind or remap Super, and a [meta] binding the table does not list, lists sending
+// another chord, or lists and the file lacks.
 func keydStrays(table keysTable, conf string) []string {
-	want, err := table.keydLines()
-	if err != nil {
-		return []string{err.Error()}
-	}
-	got := keydBindings(conf)
+	sections := keydConf(conf)
 	var out []string
-	for _, l := range got {
-		if !slices.Contains(want, l) {
-			out = append(out, "binds "+l)
+	for name := range sections {
+		if name != "ids" && name != "meta" {
+			out = append(out, fmt.Sprintf("[%s]: keyd's file holds only [ids] and [meta]", name))
 		}
 	}
-	for _, l := range want {
-		if !slices.Contains(got, l) {
-			out = append(out, "lacks "+l)
+	want := map[string]string{}
+	for _, e := range table.Everywhere {
+		want[strings.ToLower(e.Key)] = accelChord(e.Sends)
+	}
+	got := map[string]string{}
+	for k, v := range sections["meta"] {
+		got[strings.ToLower(k)] = keydChordKey(v)
+	}
+	for k, v := range got {
+		if want[k] != v {
+			out = append(out, fmt.Sprintf("[meta] %s sends %s; keys.json says %q", k, v, want[k]))
 		}
 	}
+	for k := range want {
+		if _, ok := got[k]; !ok {
+			out = append(out, fmt.Sprintf("[meta] lacks %s", k))
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 
@@ -68,17 +81,6 @@ func TestKeydStraysAreFound(t *testing.T) {
 		if got := keydStrays(table, conf); (len(got) > 0) != strays {
 			t.Errorf("keyd file %q: strays %q, want any: %v", conf, got, strays)
 		}
-	}
-}
-
-func TestKeydChord(t *testing.T) {
-	for accel, want := range map[string]string{"<Control>Insert": "C-insert", "<Shift>Delete": "S-delete", "<Control><Shift>t": "C-S-t", "<Control>x": "C-x"} {
-		if got, err := keydChord(accel); err != nil || got != want {
-			t.Errorf("%s: %q %v", accel, got, err)
-		}
-	}
-	if _, err := keydChord("<Super>"); err == nil {
-		t.Error("an accelerator without a key")
 	}
 }
 

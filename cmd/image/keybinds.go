@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -64,46 +64,49 @@ func readKeysTable(path string) (keysTable, error) {
 	return t, nil
 }
 
-// keydLines are the bindings keyd's file must hold for the table, in keyd's own spelling.
-func (t keysTable) keydLines() ([]string, error) {
-	var lines []string
-	for _, e := range t.Everywhere {
-		chord, err := keydChord(e.Sends)
-		if err != nil {
-			return nil, err
-		}
-		lines = append(lines, e.Key+" = "+chord)
-	}
-	return lines, nil
-}
-
-var chordPart = regexp.MustCompile(`<(Control|Shift|Alt)>`)
-
-// keydChord spells a GTK accelerator ("<Control>Insert") as keyd does ("C-insert").
-func keydChord(accel string) (string, error) {
-	mods := ""
-	for _, m := range chordPart.FindAllStringSubmatch(accel, -1) {
-		mods += map[string]string{"Control": "C-", "Shift": "S-", "Alt": "A-"}[m[1]]
-	}
-	key := chordPart.ReplaceAllString(accel, "")
-	if key == "" || strings.ContainsAny(key, "<>") {
-		return "", fmt.Errorf("%q is no accelerator", accel)
-	}
-	return mods + strings.ToLower(key), nil
-}
-
-// keydBindings are the bindings a keyd file's [meta] layer holds.
-func keydBindings(conf string) []string {
-	var lines []string
-	in := false
+// keydConf is a keyd file as keyd reads it: each section's bindings, key to what it sends, with
+// what comes before the first section under "". A line without "=" ([ids]' devices) is kept
+// under its own text, so a section that holds only such lines is still there.
+func keydConf(conf string) map[string]map[string]string {
+	sections := map[string]map[string]string{}
+	section := ""
 	for _, l := range strings.Split(conf, "\n") {
 		l = strings.TrimSpace(l)
 		switch {
-		case strings.HasPrefix(l, "["):
-			in = l == "[meta]"
-		case in && l != "" && !strings.HasPrefix(l, "#"):
-			lines = append(lines, l)
+		case l == "" || strings.HasPrefix(l, "#"):
+			continue
+		case strings.HasPrefix(l, "[") && strings.HasSuffix(l, "]"):
+			section = strings.TrimSpace(l[1 : len(l)-1])
+			if sections[section] == nil {
+				sections[section] = map[string]string{}
+			}
+			continue
 		}
+		if sections[section] == nil {
+			sections[section] = map[string]string{}
+		}
+		k, v, ok := strings.Cut(l, "=")
+		if !ok {
+			k, v = l, ""
+		}
+		sections[section][strings.TrimSpace(k)] = strings.TrimSpace(v)
 	}
-	return lines
+	return sections
+}
+
+// keydMods are keyd's modifier prefixes, by chordKey's name for each.
+var keydMods = map[string]string{"C": "ctrl", "S": "shift", "A": "alt", "M": "super"}
+
+// keydChordKey is what keyd sends for a binding ("C-insert") in chordKey's spelling, or the
+// binding itself, marked, when it is no chord (layer(control), macro(...)).
+func keydChordKey(sends string) string {
+	parts := strings.Split(sends, "-")
+	keys := []string{parts[len(parts)-1]}
+	for _, m := range parts[:len(parts)-1] {
+		keys = append(keys, keydMods[m])
+	}
+	if strings.ContainsAny(sends, "()") || slices.Contains(keys, "") {
+		return "keyd:" + sends
+	}
+	return chordKey(keys)
 }
