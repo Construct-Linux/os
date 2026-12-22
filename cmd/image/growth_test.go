@@ -123,3 +123,19 @@ func TestGrowthIsJudgedFromTheBase(t *testing.T) {
 		t.Errorf("after CONSTRUCT_BASE_REF: %v", err)
 	}
 }
+
+// A base named that HEAD does not descend from - main moved on since the branch left it, or a
+// push rewrote what it replaced - is judged from where the two parted: what main did since is
+// not the branch's growth.
+func TestGrowthIsJudgedFromWhereTheBranchLeftTheBase(t *testing.T) {
+	repo := gitRepo(t, byContent(map[string]string{"internal/x/x.go": "package x\n\nvar a = 1\nvar b = 2\n"}))
+	left := gitIn(t, repo, "rev-parse", "HEAD")
+	commitFiles(t, repo, byContent(map[string]string{"internal/x/x.go": "package x\n"}), "main loses two lines")
+	main := gitIn(t, repo, "rev-parse", "HEAD")
+	gitIn(t, repo, "checkout", "-q", "-b", "branch", left)
+	commitFiles(t, repo, byContent(map[string]string{"cmd/image/a.go": "package main\n"}), "a\n\nGrows: cmd/image code 1 a")
+	t.Setenv("CONSTRUCT_BASE_REF", main)
+	if err := checkGrowth(repo, io.Discard); err != nil {
+		t.Errorf("a branch from before main's last commit: %v", err)
+	}
+}
