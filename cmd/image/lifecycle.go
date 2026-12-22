@@ -107,8 +107,10 @@ func lifecycle(args []string) error {
 		return r.write(nil)
 	}
 	r.factoryReset(l, g)
-	err = r.write(g)
-	powerOff(v, g)
+	// What the machine says of itself is read while it runs; its power-off is a check of its own.
+	r.system(g)
+	r.poweredOff("the reset machine powers off", v, g)
+	err = r.write(nil)
 	_ = os.Remove(s3)
 	return err
 }
@@ -243,7 +245,7 @@ func (r *report) install(l *lifeRun) (bool, error) {
 	}
 	r.add("install", err == nil, fmt.Sprintf("%s in %s%s", oneLine(said), time.Since(start).Round(time.Second), errText(err)))
 	r.add("a recovery key is shown", strings.Contains(said, `"recovery_key":"`) && !strings.Contains(said, `"recovery_key":""`), "")
-	powerOff(v, g)
+	r.poweredOff("the live session powers off", v, g)
 	_ = os.Remove(s1)
 	return err == nil, nil
 }
@@ -289,7 +291,7 @@ func (r *report) firstBoot(l *lifeRun) (bool, error) {
 	ok, detail := g.waitUnit2Active("boot-complete.target", 5*time.Minute)
 	r.add("v1 comes up", ok, detail)
 	r.noSplash(v, g, dir, "construct_"+versions["v1"]+".efi")
-	powerOff(v, g)
+	r.poweredOff("v1 powers off", v, g)
 	return true, nil
 }
 
@@ -337,7 +339,7 @@ func (r *report) refuseForged(l *lifeRun) (bool, error) {
 			_ = v.UnplugUSB(id)
 		}
 	}
-	powerOff(v, g)
+	r.poweredOff("v1 powers off with the forged sticks in", v, g)
 	return true, nil
 }
 
@@ -424,7 +426,7 @@ func (r *report) urlUpdate(l *lifeRun, cdn *updateCDN) bool {
 	_, blessing := g.waitUnit2Active("systemd-bless-boot.service", time.Minute)
 	esp, _ = g.kernelImages()
 	r.add("v2 is blessed", strings.Contains(esp, "construct_"+versions["v2"]+".efi"), oneLine(esp)+"; "+blessing)
-	powerOff(v, g)
+	r.poweredOff("v2 powers off", v, g)
 	return true
 }
 
@@ -526,7 +528,7 @@ func (r *report) securityKey(m, first qemu.Machine, dir string) bool {
 	// FIDO (recipes/openssh), which Wolfi's build had not.
 	sk, err := g.run(`runuser -u `+lifecycleUser+` -- sh -c 'rm -f /tmp/id_sk*; timeout 60 ssh-keygen -q -t ed25519-sk -N "" -f /tmp/id_sk </dev/null 2>&1; echo rc=$?; head -c 40 /tmp/id_sk.pub'`, "")
 	r.add("an SSH key on the security key", err == nil && strings.Contains(sk, "rc=0") && strings.Contains(sk, "sk-ssh-ed25519@openssh.com"), oneLine(sk)+errText(err))
-	powerOff(v, g)
+	r.poweredOff("v1 powers off after the key's enrolment", v, g)
 
 	keyBoot := first
 	keyBoot.SecurityKey = key
@@ -554,7 +556,7 @@ func (r *report) securityKey(m, first qemu.Machine, dir string) bool {
 	g.waitSession(lifecycleUser, 2*time.Minute)
 	keyring, _ := g.run(keyringRoundTrip(lifecycleUser, 1000), "")
 	r.add("the login keyring is open after the key", strings.TrimSpace(keyring) == "kept", oneLine(keyring))
-	powerOff(v, g)
+	r.poweredOff("v1 powers off after opening with the key", v, g)
 
 	v, g, err = bootGuest(m, 5*time.Minute)
 	if err != nil {
@@ -568,8 +570,20 @@ func (r *report) securityKey(m, first qemu.Machine, dir string) bool {
 	r.add("sudo takes the password without the key", strings.HasSuffix(strings.TrimSpace(sudo), "rc=0\nend") && !strings.Contains(sudo, "pam_u2f"), oneLine(sudo))
 	pk = g.polkitAuth(lifecycleNewPassword)
 	r.add("polkit takes the password without the key", pk.ok, pk.detail)
-	powerOff(v, g)
+	r.poweredOff("v1 powers off after opening with the password", v, g)
 	return true
+}
+
+// poweredOff powers the machine off as a person does, and checks that it did: a shutdown that hung
+// until its power was cut is the person's to see, and the next boot of the disk would replay what
+// it left without a word.
+func (r *report) poweredOff(check string, v *qemu.VM, g *guest) {
+	err := powerOff(v, g)
+	detail := ""
+	if err != nil {
+		detail = err.Error()
+	}
+	r.add(check, err == nil, detail)
 }
 
 // polkitResult is how polkitAuth's authentication ended.
