@@ -36,12 +36,16 @@ const (
 // in a build, an image or this repository.
 const KeyringPath = "usr/share/construct/release.pgp"
 
+// Label is version's name: its root slot's partition label, and what its files' names and its
+// kernel image's on the ESP start with.
+func Label(version string) string { return ImageID + "_" + version }
+
 // Names are the files of version's release whose root hash gives its slot the partition UUIDs
 // root and verity: the slot's root and hash tree, named with the version and the UUID each
 // partition is given (systemd-sysupdate's @v and @u), and the kernel image, which systemd-boot is
 // to count three tries of on the ESP.
 func Names(version, root, verity string) (rootFile, verityFile, uki string) {
-	prefix := ImageID + "_" + version
+	prefix := Label(version)
 	return prefix + "_" + root + ".root.raw.xz", prefix + "_" + verity + ".verity.raw.xz", prefix + ".efi"
 }
 

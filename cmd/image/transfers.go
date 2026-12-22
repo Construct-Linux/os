@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/Construct-Linux/os/internal/update"
 )
 
 // transfersDir holds the systemd-sysupdate transfers writeTransfers makes, laid into the root.
@@ -54,6 +56,9 @@ func writeTransfers(updates string) error {
 // counts nothing and never falls back.
 func transfers(url string) map[string]string {
 	header := "# Written by cmd/image (transfers.go): a release from " + url + ".\n"
+	// The release's names, in systemd-sysupdate's patterns: @v its version, @u a partition's UUID.
+	rootFile, verityFile, uki := update.Names("@v", "@u", "@u")
+	label := update.Label("@v")
 	partition := func(file, typ string) string {
 		return header + fmt.Sprintf(`[Transfer]
 ProtectVersion=%%A
@@ -66,31 +71,31 @@ MatchPattern=%s
 [Target]
 Type=partition
 Path=auto
-MatchPattern=construct_@v
+MatchPattern=%s
 MatchPartitionType=%s
 ReadOnly=yes
-`, url, file, typ)
+`, url, file, label, typ)
 	}
 	return map[string]string{
-		"10-root-verity.transfer": partition("construct_@v_@u.verity.raw.xz", "root-verity"),
-		"20-root.transfer":        partition("construct_@v_@u.root.raw.xz", "root"),
+		"10-root-verity.transfer": partition(verityFile, "root-verity"),
+		"20-root.transfer":        partition(rootFile, "root"),
 		"90-uki.transfer": header + fmt.Sprintf(`[Transfer]
 ProtectVersion=%%A
 
 [Source]
 Type=url-file
 Path=%s
-MatchPattern=construct_@v.efi
+MatchPattern=%s
 
 [Target]
 Type=regular-file
 Path=/EFI/Linux
 PathRelativeTo=esp
-MatchPattern=construct_@v+@l-@d.efi construct_@v+@l.efi construct_@v.efi
+MatchPattern=%[3]s+@l-@d.efi %[3]s+@l.efi %[2]s
 Mode=0644
 TriesLeft=3
 TriesDone=0
 InstancesMax=2
-`, url),
+`, url, uki, label),
 	}
 }

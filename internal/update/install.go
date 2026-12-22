@@ -63,7 +63,7 @@ func layout(r Release, size int64, varUUID string, uuid func() string) (installD
 		}
 	}
 	at := int64(firstSector)
-	label := ImageID + "_" + r.Version
+	label := Label(r.Version)
 	for _, p := range []struct {
 		into            *gpt.Partition
 		typ, uuid, name string
@@ -275,7 +275,7 @@ func layESP(ctx context.Context, dir, from string, r Release, fetch Fetch) error
 		_ = os.Remove(partial)
 		return err
 	}
-	if err := os.Rename(partial, filepath.Join(linux, ImageID+"_"+r.Version+".efi")); err != nil {
+	if err := os.Rename(partial, filepath.Join(linux, Label(r.Version)+".efi")); err != nil {
 		return err
 	}
 	return fsx.SyncDir(linux)

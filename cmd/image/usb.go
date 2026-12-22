@@ -190,7 +190,7 @@ func usbSeal(args []string) error {
 		return err
 	}
 	esp := filepath.Join(stage, "esp")
-	label := update.ImageID + "_" + b.Version
+	label := update.Label(b.Version)
 	if err := espTree(root, esp, label, v, b.Test, b.Append, filepath.Join(stage, pcrPublic), *sbKeys); err != nil {
 		return err
 	}
@@ -268,7 +268,8 @@ func usbSign(args []string) error {
 		return err
 	}
 	esp := filepath.Join(stage, "esp")
-	label := update.ImageID + "_" + b.Version
+	v := verityOf(b.RootHash, filepath.Join(stage, "root.img"), filepath.Join(stage, "root.verity"))
+	_, _, uki := update.Names(b.Version, v.rootUUID, v.vUUID)
 	// Signed from its unsigned source into the ESP, the source left as it was: a signing that
 	// failed half way is run again as it was, where signing in place left a binary signed
 	// already, which is refused.
@@ -281,11 +282,10 @@ func usbSign(args []string) error {
 	if err != nil {
 		return fmt.Errorf("signing %s: %w", src, err)
 	}
-	if err := os.WriteFile(filepath.Join(esp, "EFI", "Linux", label+".efi"), signed, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(esp, "EFI", "Linux", uki), signed, 0o644); err != nil {
 		return err
 	}
-	v := verityOf(b.RootHash, filepath.Join(stage, "root.img"), filepath.Join(stage, "root.verity"))
-	rel, err := writeRelease(b.Version, esp, label, v)
+	rel, err := writeRelease(b.Version, esp, v)
 	if err != nil {
 		return err
 	}
@@ -295,7 +295,7 @@ func usbSign(args []string) error {
 	if err := writeBuilt(stage, b); err != nil {
 		return err
 	}
-	fmt.Printf("%s: %s; sign SHA256SUMS, then image usb-disk\n", rel, label)
+	fmt.Printf("%s: %s; sign SHA256SUMS, then image usb-disk\n", rel, uki)
 	return nil
 }
 
@@ -381,10 +381,11 @@ func currentRelease() (string, error) {
 }
 
 // writeRelease lays version's release: the root and its tree named with the partition UUIDs a
-// slot takes for them (the kernel image's command line names those), the kernel image, and
-// SHA256SUMS over them, which the host signs (SHA256SUMS.gpg, systemd-sysupdate's name) before the
-// stick is made. The names and the sums are internal/update's, which reads the release back.
-func writeRelease(version, esp, label string, v verity) (string, error) {
+// slot takes for them (the kernel image's command line names those), the kernel image the ESP
+// holds under its name, and SHA256SUMS over them, which the host signs (SHA256SUMS.gpg,
+// systemd-sysupdate's name) before the stick is made. The names and the sums are internal/update's,
+// which reads the release back.
+func writeRelease(version, esp string, v verity) (string, error) {
 	dir := releaseDir(version)
 	// One release at a time: every reader takes it (task usb signs it, usb-disk lays it,
 	// test:lifecycle copies each version out), and at 2 GB a build, keeping them filled the disk.
@@ -403,7 +404,7 @@ func writeRelease(version, esp, label string, v verity) (string, error) {
 		}
 	}
 	// The kernel image goes as it is: its transfer (transfers.go) writes it to the ESP whole.
-	if err := os.Link(filepath.Join(esp, "EFI", "Linux", label+".efi"), filepath.Join(dir, uki)); err != nil {
+	if err := os.Link(filepath.Join(esp, "EFI", "Linux", uki), filepath.Join(dir, uki)); err != nil {
 		return "", err
 	}
 	return dir, update.WriteSums(dir)
@@ -430,7 +431,7 @@ func usbDisk(args []string) error {
 	if _, err := os.Stat(filepath.Join(rel, update.SignatureFile)); err != nil {
 		return fmt.Errorf("%s is not signed: %w", rel, err)
 	}
-	label := update.ImageID + "_" + b.Version
+	label := update.Label(b.Version)
 	v := verityOf(b.RootHash, filepath.Join(stage, "root.img"), filepath.Join(stage, "root.verity"))
 	disk := filepath.Join(stage, "disk.raw")
 	_ = os.Remove(disk)
