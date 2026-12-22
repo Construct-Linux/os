@@ -138,43 +138,43 @@ func installedDB(rootTar string) ([]apkPackage, error) {
 	return db, err
 }
 
-// withIndex calls read with the APKINDEX of an APKINDEX.tar.gz, a path or an https URL.
-func withIndex(src string, read func(io.Reader) error) error {
+// readIndex reads the packages of an APKINDEX.tar.gz, a path or an https URL.
+func readIndex(src string) ([]apkPackage, error) {
 	var r io.ReadCloser
 	if strings.HasPrefix(src, "https://") {
-		// A CDN that stops answering would hang task rootfs, as it would task gap.
+		// A CDN that stops answering would hang task rootfs.
 		resp, err := (&http.Client{Timeout: 2 * time.Minute}).Get(src)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if resp.StatusCode != http.StatusOK {
 			resp.Body.Close()
-			return fmt.Errorf("%s", resp.Status)
+			return nil, fmt.Errorf("%s", resp.Status)
 		}
 		r = resp.Body
 	} else {
 		f, err := os.Open(src)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		r = f
 	}
 	defer r.Close()
 	gz, err := gzip.NewReader(r)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	tr := tar.NewReader(gz)
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
-			return fmt.Errorf("no APKINDEX in it")
+			return nil, fmt.Errorf("no APKINDEX in it")
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if h.Name == "APKINDEX" {
-			return read(tr)
+			return readAPKDB(tr)
 		}
 	}
 }

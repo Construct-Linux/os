@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -256,17 +255,6 @@ func unlocked(l lock.File, db []apkPackage) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// readIndex reads the packages of an APKINDEX.tar.gz, a path or an https URL.
-func readIndex(src string) ([]apkPackage, error) {
-	var db []apkPackage
-	err := withIndex(src, func(r io.Reader) error {
-		var err error
-		db, err = readAPKDB(r)
-		return err
-	})
-	return db, err
 }
 
 // lockCmd is image lock write [-all], which writes the locks from what apko lock resolved into
