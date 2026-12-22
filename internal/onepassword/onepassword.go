@@ -19,8 +19,10 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
@@ -211,7 +213,7 @@ func download(ctx context.Context, url, path string) error {
 // extractTop extracts the gzipped tarball's one top directory into dest, and answers the version
 // its name carries (1password-8.12.38.x64: 8.12.38). Nothing is written outside dest: every
 // write goes through an os.Root, which refuses a name or a chain of links that resolves outside
-// it, and a link that names a place outside the tree is refused as well.
+// it, and a link may only descend from where it is made, wherever earlier links put that.
 func extractTop(tarball, dest string) (string, error) {
 	f, err := os.Open(tarball)
 	if err != nil {
@@ -278,7 +280,10 @@ func extractTop(tarball, dest string) (string, error) {
 				return "", err
 			}
 		case tar.TypeSymlink:
-			if filepath.IsAbs(h.Linkname) || !filepath.IsLocal(filepath.Join(filepath.Dir(name), h.Linkname)) {
+			// Judged from its name, a target with .. can stay inside and still leave it: made
+			// through l -> ., l/l/x -> ../y is in the top, where ../y is outside. One that only
+			// descends stays inside wherever it is made, and so does any chain of them.
+			if filepath.IsAbs(h.Linkname) || slices.Contains(strings.Split(filepath.ToSlash(h.Linkname), "/"), "..") {
 				return "", fmt.Errorf("%s links out of the tree, to %s", h.Name, h.Linkname)
 			}
 			if err := root.Symlink(h.Linkname, name); err != nil {
@@ -304,10 +309,26 @@ func extractTop(tarball, dest string) (string, error) {
 // are setgid to groups of their own (usr/lib/sysusers.d/construct-1password.conf), which only
 // guards them against their environment being tampered with, as 1Password says.
 func permissions(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
 	for file, group := range map[string]string{"1Password-BrowserSupport": "onepassword", "1password-mcp": "onepassword-mcp"} {
 		path := filepath.Join(dir, file)
-		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		// The helper itself, opened without following a link and changed by its descriptor:
+		// never what a link the tarball made in its place names.
+		fd, err := syscall.Openat(int(d.Fd()), file, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+		if errors.Is(err, syscall.ENOENT) {
 			continue
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		f := os.NewFile(uintptr(fd), path)
+		defer f.Close()
+		if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a file", path)
 		}
 		g, err := user.LookupGroup(group)
 		if err != nil {
@@ -317,10 +338,10 @@ func permissions(dir string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.Chown(path, 0, gid); err != nil {
+		if err := f.Chown(0, gid); err != nil {
 			return err
 		}
-		if err := os.Chmod(path, 0o755|os.ModeSetgid); err != nil {
+		if err := f.Chmod(0o755 | os.ModeSetgid); err != nil {
 			return err
 		}
 	}
