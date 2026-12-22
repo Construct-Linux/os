@@ -5,7 +5,7 @@
 package:
   name: espeak-ng
   version: "1.52.0"
-  epoch: 0
+  epoch: 1
   description: Compact multilingual speech synthesizer
   copyright:
     - license: GPL-3.0-or-later
@@ -33,10 +33,14 @@ pipeline:
       opts: --with-pcaudiolib=no --with-sonic=no --with-mbrola=no --disable-static
 
   # The voices' data is compiled by the tool the build just made, one language after another: a
-  # parallel make races on it.
+  # parallel make races on it. speak-ng links with libtool's -static, which, with no static library
+  # to take (--disable-static), takes the build tree's shared one and writes the build tree into
+  # the program's RPATH (/home/build/src/.libs), where whoever owns that directory chooses its
+  # library; linked as espeak-ng is, it finds the installed one.
   - runs: |
-      make -j1
-      make -j1 DESTDIR="${{targets.destdir}}" install
+      make -j1 src_speak_ng_LDFLAGS=-lm
+      make -j1 src_speak_ng_LDFLAGS=-lm DESTDIR="${{targets.destdir}}" install
+      test -z "$(readelf -d ${{targets.destdir}}/usr/bin/speak-ng | grep -E 'R(UN)?PATH')"
       rm -rf ${{targets.destdir}}/usr/share/vim
       find ${{targets.destdir}} -name "*.la" -delete
       test -d ${{targets.destdir}}/usr/share/espeak-ng-data/voices
