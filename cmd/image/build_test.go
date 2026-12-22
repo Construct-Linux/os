@@ -209,6 +209,30 @@ func TestTheDailyUpdateFollowsTheHostTargetsChannel(t *testing.T) {
 	}
 }
 
+// Every transfer is a url-file source over https, and CONSTRUCT_UPDATE_URL, the one thing a build
+// is given of them, is refused when it is not one https URL: plain http, or a newline, after which
+// systemd-sysupdate reads the rest as settings of the source's own (a Type=regular-file, which it
+// takes unchecked, among them).
+func TestTransfersRefuseAnUpdateURLThatIsNotOneHTTPSURL(t *testing.T) {
+	defer func(d string) { transfersDir = d }(transfersDir)
+	transfersDir = t.TempDir()
+	for name, url := range map[string]string{
+		"plain http":    "http://updates.example.org",
+		"a newline":     "https://updates.example.org\nType=regular-file\nPath=/var/tmp\n#",
+		"a return":      "https://updates.example.org\rType=regular-file",
+		"a space":       "https://updates.example.org/a b",
+		"a query":       "https://updates.example.org/?channel=",
+		"a fragment":    "https://updates.example.org/#",
+		"a user":        "https://u:p@updates.example.org",
+		"no host":       "https:///updates",
+		"another URL's": "https://updates.example.org https://mirror.example.org",
+	} {
+		if err := writeTransfers(url); err == nil {
+			t.Errorf("%s: writeTransfers took %q", name, url)
+		}
+	}
+}
+
 // The transfers are this build's alone: a component or a transfer an earlier build wrote and this
 // one does not - a channel since dropped, a stick's definitions since moved - is not laid into the
 // root, where construct channel would offer it and systemd-sysupdate run it.
