@@ -90,6 +90,12 @@ func TestExtractTopStaysInside(t *testing.T) {
 			{name: "1password-1.0.x64/b/c", link: ".."}, {name: "1password-1.0.x64/d", link: "b/c/.."},
 			{name: "1password-1.0.x64/d/escape", mode: 0o644},
 		},
+		// Read from its name, l/l/1Password-BrowserSupport's target is l/escape; made through l,
+		// which is dest itself, it is dest's parent's escape, which permissions makes setgid.
+		{
+			{name: "1password-1.0.x64/1password", mode: 0o755}, {name: "1password-1.0.x64/l", link: "."},
+			{name: "1password-1.0.x64/l/l/1Password-BrowserSupport", link: "../escape"},
+		},
 	} {
 		dir := t.TempDir()
 		if _, err := extractTop(tarball(t, bad), filepath.Join(dir, "1Password")); err == nil {
