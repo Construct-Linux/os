@@ -4,6 +4,10 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"encoding/json"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,11 +118,16 @@ func TestLockWorld(t *testing.T) {
 func TestOutdated(t *testing.T) {
 	l := lock.File{Ours: pins("pcsc-lite=2.5.3-r1"), Wolfi: pins("zlib=1.3.2.1_rc20260917-r0", "mesa-libs=18.0_rc20260919-r0", "gone=1-r0", "nettle=3.10.2-r2")}
 	recipes := []melange.Recipe{{File: "pcsc-lite", Name: "pcsc-lite", Version: "2.5.3", Epoch: 1}, {File: "gdm", Name: "gdm", Version: "49.1", Epoch: 2}}
+	// The index lists a package's versions in no order: the newest is apk's, not the last or the
+	// first line's. A recipe at Wolfi's own version has not been passed.
+	recipes = append(recipes, melange.Recipe{File: "nettle", Name: "nettle", Version: "3.10.2", Epoch: 2})
 	index := []apkPackage{
-		{Name: "zlib", Version: "1.3.2.1_rc20260921-r0", Origin: "zlib"}, {Name: "zlib", Version: "1.3.2.1_rc20260917-r0", Origin: "zlib"},
-		{Name: "mesa-libs", Version: "18.0-r0", Origin: "mesa"}, {Name: "mesa-libs", Version: "18.0_rc20260919-r0", Origin: "mesa"},
+		{Name: "zlib", Version: "1.3.2.1_rc20260917-r0", Origin: "zlib"}, {Name: "zlib", Version: "1.3.2.1_rc20260921-r0", Origin: "zlib"},
+		{Name: "zlib", Version: "1.3.2.1_rc20260919-r0", Origin: "zlib"},
+		{Name: "mesa-libs", Version: "18.0_rc20260919-r0", Origin: "mesa"}, {Name: "mesa-libs", Version: "18.0-r0", Origin: "mesa"},
 		{Name: "nettle", Version: "3.10.2-r2", Origin: "nettle"},
-		{Name: "pcsc-lite-doc", Version: "2.5.4-r0", Origin: "pcsc-lite"},
+		{Name: "pcsc-lite", Version: "2.5.2-r0", Origin: "pcsc-lite"}, {Name: "pcsc-lite-doc", Version: "2.5.4-r0", Origin: "pcsc-lite"},
+		{Name: "pcsc-lite", Version: "2.5.3-r0", Origin: "pcsc-lite"},
 		{Name: "gdm", Version: "49.1-r1", Origin: "gdm"},
 	}
 	if got, want := strings.Join(outdated(l, index), "\n"), "mesa-libs 18.0_rc20260919-r0 18.0-r0\nzlib 1.3.2.1_rc20260917-r0 1.3.2.1_rc20260921-r0"; got != want {
@@ -127,6 +136,41 @@ func TestOutdated(t *testing.T) {
 	if got, want := strings.Join(passed(recipes, index), "\n"), "pcsc-lite 2.5.3-r1 2.5.4-r0"; got != want {
 		t.Errorf("recipes:\n%s\nwant:\n%s", got, want)
 	}
+}
+
+// A configuration's list is its entries under the key, in their order, and ends at the next key
+// beside it; a configuration that is not there is an error, not an empty list.
+func TestConfigList(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "apko.yaml")
+	writeFile(t, path, []byte("contents:\n  repositories:\n    - https://packages.wolfi.dev/os\n  packages:\n    - zlib\n    - foo=1.0-r0\n  keyring:\n    - wolfi.rsa.pub\narchs:\n  - x86_64\n"))
+	for list, want := range map[string]string{"packages": "zlib foo=1.0-r0", "repositories": "https://packages.wolfi.dev/os", "keyring": "wolfi.rsa.pub"} {
+		if got, err := configList(path, list); err != nil || strings.Join(got, " ") != want {
+			t.Errorf("%s: %q, %v; want %q", list, got, err, want)
+		}
+	}
+	if got, err := configList(filepath.Join(t.TempDir(), "none.yaml"), "packages"); err == nil {
+		t.Errorf("a configuration that is not there listed %q", got)
+	}
+}
+
+// printedBy is what f prints on stdout, and its error.
+func printedBy(t *testing.T, f func() error) (string, error) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	must(t, err)
+	stdout := os.Stdout
+	os.Stdout = w
+	read := make(chan []byte)
+	go func() {
+		b, _ := io.ReadAll(r)
+		read <- b
+	}()
+	ferr := f()
+	os.Stdout = stdout
+	must(t, w.Close())
+	b := <-read
+	must(t, r.Close())
+	return string(b), ferr
 }
 
 // What the root installs beyond the lock's pins is unlocked, at another version too.
@@ -321,13 +365,38 @@ func TestLockWriteWritesBothLocksOrNeither(t *testing.T) {
 			}
 		}
 	}
-	t.Chdir(lockCheckout(t, map[string][]resolvedPackage{"rootfs.lock.json": {foo, zlib, added}, "initrd.lock.json": {foo, zlib}, "tools.lock.json": {foo, zlib, added}}))
-	if err := lockCmd([]string{"write"}); err != nil {
-		t.Fatal(err)
-	}
-	for path, want := range map[string]string{"image/apko.lock.yaml": "nettle=3.10.2-r2", "image/initrd/apko.lock.yaml": "foo=1.0-r0", "build/tools/apko.lock.yaml": "nettle=3.10.2-r2"} {
-		if l, err := lock.Read(path); err != nil || l.Pinned()[strings.Split(want, "=")[0]] != strings.Split(want, "=")[1] {
-			t.Errorf("%s does not pin %s: %+v, %v", path, want, l, err)
+	// Each lock takes its own root's resolution, and the write says what each lock pins and what
+	// moved; Wolfi's pins stay where they were but with -all.
+	newer := resolvedPackage{"zlib", "https://packages.wolfi.dev/os/x86_64/zlib-1.3.2-r0.apk", "1.3.2-r0"}
+	tpm := resolvedPackage{"tpm2-tss", "https://packages.wolfi.dev/os/x86_64/tpm2-tss-4.1.3-r0.apk", "4.1.3-r0"}
+	for _, c := range []struct {
+		args   []string
+		zlib   string
+		output string
+	}{
+		{[]string{"write"}, "1.3.1-r0", "image/apko.lock.yaml: 3 packages, 1 changed\n+ nettle=3.10.2-r2\n" +
+			"image/initrd/apko.lock.yaml: 3 packages, 1 changed\n+ tpm2-tss=4.1.3-r0\n" +
+			"build/tools/apko.lock.yaml: 3 packages, 1 changed\n+ nettle=3.10.2-r2\n"},
+		{[]string{"write", "-all"}, "1.3.2-r0", "image/apko.lock.yaml: 3 packages, 2 changed\n+ nettle=3.10.2-r2\n  zlib 1.3.1-r0 -> 1.3.2-r0\n" +
+			"image/initrd/apko.lock.yaml: 3 packages, 2 changed\n+ tpm2-tss=4.1.3-r0\n  zlib 1.3.1-r0 -> 1.3.2-r0\n" +
+			"build/tools/apko.lock.yaml: 3 packages, 2 changed\n+ nettle=3.10.2-r2\n  zlib 1.3.1-r0 -> 1.3.2-r0\n"},
+	} {
+		t.Chdir(lockCheckout(t, map[string][]resolvedPackage{"rootfs.lock.json": {foo, newer, added}, "initrd.lock.json": {foo, newer, tpm}, "tools.lock.json": {foo, newer, added}}))
+		printed, err := printedBy(t, func() error { return lockCmd(c.args) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if printed != c.output {
+			t.Errorf("lock %s printed:\n%s\nwant:\n%s", strings.Join(c.args, " "), printed, c.output)
+		}
+		for path, want := range map[string]map[string]string{
+			"image/apko.lock.yaml":        {"foo": "1.0-r0", "nettle": "3.10.2-r2", "zlib": c.zlib},
+			"image/initrd/apko.lock.yaml": {"foo": "1.0-r0", "tpm2-tss": "4.1.3-r0", "zlib": c.zlib},
+			"build/tools/apko.lock.yaml":  {"foo": "1.0-r0", "nettle": "3.10.2-r2", "zlib": c.zlib},
+		} {
+			if l, err := lock.Read(path); err != nil || !maps.Equal(l.Pinned(), want) {
+				t.Errorf("lock %s: %s pins %v, %v; want %v", strings.Join(c.args, " "), path, l.Pinned(), err, want)
+			}
 		}
 	}
 }
@@ -337,15 +406,22 @@ func TestLockWriteWritesBothLocksOrNeither(t *testing.T) {
 // it. So is any other argument of lock outdated and lock passed.
 func TestLockRefusesAnArgumentItDoesNotTake(t *testing.T) {
 	zlib := resolvedPackage{"zlib", "https://packages.wolfi.dev/os/x86_64/zlib-1.3.2-r0.apk", "1.3.2-r0"}
-	resolved := map[string][]resolvedPackage{"rootfs.newest.json": {zlib}, "initrd.newest.json": {zlib}, "tools.newest.json": {zlib}}
+	foo := resolvedPackage{"foo", "/work/packages/x86_64/foo-1.0-r0.apk", "1.0-r0"}
+	// A checkout lock write would take: a command it does not know is refused, not taken for one.
+	resolved := map[string][]resolvedPackage{"rootfs.newest.json": {zlib}, "initrd.newest.json": {zlib}, "tools.newest.json": {zlib}, "rootfs.lock.json": {foo, zlib}, "initrd.lock.json": {foo, zlib}, "tools.lock.json": {foo, zlib}}
 	world := filepath.Join(out, "lock", "rootfs.world.yaml")
-	for _, args := range [][]string{{"world", "-al"}, {"world", "all"}, {"world", "-all", "x"}, {"write", "--al"}, {"outdated", "-all"}, {"passed", "x"}} {
+	for _, args := range [][]string{{}, {"wrte"}, {"world", "-al"}, {"world", "all"}, {"world", "-all", "x"}, {"write", "--al"}, {"outdated", "-all"}, {"passed", "x"}} {
 		t.Chdir(lockCheckout(t, resolved))
+		before, err := os.ReadFile(lock.Roots["rootfs.tar"].Lock)
+		must(t, err)
 		if err := lockCmd(args); err == nil {
 			t.Errorf("lock %s passed", strings.Join(args, " "))
 		}
 		if _, err := os.Stat(world); err == nil {
 			t.Errorf("lock %s wrote %s", strings.Join(args, " "), world)
+		}
+		if after, err := os.ReadFile(lock.Roots["rootfs.tar"].Lock); err != nil || string(after) != string(before) {
+			t.Errorf("lock %s rewrote the lock: %v", strings.Join(args, " "), err)
 		}
 	}
 	for flag, pinned := range map[string]bool{"": true, "-all": false, "--all": false} {
@@ -357,10 +433,12 @@ func TestLockRefusesAnArgumentItDoesNotTake(t *testing.T) {
 		if err := lockCmd(args); err != nil {
 			t.Fatalf("lock world %s: %v", flag, err)
 		}
-		b, err := os.ReadFile(world)
-		must(t, err)
-		if got := strings.Contains(string(b), "- zlib=1.3.1-r0"); got != pinned {
-			t.Errorf("lock world %s keeps Wolfi's pins: %v, want %v:\n%s", flag, got, pinned, b)
+		for _, w := range []string{world, filepath.Join(out, "lock", "initrd.world.yaml")} {
+			b, err := os.ReadFile(w)
+			must(t, err)
+			if got := strings.Contains(string(b), "- zlib=1.3.1-r0"); got != pinned {
+				t.Errorf("lock world %s keeps Wolfi's pins in %s: %v, want %v:\n%s", flag, w, got, pinned, b)
+			}
 		}
 	}
 }
@@ -398,5 +476,102 @@ func TestToolsInstallOnlyWhatTheLockPins(t *testing.T) {
 		} else if err != nil || b.String() != c.want {
 			t.Errorf("%s, %s provided: installs %q (%v), want %q", c.names, c.provided, b.String(), err, c.want)
 		}
+	}
+}
+
+// lockWolfi serves db as the APKINDEX.tar.gz of a Wolfi repository and names the repository in
+// the checkout's image/apko.yaml, as Wolfi's https index is read: the CDN is the test's.
+func lockWolfi(t *testing.T, db string) {
+	t.Helper()
+	index := filepath.Join(t.TempDir(), "APKINDEX.tar.gz")
+	indexOf(t, index, db)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/os/x86_64/APKINDEX.tar.gz" {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeFile(w, r, index)
+	}))
+	t.Cleanup(srv.Close)
+	transport := http.DefaultTransport
+	http.DefaultTransport = srv.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	writeFile(t, "image/apko.yaml", []byte("contents:\n  repositories:\n    - ./packages\n    - "+srv.URL+"/os\n  packages:\n    - foo\n    - zlib\n"))
+}
+
+// lock outdated says, as Markdown, each lock's Wolfi pins the index has newer, a table a lock
+// and none for a lock with nothing to move, and the recipes Wolfi's package passed; lock passed
+// fails on those recipes alone. An index that cannot be read is an error, not an empty report.
+func TestLockOutdatedAndPassed(t *testing.T) {
+	t.Chdir(lockCheckout(t, nil))
+	writeFile(t, "image/initrd/apko.lock.yaml", []byte("include: image/initrd/apko.yaml\ncontents:\n  packages:\n    # recipes/' packages, at their build in packages/.\n"+
+		"    - foo=1.0-r0 # foo\n    # Wolfi's: as pinned, or at Wolfi's newest with task lock -- -all.\n    - zlib=1.3.2-r0\n"))
+	lockWolfi(t, "P:zlib\nV:1.3.2-r0\no:zlib\n\nP:foo\nV:1.1-r0\no:foo\n\n")
+	printed, err := printedBy(t, func() error { return lockCmd([]string{"outdated"}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"\n### image/apko.lock.yaml\n\n| package | pinned | Wolfi's newest |\n|---|---|---|\n| zlib | 1.3.1-r0 | 1.3.2-r0 |\n",
+		"\n### recipes Wolfi's package passed\n\n| recipe | ours | Wolfi's |\n|---|---|---|\n| foo | 1.0-r0 | 1.1-r0 |\n"} {
+		if !strings.Contains(printed, want) {
+			t.Errorf("lock outdated does not say %q:\n%s", want, printed)
+		}
+	}
+	if strings.Contains(printed, "image/initrd/apko.lock.yaml") {
+		t.Errorf("a lock with nothing to move has a table:\n%s", printed)
+	}
+	if err := lockCmd([]string{"passed"}); err == nil || !strings.Contains(err.Error(), "foo 1.0-r0 1.1-r0") {
+		t.Errorf("lock passed with Wolfi's foo above the recipe's: %v", err)
+	}
+	lockWolfi(t, "P:zlib\nV:1.3.2-r0\no:zlib\n\nP:foo\nV:1.0-r0\no:foo\n\n")
+	if err := lockCmd([]string{"passed"}); err != nil {
+		t.Errorf("lock passed with Wolfi's foo at the recipe's: %v", err)
+	}
+	writeFile(t, "image/apko.yaml", []byte("contents:\n  repositories:\n    - ./packages\n"))
+	for _, cmd := range []string{"outdated", "passed"} {
+		if printed, err := printedBy(t, func() error { return lockCmd([]string{cmd}) }); err == nil {
+			t.Errorf("lock %s without Wolfi's index passed:\n%s", cmd, printed)
+		}
+	}
+}
+
+// check-lock fails a root that installs what its lock does not pin, or Wolfi's package in a
+// recipe's place, and passes one that installs the lock.
+func TestCheckLock(t *testing.T) {
+	t.Chdir(lockCheckout(t, nil))
+	rootWith := func(db string) {
+		t.Helper()
+		f, err := os.Create(filepath.Join(out, "rootfs.tar"))
+		must(t, err)
+		tw := tar.NewWriter(f)
+		must(t, tw.WriteHeader(&tar.Header{Name: "./" + apkDB, Mode: 0o644, Size: int64(len(db))}))
+		_, err = tw.Write([]byte(db))
+		must(t, err)
+		must(t, tw.Close())
+		must(t, f.Close())
+	}
+	if err := checkLock("rootfs.tar"); err == nil {
+		t.Error("no root passed")
+	}
+	rootWith("P:foo\nV:1.0-r0\no:foo\n\nP:zlib\nV:1.3.1-r0\no:zlib\n\n")
+	if err := checkLock("rootfs.tar"); err != nil {
+		t.Errorf("the lock's root: %v", err)
+	}
+	if err := checkLock("usr.tar"); err == nil {
+		t.Error("a root that has no lock passed")
+	}
+	for db, want := range map[string]string{
+		"P:foo\nV:1.0-r0\no:foo\n\nP:zlib\nV:1.3.1-r0\no:zlib\n\nP:nettle\nV:3.10.2-r2\no:nettle\n\n": "does not pin, so a build may differ; task lock:\n  nettle=3.10.2-r2",
+		"P:foo\nV:1.1-r0\no:foo\n\nP:zlib\nV:1.3.1-r0\no:zlib\n\n":                                    "holds Wolfi's package where a recipe's should be:\n  foo is 1.1-r0",
+	} {
+		rootWith(db)
+		if err := checkLock("rootfs.tar"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("check-lock %v, want %q", err, want)
+		}
+	}
+	must(t, os.Remove("recipes/foo.yaml"))
+	must(t, os.Remove("recipes"))
+	if err := checkLock("rootfs.tar"); err == nil {
+		t.Error("a checkout without recipes passed")
 	}
 }

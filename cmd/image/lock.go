@@ -200,7 +200,7 @@ func changes(old, new lock.File) []string {
 			out = append(out, fmt.Sprintf("- %s=%s", name, was))
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i][2:] < out[j][2:] })
+	sort.Slice(out, func(i, j int) bool { return out[i][2:] < out[j][2:] }) //nomutant:conditionals-boundary a line starts with its package's name, one line a name: no two sort equal
 	return out
 }
 
@@ -210,7 +210,7 @@ func changes(old, new lock.File) []string {
 func outdated(l lock.File, index []apkPackage) []string {
 	newest := map[string]string{}
 	for _, p := range index {
-		if cur, ok := newest[p.Name]; !ok || apkver.Compare(p.Version, cur) > 0 {
+		if cur, ok := newest[p.Name]; !ok || apkver.Compare(p.Version, cur) > 0 { //nomutant:conditionals-boundary versions apk orders equal are one version, newer than a pin or not alike
 			newest[p.Name] = p.Version
 		}
 	}
@@ -230,7 +230,7 @@ func outdated(l lock.File, index []apkPackage) []string {
 func passed(recipes []melange.Recipe, index []apkPackage) []string {
 	newestOf := map[string]string{}
 	for _, p := range index {
-		if cur, ok := newestOf[p.Origin]; !ok || apkver.Compare(p.Version, cur) > 0 {
+		if cur, ok := newestOf[p.Origin]; !ok || apkver.Compare(p.Version, cur) > 0 { //nomutant:conditionals-boundary versions apk orders equal are one version, above a recipe's or not alike
 			newestOf[p.Origin] = p.Version
 		}
 	}
