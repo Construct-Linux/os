@@ -65,17 +65,21 @@ func Read(path string) (Recipe, error) {
 	var transforms, checkouts, patches, subs []map[string]string
 	data := map[string][]string{} // the keys of each of the recipe's data ranges, by its name
 	var top, list, dataRange string
-	var cur map[string]string // the git-checkout or var-transform being read
-	curIndent, block := 0, -1
+	var cur map[string]string // the git-checkout, patch step or var-transform being read
+	// The steps whose inputs the reader takes, by the pipeline they use.
+	steps := map[string]*[]map[string]string{"git-checkout": &checkouts, "patch": &patches}
+	// block is the column of the key whose block scalar's text is being passed over; 0, where no
+	// key under the top level is, when none.
+	curIndent, block := 0, 0
 	s := bufio.NewScanner(f)
 	for s.Scan() {
 		line := s.Text()
 		trimmed := strings.TrimSpace(line)
 		indent := len(line) - len(strings.TrimLeft(line, " "))
-		if block >= 0 && (trimmed == "" || indent > block) {
+		if block > 0 && (trimmed == "" || indent > block) {
 			continue
 		}
-		block = -1
+		block = 0
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
@@ -86,10 +90,15 @@ func Read(path string) (Recipe, error) {
 		item := strings.HasPrefix(trimmed, "- ")
 		key, raw, isKey := strings.Cut(strings.TrimPrefix(trimmed, "- "), ":")
 		key, value := strings.Trim(key, `"'`), scalar(raw)
-		if isKey && blockScalar.MatchString(value) {
-			block = indent
+		// An item's key is past its dash, at the column of the other keys of its mapping.
+		col := indent
+		if item {
+			col += 2
 		}
-		if cur != nil && (indent < curIndent || (indent == curIndent-2 && item)) {
+		if isKey && blockScalar.MatchString(value) {
+			block = col
+		}
+		if cur != nil && indent < curIndent {
 			cur = nil
 		}
 		if top == "subpackages" && indent == 2 && item {
@@ -118,7 +127,7 @@ func Read(path string) (Recipe, error) {
 		case top == "vars" && indent == 2 && isKey:
 			vals["vars."+key] = value
 		case top == "var-transforms" && item:
-			cur, curIndent = map[string]string{key: value}, indent+2
+			cur, curIndent = map[string]string{key: value}, col
 			transforms = append(transforms, cur)
 		case top == "data" && indent == 2 && item && isKey && key == "name":
 			dataRange = value
@@ -126,12 +135,9 @@ func Read(path string) (Recipe, error) {
 			data[dataRange] = append(data[dataRange], key)
 		case top == "subpackages" && len(subs) > 0 && ((indent == 2 && item) || indent == 4) && isKey && (key == "name" || key == "range"):
 			subs[len(subs)-1][key] = value
-		case item && isKey && key == "uses" && value == "git-checkout":
-			cur, curIndent = map[string]string{}, indent+2
-			checkouts = append(checkouts, cur)
-		case item && isKey && key == "uses" && value == "patch":
-			cur, curIndent = map[string]string{}, indent+2
-			patches = append(patches, cur)
+		case key == "uses" && steps[value] != nil:
+			cur, curIndent = map[string]string{}, col
+			*steps[value] = append(*steps[value], cur)
 		case cur != nil && isKey && key != "with":
 			cur[key] = value
 		}

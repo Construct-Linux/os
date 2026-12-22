@@ -21,8 +21,9 @@ func write(t *testing.T, body string) string {
 // dependencies and build environment, constraints and comments dropped, vars substituted; what it
 // makes from its package and the subpackages it declares, named literally, from the package's
 // name or once for each item of a data range, whichever key comes first; its sources from each
-// git-checkout, var-transforms applied. A pipeline step's name is no package, and the text of a
-// block scalar is no structure, whatever it looks like.
+// git-checkout, var-transforms applied, whichever key of its step comes first. A pipeline step's
+// name is no package, and the text of a block scalar is no structure, whatever it looks like,
+// even as an item's first key.
 func TestRead(t *testing.T) {
 	r, err := Read(write(t, `# A header comment.
 package:
@@ -66,7 +67,8 @@ pipeline:
       - uses: git-checkout
       - name: not-a-package
       make
-  - uses: git-checkout
+  - name: the greeter's theme
+    uses: git-checkout
     with:
       branch: gnome-51
       repository: https://github.com/Construct-Linux/gdm-theme
@@ -80,6 +82,9 @@ subpackages:
     name: gdm-greeter-${{range.key}}
   - name: libgdm-${{range.key}}
     range: greeters
+  - description: |
+      The manual.
+    name: gdm-doc
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +92,7 @@ subpackages:
 	for _, c := range []struct{ what, got, want string }{
 		{"package", r.File + " " + r.Name + " " + r.PkgVer() + " " + r.APK(), "gdm gdm 51.0-r3 gdm-51.0-r3.apk"},
 		{"needs", strings.Join(r.Needs, ","), "gnome-shell,glib,accountsservice-dev,py3.13-docutils"},
-		{"makes", strings.Join(r.Makes, ","), "gdm,gdm-dev,gdm-greeter-wayland,gdm-greeter-x11,libgdm-wayland,libgdm-x11"},
+		{"makes", strings.Join(r.Makes, ","), "gdm,gdm-dev,gdm-greeter-wayland,gdm-greeter-x11,libgdm-wayland,libgdm-x11,gdm-doc"},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s: %q, want %q", c.what, c.got, c.want)
