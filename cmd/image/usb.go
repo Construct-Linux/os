@@ -60,7 +60,7 @@ func usb(args []string) error {
 	if *broken {
 		layers = append(layers, dirLayer{dir: "image/test/broken"})
 	}
-	version, err := bakedRoot(stage, root, layers, *release, updates)
+	version, err := bakeRoot(stage, root, layers, *release, updates)
 	if err != nil {
 		return err
 	}
@@ -84,6 +84,10 @@ func usb(args []string) error {
 	fmt.Printf("%s baked: sign its EFI programs (image sign-efi), then image usb-seal\n", version)
 	return nil
 }
+
+// bakeRoot is bakedRoot, which runs the image's own programs as root in build/tools' container:
+// a test of what usb leaves for the host stands in for it.
+var bakeRoot = bakedRoot
 
 // efiPrograms are the EFI programs in the root that firmware runs, each signed for Secure Boot by
 // db's key into the root beside it as <name>.signed, before the root is sealed: bootctl update
@@ -363,7 +367,8 @@ func buildToSign(ref, dir string) (built, error) {
 // recorded.
 func stickOf(b built, dir string) bool {
 	sum, err := sumsDigest(dir)
-	return err == nil && b.Stick != "" && sum == b.Stick
+	// A digest is never empty: a build with no stick recorded has none.
+	return err == nil && sum == b.Stick
 }
 
 // releaseOf is nil when dir holds the release usb-sign wrote for b: its SHA256SUMS is the one b

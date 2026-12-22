@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -365,6 +366,17 @@ func TestUSBDiskLaysTheStagedBuildsReleaseAlone(t *testing.T) {
 	if def, err := os.ReadFile(filepath.Join(out, "usb", "repart.d", "20-root.conf")); err != nil || !strings.Contains(string(def), "UUID="+root+"\n") {
 		t.Errorf("the root's partition: %q, %v; want UUID=%s", def, err, root)
 	}
+	// The release's partition holds its files, a tenth more for FAT's clusters, and 64 MiB.
+	var size int64
+	for _, f := range filesUnder(t, dir) {
+		fi, err := os.Stat(f)
+		must(t, err)
+		size += fi.Size()
+	}
+	want := fmt.Sprintf("SizeMinBytes=%d\n", size+size/10+64<<20)
+	if def, err := os.ReadFile(filepath.Join(out, "usb", "repart.d", "30-update.conf")); err != nil || !strings.Contains(string(def), want) {
+		t.Errorf("the release's partition: %q, %v; want %s", def, err, want)
+	}
 }
 
 // usb-seal lays on the stick only a key set machines enroll - its variables signed as the
@@ -444,8 +456,13 @@ func TestUSBDiskLaysTheReleaseUSBSignWroteOnceSigned(t *testing.T) {
 	bin := t.TempDir()
 	must(t, os.Symlink(xz, filepath.Join(bin, "xz")))
 	t.Setenv("PATH", bin)
-	if err := usbSign([]string{"-key", keyFile(t, db)}); err != nil {
+	said, err := usbStdout(t, func() error { return usbSign([]string{"-key", keyFile(t, db)}) })
+	if err != nil {
 		t.Fatal(err)
+	}
+	// What the person signs next is the release it names.
+	if !strings.Contains(said, releaseDir("20261004.1")+": ") {
+		t.Errorf("usb-sign said %q, not the release it wrote", said)
 	}
 	if err := usbDisk(nil); !refusedFor(err, "is not signed") {
 		t.Errorf("an unsigned release: %v", err)
