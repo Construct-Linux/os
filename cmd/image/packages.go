@@ -38,6 +38,17 @@ func (r recipe) pkgver() string { return fmt.Sprintf("%s-r%d", r.Version, r.Epoc
 // apk is the file a recipe's own package is: name-version-r<epoch>.apk.
 func (r recipe) apk() string { return r.Name + "-" + r.pkgver() + ".apk" }
 
+// byOrigin are the recipes by their package's name, which is what the origin of every apk a
+// recipe makes names: how a package built from recipes/, a subpackage too, is known as its
+// recipe's.
+func byOrigin(recipes []recipe) map[string]recipe {
+	m := make(map[string]recipe, len(recipes))
+	for _, r := range recipes {
+		m[r.Name] = r
+	}
+	return m
+}
+
 // readRecipe reads a melange recipe's package block (name, version, epoch, runtime dependencies),
 // its build environment's packages and its subpackages' names, line by line: no YAML library,
 // and the recipes' layout is melange's own, two spaces a level.
@@ -227,10 +238,7 @@ func pkgInfo(path string) (origin, pkgver string, err error) {
 // cache holds, so no version is ordered: a version taken back is the recipe's again, not the
 // newest build's. An apk that does not say what made it stops it: nothing is deleted on a guess.
 func unmade(dir string, recipes []recipe) ([]string, error) {
-	makes := make(map[string]string, len(recipes))
-	for _, r := range recipes {
-		makes[r.Name] = r.pkgver()
-	}
+	makes := byOrigin(recipes)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -244,7 +252,7 @@ func unmade(dir string, recipes []recipe) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if makes[origin] != pkgver {
+		if r, ok := makes[origin]; !ok || r.pkgver() != pkgver {
 			old = append(old, e.Name())
 		}
 	}
@@ -356,10 +364,7 @@ func readAPKDB(r io.Reader) ([]apkPackage, error) {
 // the newest version across its repositories and Wolfi's climbed above the recipe's, and an
 // override's whole point is what Wolfi's lacks. One line per package, sorted.
 func overtaken(recipes []recipe, db []apkPackage) []string {
-	makes := make(map[string]recipe, len(recipes))
-	for _, r := range recipes {
-		makes[r.Name] = r
-	}
+	makes := byOrigin(recipes)
 	var out []string
 	for _, p := range db {
 		r, ok := makes[p.Origin]

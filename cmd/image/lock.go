@@ -98,10 +98,7 @@ func lockResolution(resolved []resolvedPackage, old lock.File, all bool, recipes
 		made[p.Name+"="+p.Version] = true
 		origin[p.Name] = p.Origin
 	}
-	byRecipe := map[string]recipe{}
-	for _, r := range recipes {
-		byRecipe[r.Name] = r
-	}
+	makes := byOrigin(recipes)
 	var fails []string
 	for _, r := range recipes {
 		if !made[r.Name+"="+r.pkgver()] {
@@ -114,8 +111,8 @@ func lockResolution(resolved []resolvedPackage, old lock.File, all bool, recipes
 		switch {
 		case p.ours():
 			l.Ours = append(l.Ours, lock.Pin{Name: p.Name, Version: p.Version, Origin: origin[p.Name]})
-		case origin[p.Name] != "" && byRecipe[origin[p.Name]].Name != "":
-			r := byRecipe[origin[p.Name]]
+		case makes[origin[p.Name]].Name != "":
+			r := makes[origin[p.Name]]
 			fails = append(fails, fmt.Sprintf("%s resolved to Wolfi's %s, above the recipe's %s: give recipes/%s.yaml a version or epoch above it",
 				p.Name, p.Version, r.pkgver(), r.File))
 		case !all && kept[p.Name] != "":
@@ -139,13 +136,10 @@ func lockResolution(resolved []resolvedPackage, old lock.File, all bool, recipes
 // recipe bumped since), and one of a recipe that is gone. A pin's origin says its recipe, so a
 // subpackage is held to it as the recipe's own package is.
 func offRecipe(pins []lock.Pin, recipes []recipe) []string {
-	byName := make(map[string]recipe, len(recipes))
-	for _, r := range recipes {
-		byName[r.Name] = r
-	}
+	makes := byOrigin(recipes)
 	var off []string
 	for _, p := range pins {
-		r, ok := byName[p.Origin]
+		r, ok := makes[p.Origin]
 		if !ok {
 			off = append(off, fmt.Sprintf("%s=%s, which no recipe makes now", p.Name, p.Version))
 		} else if want := r.pkgver(); p.Version != want {
@@ -214,13 +208,13 @@ func changes(old, new lock.File) []string {
 // apko's resolution says which of the newer versions a lock can take together.
 func outdated(l lock.File, recipes []recipe, index []apkPackage) (pins, over []string) {
 	newest := map[string]string{}
-	byOrigin := map[string]string{}
+	newestOf := map[string]string{}
 	for _, p := range index {
 		if cur, ok := newest[p.Name]; !ok || apkver.Compare(p.Version, cur) > 0 {
 			newest[p.Name] = p.Version
 		}
-		if cur, ok := byOrigin[p.Origin]; !ok || apkver.Compare(p.Version, cur) > 0 {
-			byOrigin[p.Origin] = p.Version
+		if cur, ok := newestOf[p.Origin]; !ok || apkver.Compare(p.Version, cur) > 0 {
+			newestOf[p.Origin] = p.Version
 		}
 	}
 	for _, p := range l.Wolfi {
@@ -230,7 +224,7 @@ func outdated(l lock.File, recipes []recipe, index []apkPackage) (pins, over []s
 	}
 	for _, r := range recipes {
 		want := r.pkgver()
-		if v := byOrigin[r.Name]; v != "" && apkver.Compare(v, want) > 0 {
+		if v := newestOf[r.Name]; v != "" && apkver.Compare(v, want) > 0 {
 			over = append(over, r.File+" "+want+" "+v)
 		}
 	}
