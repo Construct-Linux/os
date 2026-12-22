@@ -85,6 +85,14 @@ func imageCommand(t *testing.T, ctx context.Context, co, bin string, args ...str
 	return cmd
 }
 
+// runImage runs the image command with args in the checkout co, and answers what it printed and
+// how it ended.
+func runImage(t *testing.T, co string, args ...string) (string, error) {
+	t.Helper()
+	b, err := imageCommand(t, t.Context(), co, t.TempDir(), args...).CombinedOutput()
+	return string(b), err
+}
+
 // Two machines from one checkout broke each other: the second's Start took the first's QMP socket
 // away, and its stick was copied over the one the first had open. A second command that starts a
 // machine where one runs fails at once, saying which process holds it, and touches nothing.

@@ -155,6 +155,43 @@ func TestChannelIndexReadsOnlySigned(t *testing.T) {
 	}
 }
 
+// An index whose lines only a stranger's key signed never reaches the release key, however the
+// image command is asked: channel-index checks what it reads against the repository's key and no
+// keyring its caller names, and sign-release signs no index that did not come through it.
+func TestAnIndexAStrangerSignedReachesNoReleaseKey(t *testing.T) {
+	trusted, err := os.ReadFile("../../keys/release.pgp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inOutput(t, built{Version: "20261004.1", Release: true, RootHash: testRootHash})
+	co, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(co, "keys", "release.pgp"), trusted)
+	stranger := newTestRelease(t)
+	add := filepath.Join(t.TempDir(), "SHA256SUMS")
+	writeFile(t, add, []byte(releaseSums("20261004.1")))
+	stranger.sign(t, add)
+	const kms = "kms:alias/construct-release"
+	index := func(name string) string { return filepath.Join(out, "channel", name) }
+	// The stranger's keyring named, then the index it made signed.
+	if _, err := runImage(t, co, "channel-index", "-pubring", stranger.pubring, "-new", "-add", add, "-version", "20261004.1", "-o", index("named")); err == nil {
+		// release.pgp is not there: a step let by stops at reading it, before the key.
+		said, err := runImage(t, co, "sign-release", "-key", kms, "-pubring", "release.pgp", "-index", "-dir", index("named"))
+		if err == nil || strings.Contains(said, "open release.pgp") {
+			t.Errorf("an index channel-index made under a stranger's keyring reached the release key: %s", said)
+		}
+	}
+	// The repository's key, which channel-index signs with as it writes.
+	if said, err := runImage(t, co, "channel-index", "-key", kms, "-new", "-add", add, "-version", "20261004.1", "-o", index("trusted")); err == nil {
+		t.Errorf("channel-index took a stranger's release: %s", said)
+	}
+	if _, err := os.Stat(filepath.Join(index("trusted"), "SHA256SUMS")); err == nil {
+		t.Error("channel-index wrote an index of a stranger's release, to sign")
+	}
+}
+
 // An index is read as a machine reads a release's SHA256SUMS (update.ParseSums, update.Find): each
 // line a lowercase SHA-256 and a name, no name twice, and each version a release - one root, one
 // hash tree, one kernel image. Anything else, in the release added or the index it joins, is

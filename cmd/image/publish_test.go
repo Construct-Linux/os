@@ -132,11 +132,8 @@ func TestReleasePublishSignsTheSticksSumsOfItsBuild(t *testing.T) {
 		if !ok {
 			continue
 		}
-		cmd := imageCommand(t, t.Context(), co, t.TempDir(), strings.Fields(args)...)
-		var b bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &b, &b
-		if err := cmd.Run(); err != nil {
-			stopped, stderr = step, b.String()
+		if said, err := runImage(t, co, strings.Fields(args)...); err != nil {
+			stopped, stderr = step, said
 			break
 		}
 	}

@@ -245,6 +245,38 @@ func TestAReleasesKeySignsOnlyTheReleaseLastBuilt(t *testing.T) {
 	}
 }
 
+// A release's key (KMS) signs no test build's SHA256SUMS by any flag of sign-release: alone in a
+// directory it is a channel's index of one version, which machines following it would take. The
+// image command refuses it, or the flag, before it reaches the key, and writes no signature.
+func TestAReleasesKeySignsNoTestBuildsSumsAsAnIndex(t *testing.T) {
+	for name, b := range map[string]built{
+		"a test build":         {Version: "20261004.1", Release: true, Test: true, RootHash: testRootHash},
+		"a build with -append": {Version: "20261004.1", Release: true, Append: "rd.systemd.debug_shell", RootHash: testRootHash},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rel := stageRelease(t, b)
+			co, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sums, err := os.ReadFile(filepath.Join(rel, update.SumsFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			index := filepath.Join(out, "channel", "testing")
+			writeFile(t, filepath.Join(index, update.SumsFile), sums)
+			// release.pgp is not there: a step let by stops at reading it, before the key.
+			said, err := runImage(t, co, "sign-release", "-key", "kms:alias/construct-release", "-pubring", "release.pgp", "-index", "-dir", index)
+			if err == nil || strings.Contains(said, "open release.pgp") {
+				t.Errorf("its SHA256SUMS, as an index, reached the release key: %s", said)
+			}
+			if _, err := os.Stat(filepath.Join(index, update.SignatureFile)); err == nil {
+				t.Error("signed")
+			}
+		})
+	}
+}
+
 // usb-disk lays the stick from the release usb-sign wrote for the build the stage holds, and no
 // other: the stick boots the stage's root under the partition UUIDs its release names, so the
 // release an earlier build left is refused before anything is laid.
