@@ -114,3 +114,32 @@ func workflowSteps(t *testing.T, path string) []workflowStep {
 	}
 	return steps
 }
+
+// A workflow runs the repository's programs through their tasks, as people and agents do: a step
+// that runs go or a script of its own beside them is a second copy of what a task does, which
+// drifts from it. Each step's script runs in a world, whose go and python3 are stand-ins that
+// record being asked; a step that fails there, reading what an earlier step would have made, is
+// still a step that asked.
+func TestWorkflowsRunProgramsThroughTasks(t *testing.T) {
+	workflows, err := filepath.Glob("../../.github/workflows/*.yml")
+	if err != nil || len(workflows) == 0 {
+		t.Fatalf("no workflows: %v", err)
+	}
+	for _, wf := range workflows {
+		t.Run(filepath.Base(wf), func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.stub("python3", "")
+			for _, s := range workflowSteps(t, wf) {
+				if s.run != "" {
+					_, _ = w.script(s.run)
+				}
+			}
+			for _, name := range []string{"go", "python3"} {
+				for _, c := range w.calls(name) {
+					t.Errorf("runs %s %s, not a task", name, strings.Join(c, " "))
+				}
+			}
+		})
+	}
+}
