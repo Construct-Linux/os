@@ -1089,3 +1089,202 @@ func TestTestBootsAndRunsWhatItNames(t *testing.T) {
 		})
 	}
 }
+
+// desktopGuest is a session as desktopViews drives it: Settings open from the step before, its
+// window gone 25 s after it is first asked to quit and a second after any later ask, and its
+// Spanish Power panel titled 15 s after it is started. fails names the commands that fail, by a
+// piece of each.
+type desktopGuest struct {
+	cg               *checkGuest
+	walls            string
+	fails            []string
+	noTitle          bool
+	quits            int
+	closeAt, spawned time.Duration
+	titled, lastShut time.Duration
+}
+
+const desktopWalls = "/usr/share/backgrounds/construct/construct-dark.png\n/usr/share/backgrounds/construct/construct-light.png\n/usr/share/backgrounds/construct/construct-blue.png\n"
+
+func (d *desktopGuest) answer(cmd string) (string, int) {
+	now := d.cg.at()
+	for _, f := range d.fails {
+		if strings.Contains(cmd, f) {
+			return "", 1
+		}
+	}
+	switch {
+	case strings.Contains(cmd, "ls /usr/share/backgrounds/construct/*.png"):
+		return d.walls, 0
+	case strings.Contains(cmd, "gdctl set"):
+		scale := map[bool]string{true: "1.5", false: "2"}[strings.Contains(cmd, "--scale 1.5 ")]
+		return "Monitor Virtual-1\nScale: " + scale + "\nactive\n", 0
+	case strings.Contains(cmd, "[global.stage.width, global.stage.height]"):
+		return "[480,300]", 0
+	case strings.Contains(cmd, "?.request_quit(); true"):
+		if d.quits++; d.quits == 1 {
+			d.closeAt = now + 25*time.Second
+		} else if d.spawned >= 0 {
+			d.closeAt = min(d.closeAt, now+time.Second)
+		}
+		return "true", 0
+	case strings.Contains(cmd, "?.get_windows().length ?? 0"):
+		if now < d.closeAt {
+			return "1", 0
+		}
+		if d.spawned >= 0 {
+			d.lastShut = now
+		}
+		return "0", 0
+	case strings.Contains(cmd, "gnome-control-center power"):
+		d.spawned, d.closeAt = now, 1<<62
+		return "", 0
+	case strings.Contains(cmd, `lfAppWindow("org.gnome.Settings.desktop")?.get_title()`):
+		if d.noTitle || d.spawned < 0 || now < d.spawned+15*time.Second {
+			return `""`, 0
+		}
+		if d.titled < 0 {
+			d.titled = now
+		}
+		return `"Energía"`, 0
+	}
+	return "", 0
+}
+
+// desktopViews shoots the desktop over each wallpaper but the default dark one, which the desktop
+// view is, and over a flat grey, each once the shell has faded it in; puts the background back;
+// shoots it at 150% and sets the run's scale again; and shoots Settings' Power panel in Spanish,
+// started once Settings is gone and shot once its window has a title, quitting it after. A step
+// that fails says so, and the views after it that need it are not shot.
+func TestDesktopViews(t *testing.T) {
+	sc := screen{960, 600, 2}
+	run := func(t *testing.T, d *desktopGuest) (*checkGuest, time.Duration) {
+		t.Helper()
+		cg := newCheckGuest(t, func(cmd string) (string, int) { return d.answer(cmd) })
+		d.cg, d.closeAt, d.spawned, d.titled = cg, 1<<62, -1, -1
+		cg.screens = drawnScreen(t)
+		var returned time.Duration
+		cg.run(t, func() {
+			start := time.Now()
+			cg.r.desktopViews(cg.v, cg.g, cg.l, sc)
+			returned = time.Since(start)
+		})
+		return cg, returned
+	}
+	passed := func(t *testing.T, cg *checkGuest, name string, want bool) result {
+		t.Helper()
+		x, found := checkOf(cg.r, name)
+		if !found || x.ok != want {
+			t.Errorf("%s: found %v, passed %v, want %v: %s", name, found, x.ok, want, x.detail)
+		}
+		return x
+	}
+	after := func(t *testing.T, what string, early, late, least time.Duration) {
+		t.Helper()
+		if late-early < least {
+			t.Errorf("%s %v after, want %v", what, late-early, least)
+		}
+	}
+	first := func(t *testing.T, cg *checkGuest, piece string) time.Duration {
+		t.Helper()
+		at, found := cg.first(piece)
+		if !found {
+			t.Errorf("never: %s", piece)
+		}
+		return at
+	}
+
+	t.Run("every view", func(t *testing.T) {
+		d := &desktopGuest{walls: desktopWalls}
+		cg, returned := run(t, d)
+		if _, found := checkOf(cg.r, "view:desktop wallpapers"); found {
+			t.Error("the wallpapers there said to be missing")
+		}
+		if _, found := checkOf(cg.r, "view:desktop-dark"); found || len(cg.events("screendump:desktop-dark")) != 0 {
+			t.Error("the default dark wallpaper shot again")
+		}
+		for _, wall := range []string{"light", "blue"} {
+			f := "/usr/share/backgrounds/construct/construct-" + wall + ".png"
+			passed(t, cg, "view:desktop-"+wall, true)
+			set := first(t, cg, "picture-uri 'file://"+f+"'")
+			if !strings.Contains(cg.events("picture-uri 'file://" + f + "'")[0].cmd, "picture-uri-dark 'file://"+f+"'") {
+				t.Errorf("%s set for one scheme only", wall)
+			}
+			after(t, "the "+wall+" wallpaper shot", set, first(t, cg, "screendump:desktop-"+wall), 3*time.Second)
+			var spec struct{ About string }
+			b, _ := os.ReadFile(filepath.Join(cg.r.dir, "desktop-"+wall+".json"))
+			if err := json.Unmarshal(b, &spec); err != nil || !strings.HasPrefix(spec.About, "Both bars over the "+wall+" wallpaper") ||
+				strings.Contains(spec.About, "a light wallpaper") != (wall == "light") {
+				t.Errorf("desktop-%s is about %q (%v)", wall, spec.About, err)
+			}
+		}
+		passed(t, cg, "view:desktop-plain", true)
+		plain := first(t, cg, "primary-color '"+plainDesktop+"'")
+		after(t, "the flat colour shot", plain, first(t, cg, "screendump:desktop-plain"), 3*time.Second)
+		var reset time.Duration
+		for _, k := range []string{"picture-uri", "picture-uri-dark", "picture-options", "color-shading-type", "primary-color"} {
+			at := first(t, cg, "gsettings reset org.gnome.desktop.background "+k)
+			after(t, k+" reset", first(t, cg, "screendump:desktop-plain"), at, 0)
+			reset = max(reset, at)
+		}
+		scaled := first(t, cg, "--scale 1.5 ")
+		after(t, "150% asked", reset, scaled, 2*time.Second)
+		passed(t, cg, "view:"+lfScaledDesktop, true)
+		after(t, "150% shot", scaled, first(t, cg, "screendump:"+lfScaledDesktop), 4*time.Second)
+		passed(t, cg, "view:"+lfScaledDesktop+" restored", true)
+		after(t, "the run's scale asked again", first(t, cg, "screendump:"+lfScaledDesktop), first(t, cg, "--scale 2 "), 0)
+		restored := cg.events("[global.stage.width, global.stage.height]")
+		if len(restored) == 0 {
+			t.Fatal("the run's stage never waited for")
+		}
+		quit := cg.events("?.request_quit(); true")
+		after(t, "Settings asked to quit", restored[len(restored)-1].at, quit[0].at, 3*time.Second)
+		after(t, "Spanish Settings started", quit[0].at, d.spawned, 25*time.Second)
+		x := passed(t, cg, "view:panel-power-es", true)
+		if x.detail != "window Energía" {
+			t.Errorf("panel-power-es: %q", x.detail)
+		}
+		after(t, "the Spanish panel shot", d.titled, first(t, cg, "screendump:panel-power-es"), 3*time.Second)
+		if last := quit[len(quit)-1].at; len(quit) < 2 || last < first(t, cg, "screendump:panel-power-es") {
+			t.Error("Spanish Settings left open")
+		}
+		after(t, "desktopViews returned", d.lastShut, returned, 2*time.Second)
+	})
+
+	t.Run("no wallpaper", func(t *testing.T) {
+		for _, d := range []*desktopGuest{{walls: ""}, {walls: desktopWalls, fails: []string{"ls /usr/share/backgrounds"}}} {
+			cg, _ := run(t, d)
+			passed(t, cg, "view:desktop wallpapers", false)
+		}
+	})
+
+	t.Run("steps that fail", func(t *testing.T) {
+		d := &desktopGuest{walls: desktopWalls, fails: []string{"construct-blue.png", "primary-color '" + plainDesktop, "--scale 1.5 "}}
+		cg, _ := run(t, d)
+		passed(t, cg, "view:desktop-light", true)
+		passed(t, cg, "view:desktop-blue", false)
+		passed(t, cg, "view:desktop-plain", false)
+		if x, found := checkOf(cg.r, "view:"+lfScaledDesktop); !found || !x.skipped {
+			t.Errorf("150%% refused: %+v", x)
+		}
+		if _, found := checkOf(cg.r, "view:"+lfScaledDesktop+" restored"); found || len(cg.events("screendump:"+lfScaledDesktop)) != 0 {
+			t.Error("a scale never set shot and set back")
+		}
+		d = &desktopGuest{walls: desktopWalls, fails: []string{"--scale 2 "}}
+		cg, _ = run(t, d)
+		passed(t, cg, "view:"+lfScaledDesktop+" restored", false)
+	})
+
+	t.Run("Settings in Spanish", func(t *testing.T) {
+		d := &desktopGuest{walls: desktopWalls, fails: []string{"gnome-control-center power"}}
+		cg, _ := run(t, d)
+		passed(t, cg, "view:panel-power-es", false)
+		quit := cg.events("?.request_quit(); true")
+		if len(cg.events("screendump:panel-power-es")) != 0 || quit[len(quit)-1].at > first(t, cg, "gnome-control-center power") {
+			t.Error("a panel never started shot or quit")
+		}
+		d = &desktopGuest{walls: desktopWalls, noTitle: true}
+		cg, _ = run(t, d)
+		passed(t, cg, "view:panel-power-es", false)
+	})
+}

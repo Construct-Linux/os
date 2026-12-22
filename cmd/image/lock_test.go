@@ -403,14 +403,14 @@ func TestLockWriteWritesBothLocksOrNeither(t *testing.T) {
 
 // task lock -- <argument> is -all or nothing: a misspelling (-al, all) is refused before anything
 // is written, not taken for a lock that keeps Wolfi's pins, and --all is -all, as Go's flags take
-// it. So is any other argument of lock outdated and lock passed.
+// it. So is any other argument of lock outdated and lock passed, and lock pins of any root but tools.
 func TestLockRefusesAnArgumentItDoesNotTake(t *testing.T) {
 	zlib := resolvedPackage{"zlib", "https://packages.wolfi.dev/os/x86_64/zlib-1.3.2-r0.apk", "1.3.2-r0"}
 	foo := resolvedPackage{"foo", "/work/packages/x86_64/foo-1.0-r0.apk", "1.0-r0"}
 	// A checkout lock write would take: a command it does not know is refused, not taken for one.
 	resolved := map[string][]resolvedPackage{"rootfs.newest.json": {zlib}, "initrd.newest.json": {zlib}, "tools.newest.json": {zlib}, "rootfs.lock.json": {foo, zlib}, "initrd.lock.json": {foo, zlib}, "tools.lock.json": {foo, zlib}}
 	world := filepath.Join(out, "lock", "rootfs.world.yaml")
-	for _, args := range [][]string{{}, {"wrte"}, {"world", "-al"}, {"world", "all"}, {"world", "-all", "x"}, {"write", "--al"}, {"outdated", "-all"}, {"passed", "x"}} {
+	for _, args := range [][]string{{}, {"wrte"}, {"pins", "rootfs"}, {"world", "tools"}, {"world", "-al"}, {"world", "all"}, {"world", "-all", "x"}, {"write", "--al"}, {"outdated", "-all"}, {"passed", "x"}} {
 		t.Chdir(lockCheckout(t, resolved))
 		before, err := os.ReadFile(lock.Roots["rootfs.tar"].Lock)
 		must(t, err)
