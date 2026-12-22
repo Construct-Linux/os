@@ -56,10 +56,10 @@ subpackages:
 // counting as its recipe's.
 func TestMissingInWaves(t *testing.T) {
 	recipes := []recipe{
-		{File: "gdm", Name: "gdm", Version: "51.0", Epoch: 3, Needs: []string{"accountsservice-dev", "gnome-shell"}},
-		{File: "accountsservice", Name: "accountsservice", Version: "26", Epoch: 1},
-		{File: "gnome-shell", Name: "gnome-shell", Version: "51.0", Epoch: 1, Needs: []string{"mutter-dev"}},
-		{File: "mutter", Name: "mutter", Version: "51.0", Epoch: 0},
+		{File: "gdm", Name: "gdm", Version: "51.0", Epoch: 3, Needs: []string{"accountsservice-dev", "gnome-shell"}, Makes: []string{"gdm"}},
+		{File: "accountsservice", Name: "accountsservice", Version: "26", Epoch: 1, Makes: []string{"accountsservice", "accountsservice-dev"}},
+		{File: "gnome-shell", Name: "gnome-shell", Version: "51.0", Epoch: 1, Needs: []string{"mutter-dev"}, Makes: []string{"gnome-shell"}},
+		{File: "mutter", Name: "mutter", Version: "51.0", Epoch: 0, Makes: []string{"mutter", "mutter-dev"}},
 	}
 	have := map[string]bool{"mutter-51.0-r0.apk": true}
 	if got := fmt.Sprint(missingInWaves(recipes, have)); got != "[[accountsservice gnome-shell] [gdm]]" {
@@ -70,7 +70,7 @@ func TestMissingInWaves(t *testing.T) {
 		t.Errorf("waves without mutter %s", got)
 	}
 	// A cycle builds, one side first.
-	cycle := []recipe{{File: "a", Name: "a", Needs: []string{"b-dev"}}, {File: "b", Name: "b", Needs: []string{"a"}}}
+	cycle := []recipe{{File: "a", Name: "a", Needs: []string{"b-dev"}, Makes: []string{"a"}}, {File: "b", Name: "b", Needs: []string{"a"}, Makes: []string{"b", "b-dev"}}}
 	if got := fmt.Sprint(missingInWaves(cycle, nil)); got != "[[b] [a]]" {
 		t.Errorf("a cycle %s", got)
 	}
@@ -83,9 +83,10 @@ func TestMissingInWaves(t *testing.T) {
 func TestMissingInWavesAfterTheRecipeThatDeclaresANeed(t *testing.T) {
 	dir := t.TempDir()
 	writeTree(t, dir, map[string]string{
-		"systemd.yaml": "package:\n  name: systemd\n  version: 263\n  epoch: 0\n\ndata:\n  - name: standalone\n    items:\n      \"tmpfiles\": \"tmpfiles.standalone\"\n\n" +
-			"pipeline:\n  - name: build it\n    runs: make\n\nsubpackages:\n  - name: \"libudev-dev\"\n    pipeline:\n      - uses: split/dev\n" +
-			"  - range: standalone\n    name: ${{range.key}}-standalone\n",
+		"systemd.yaml": "package:\n  name: systemd\n  version: 263\n  epoch: 0\n\ndata:\n  - name: standalone\n    items:\n      \"tmpfiles\": \"tmpfiles.standalone\"\n" +
+			"  - name: filesystems\n    items:\n      ext4: ext4\n\npipeline:\n  - name: build it\n    runs: make\n\nsubpackages:\n  - name: \"libudev-dev\"\n    pipeline:\n      - uses: split/dev\n" +
+			"  - range: standalone\n    name: ${{range.key}}-standalone\n  - name: rootfs-${{range.key}}\n    range: filesystems\n",
+		"installer.yaml": "package:\n  name: installer\n  version: 1\n  epoch: 0\n  dependencies:\n    runtime:\n      - rootfs-ext4\n",
 		"networkmanager.yaml": "package:\n  name: networkmanager\n  version: 1.56\n  epoch: 0\nenvironment:\n  contents:\n    packages:\n      - libudev-dev\n" +
 			"subpackages:\n  - name: libnm\n  - name: ${{package.name}}-tui\n",
 		"gnome-bluetooth.yaml": "package:\n  name: gnome-bluetooth\n  version: 48\n  epoch: 0\nenvironment:\n  contents:\n    packages:\n      - libudev-dev\n",
@@ -94,7 +95,7 @@ func TestMissingInWavesAfterTheRecipeThatDeclaresANeed(t *testing.T) {
 	})
 	recipes, err := readRecipes(dir)
 	must(t, err)
-	if got := fmt.Sprint(missingInWaves(recipes, nil)); got != "[[systemd] [gnome-bluetooth networkmanager] [nmtui-theme vitals]]" {
+	if got := fmt.Sprint(missingInWaves(recipes, nil)); got != "[[systemd] [gnome-bluetooth installer networkmanager] [nmtui-theme vitals]]" {
 		t.Errorf("waves %s", got)
 	}
 }

@@ -19,13 +19,16 @@ import (
 // need each other; before the cache goes back, every apk no recipe makes goes, so the cache holds
 // what the recipes make and no history.
 
-// recipe is what packages/ needs to know of a recipe: the package it makes, and the packages its
-// build and its package need, some of which other recipes make.
+// recipe is what packages/ needs to know of a recipe: the packages it makes, and the packages
+// its build and its package need, some of which other recipes make.
 type recipe struct {
 	// File is the recipe's name, as task build takes it; Name its package's, which may differ.
 	File, Name, Version string
 	Epoch               int
 	Needs               []string
+	// Makes are its package and each subpackage it declares, named as melange names them: from
+	// the package's name, and once for each item of a range of the recipe's data.
+	Makes []string
 }
 
 // pkgver is the version every package of the recipe is built at, as apk and the apk's .PKGINFO
@@ -35,9 +38,9 @@ func (r recipe) pkgver() string { return fmt.Sprintf("%s-r%d", r.Version, r.Epoc
 // apk is the file a recipe's own package is: name-version-r<epoch>.apk.
 func (r recipe) apk() string { return r.Name + "-" + r.pkgver() + ".apk" }
 
-// readRecipe reads a melange recipe's package block (name, version, epoch, runtime dependencies)
-// and its build environment's packages, line by line: no YAML library, and the recipes' layout is
-// melange's own, two spaces a level.
+// readRecipe reads a melange recipe's package block (name, version, epoch, runtime dependencies),
+// its build environment's packages and its subpackages' names, line by line: no YAML library,
+// and the recipes' layout is melange's own, two spaces a level.
 func readRecipe(file string) (recipe, error) {
 	f, err := os.Open(file)
 	if err != nil {
@@ -45,7 +48,11 @@ func readRecipe(file string) (recipe, error) {
 	}
 	defer f.Close()
 	var r recipe
-	var top, list string
+	var top, list, dataRange string
+	// subs are the subpackages as declared, their name and range unsubstituted; data are the
+	// keys of each of the recipe's data ranges, by its name.
+	var subs []struct{ name, rng string }
+	data := map[string][]string{}
 	s := bufio.NewScanner(f)
 	for s.Scan() {
 		line := s.Text()
@@ -58,9 +65,21 @@ func readRecipe(file string) (recipe, error) {
 			top, list = strings.TrimSuffix(trimmed, ":"), ""
 			continue
 		}
-		key, value, isKey := strings.Cut(trimmed, ":")
-		value = strings.Trim(strings.TrimSpace(value), `"'`)
+		item := strings.HasPrefix(trimmed, "- ")
+		key, value, isKey := strings.Cut(strings.TrimPrefix(trimmed, "- "), ":")
+		key, value = strings.Trim(key, `"'`), strings.Trim(strings.TrimSpace(value), `"'`)
+		if top == "subpackages" && indent == 2 && item {
+			subs = append(subs, struct{ name, rng string }{})
+		}
 		switch {
+		case top == "subpackages" && len(subs) > 0 && ((indent == 2 && item) || indent == 4) && isKey && key == "name":
+			subs[len(subs)-1].name = value
+		case top == "subpackages" && len(subs) > 0 && ((indent == 2 && item) || indent == 4) && isKey && key == "range":
+			subs[len(subs)-1].rng = value
+		case top == "data" && indent == 2 && item && isKey && key == "name":
+			dataRange = value
+		case top == "data" && indent == 6 && isKey && dataRange != "":
+			data[dataRange] = append(data[dataRange], key)
 		case top == "package" && indent == 2 && isKey && key == "name" && r.Name == "":
 			r.Name = value
 		case top == "package" && indent == 2 && isKey && key == "version" && r.Version == "":
@@ -89,30 +108,43 @@ func readRecipe(file string) (recipe, error) {
 	if r.Name == "" || r.Version == "" {
 		return recipe{}, fmt.Errorf("%s: no package name or version", file)
 	}
+	r.Makes = []string{r.Name}
+	for _, sub := range subs {
+		names := []string{sub.name}
+		if sub.rng != "" {
+			names = nil
+			for _, k := range data[sub.rng] {
+				names = append(names, strings.ReplaceAll(sub.name, "${{range.key}}", k))
+			}
+			if len(names) == 0 {
+				return recipe{}, fmt.Errorf("%s: subpackage %s ranges over %s, which the recipe's data does not hold", file, sub.name, sub.rng)
+			}
+		}
+		for _, name := range names {
+			name = strings.ReplaceAll(name, "${{package.name}}", r.Name)
+			// A name made otherwise is refused, not guessed: what a recipe makes orders the builds.
+			if name == "" || strings.Contains(name, "${{") {
+				return recipe{}, fmt.Errorf("%s: subpackage %q is not a name this reader makes", file, sub.name)
+			}
+			r.Makes = append(r.Makes, name)
+		}
+	}
 	return r, nil
 }
 
 // missingInWaves are the recipes whose package is not in have, in waves: each recipe in the wave
 // after the last of the missing recipes its build or package needs, so a wave's recipes build side
-// by side. A need is another recipe's when it is that recipe's package or one of its subpackages
-// (its name, then a dash).
+// by side. A need is another recipe's when that recipe makes it.
 func missingInWaves(recipes []recipe, have map[string]bool) [][]string {
 	missing := map[string]recipe{}
+	maker := map[string]string{}
 	for _, r := range recipes {
 		if !have[r.apk()] {
 			missing[r.File] = r
-		}
-	}
-	// The missing recipe that makes need: the longest package name need is, or starts a
-	// subpackage of.
-	makes := func(need string) string {
-		best, bestLen := "", 0
-		for file, r := range missing {
-			if (need == r.Name || strings.HasPrefix(need, r.Name+"-")) && len(r.Name) > bestLen {
-				best, bestLen = file, len(r.Name)
+			for _, p := range r.Makes {
+				maker[p] = r.File
 			}
 		}
-		return best
 	}
 	names := make([]string, 0, len(missing))
 	for n := range missing {
@@ -130,7 +162,7 @@ func missingInWaves(recipes []recipe, have map[string]bool) [][]string {
 		wave[n] = 0
 		w := 1
 		for _, need := range missing[n].Needs {
-			if m := makes(need); m != "" && m != n {
+			if m := maker[need]; m != "" && m != n {
 				w = max(w, visit(m)+1)
 			}
 		}

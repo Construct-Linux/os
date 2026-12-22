@@ -209,6 +209,29 @@ func TestLocksPinRecipesAtTheirBuild(t *testing.T) {
 	}
 }
 
+// What a recipe's file says it makes is what melange made of it: every package the locks pin from
+// packages/ is one its origin's recipe declares, a subpackage named from a range or the package's
+// name too. The builds' order is decided by the declared names, before anything is built.
+func TestRecipesDeclareWhatTheLocksPin(t *testing.T) {
+	recipes, err := readRecipes("../../recipes")
+	must(t, err)
+	makes := map[string]bool{}
+	for _, r := range recipes {
+		for _, p := range r.Makes {
+			makes[r.Name+" "+p] = true
+		}
+	}
+	for _, root := range lock.Roots {
+		l, err := lock.Read(filepath.Join("../..", root.Lock))
+		must(t, err)
+		for _, p := range l.Ours {
+			if !makes[p.Origin+" "+p.Name] {
+				t.Errorf("%s pins %s, made by %s, whose recipe does not declare it", root.Lock, p.Name, p.Origin)
+			}
+		}
+	}
+}
+
 // writeTree writes files, by path under dir, with their bodies.
 func writeTree(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
