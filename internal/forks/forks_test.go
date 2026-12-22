@@ -36,6 +36,7 @@ func TestReadAndFind(t *testing.T) {
 	write(t, dir, "gnome-shell-extension-dash-to-panel.yaml", recipe)
 	write(t, dir, "bibata-cursor-theme.yaml", "package:\n  name: bibata-cursor-theme\n  version: 2.0.7\n  epoch: 4\npipeline:\n  - uses: git-checkout\n    with:\n      repository: https://github.com/Construct-Linux/Bibata_Cursor.git\n      branch: gnome-51\n      expected-commit: 2e382aac7957772311a6f0a36e429cdd00f7959b\n")
 	write(t, dir, "other.yaml", "package:\n  name: other\n  version: 1\n  epoch: 0\npipeline:\n  - uses: git-checkout\n    with:\n      repository: https://github.com/someone/other\n      branch: main\n      expected-commit: 0000000000000000000000000000000000000000\n")
+	write(t, dir, "local.yaml", "package:\n  name: local\n  version: 1\n  epoch: 0\npipeline:\n  - uses: git-checkout\n    with:\n      repository: local\n      branch: main\n      expected-commit: 0000000000000000000000000000000000000000\n")
 	pins, err := Read(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +82,7 @@ pipeline:
 }
 
 // Move rewrites the commit, the version with its quotes and the epoch, and refuses a pin that
-// moves the commit alone.
+// moves the commit alone; the version or the epoch alone moving with it is a move.
 func TestMove(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "gnome-shell-extension-dash-to-panel.yaml", recipe)
@@ -93,17 +94,23 @@ func TestMove(t *testing.T) {
 	if err := p.Move(head, "74", 8); err == nil {
 		t.Error("the commit alone moved")
 	}
-	if err := p.Move(head, "75", 0); err != nil {
+	if err := p.Move(head, "75", 8); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(p.Recipe)
 	s := string(b)
-	if !strings.Contains(s, "  version: \"75\"\n  epoch: 0\n") || !strings.Contains(s, "expected-commit: "+head) || strings.Contains(s, p.Commit) {
+	if !strings.Contains(s, "  version: \"75\"\n  epoch: 8\n") || !strings.Contains(s, "expected-commit: "+head) || strings.Contains(s, p.Commit) {
 		t.Errorf("after Move:\n%s", s)
 	}
 	moved, _ := Find(dir, "dash-to-panel")
-	if moved.Version != "75" || moved.Epoch != 0 || moved.Commit != head {
+	if moved.Version != "75" || moved.Epoch != 8 || moved.Commit != head {
 		t.Errorf("%+v", moved)
+	}
+	if err := moved.Move(p.Commit, "75", 0); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := Find(dir, "dash-to-panel"); again.Version != "75" || again.Epoch != 0 || again.Commit != p.Commit {
+		t.Errorf("the epoch alone moved: %+v", again)
 	}
 	// A recipe whose lines the rewrite would miss is refused and left as it was.
 	noEpoch := strings.Replace(recipe, "  epoch: 8\n", "", 1)
@@ -113,6 +120,15 @@ func TestMove(t *testing.T) {
 		t.Error("an epoch the recipe has no line for moved")
 	}
 	if b, _ := os.ReadFile(p.Recipe); string(b) != noEpoch {
+		t.Errorf("a refused move rewrote the recipe:\n%s", b)
+	}
+	commented := strings.Replace(recipe, `version: "74"`, `version: "74" # upstream's v74`, 1)
+	write(t, dir, "gnome-shell-extension-dash-to-panel.yaml", commented)
+	p, _ = Find(dir, "dash-to-panel")
+	if err := p.Move(head, "75", 8); err == nil {
+		t.Error("a version line the rewrite misses moved")
+	}
+	if b, _ := os.ReadFile(p.Recipe); string(b) != commented {
 		t.Errorf("a refused move rewrote the recipe:\n%s", b)
 	}
 }
