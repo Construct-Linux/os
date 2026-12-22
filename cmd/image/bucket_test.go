@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -149,19 +150,31 @@ func stickSums(versions ...string) string {
 }
 
 // indexCheckout is a checkout whose repository's release key is r's, as channel-index holds every
-// index to it, with a release of version's SHA256SUMS signed with r, at the path it answers.
+// index to it, with a release of version's SHA256SUMS signed with r, at the path it answers. Its
+// origin is a repository of its own, which records no withdrawal (withdrawnIn records some).
 func indexCheckout(t *testing.T, r testRelease, sums string) (co, add string) {
 	t.Helper()
-	co = t.TempDir()
 	pubring, err := os.ReadFile(r.pubring)
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(co, releasePubring), pubring)
+	co = gitRepo(t, map[string][]byte{releasePubring: pubring})
+	origin := filepath.Join(t.TempDir(), "origin.git")
+	gitIn(t, co, "clone", "-q", "--bare", co, origin)
+	gitIn(t, co, "remote", "add", "origin", origin)
 	add = filepath.Join(co, "add", update.SumsFile)
 	writeFile(t, add, []byte(sums))
 	r.sign(t, add)
 	return co, add
+}
+
+// withdrawnIn records versions withdrawn in co's origin as release:withdraw does, as tags.
+func withdrawnIn(t *testing.T, co string, versions ...string) {
+	t.Helper()
+	for _, v := range versions {
+		gitIn(t, co, "tag", "withdrawn/v"+v)
+		gitIn(t, co, "push", "-q", "origin", "refs/tags/withdrawn/v"+v)
+	}
 }
 
 // versionsIn are the versions the signed index at key lists, newest first, once its signature is
@@ -354,5 +367,65 @@ func TestAnIndexThatNeverVerifiesIsRefused(t *testing.T) {
 	}
 	if reads < 2 {
 		t.Errorf("read the index %d times: a writer between its two puts is waited for", reads)
+	}
+}
+
+// An index put back in the bucket from before a withdrawal - signed, as every index was - is never
+// signed again with the withdrawn version in it: release:withdraw records each version it takes
+// out in the repository's tags, which whoever may write the bucket cannot unmake, and
+// channel-index refuses to add to such an index, to check a change of it, or to promote the
+// version, and puts nothing up. Taking the version out again is what it takes.
+func TestAWithdrawnVersionIsInNoIndexSignedAgain(t *testing.T) {
+	key := newTestRelease(t)
+	for name, c := range map[string]struct {
+		at, sums string
+		args     []string
+		want     string // the versions at at once it is changed; "" when it is refused
+	}{
+		"a release added":    {"updates/testing", releaseSums("20261007.1"), []string{"-add", "", "-version", "20261007.1", "-key", key.key}, ""},
+		"a release checked":  {"updates/testing", releaseSums("20261007.1"), []string{"-add", "", "-version", "20261007.1", "-check"}, ""},
+		"it promoted":        {"updates/stable", releaseSums("20261006.1"), []string{"-add", "", "-version", "20261006.1", "-key", key.key}, ""},
+		"it taken out again": {"updates/testing", "", []string{"-withdraw", "-version", "20261006.1", "-key", key.key}, "20261005.1 20261004.1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newFakeBucket(t)
+			for at, versions := range map[string][]string{"updates/testing": {"20261006.1", "20261005.1", "20261004.1"}, "updates/stable": {"20261005.1", "20261004.1"}} {
+				var sums string
+				for _, v := range versions {
+					sums += releaseSums(v)
+				}
+				index, sig := key.signedIndex(t, sums)
+				b.put(t, at+"/SHA256SUMS", index)
+				b.put(t, at+"/SHA256SUMS.gpg", sig)
+			}
+			co, add := indexCheckout(t, key, c.sums)
+			withdrawnIn(t, co, "20261006.1")
+			args := append([]string{"-at", c.at, "-o", "out"}, c.args...)
+			if i := slices.Index(args, "-add"); i >= 0 {
+				args[i+1] = add
+			}
+			was := b.get(t, c.at+"/SHA256SUMS")
+			said, err := b.channelIndex(t, co, args...)
+			if c.want != "" {
+				if err != nil {
+					t.Fatalf("%v: %s", err, said)
+				}
+				if got := b.versionsIn(t, key, c.at, channelKind); got != c.want {
+					t.Errorf("%s lists %s, want %s", c.at, got, c.want)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(said, "20261006.1") || !strings.Contains(said, "withdrawn") {
+				t.Errorf("not refused for 20261006.1, withdrawn: %v: %s", err, said)
+			}
+			if !bytes.Equal(b.get(t, c.at+"/SHA256SUMS"), was) {
+				t.Errorf("%s changed", c.at)
+			}
+			for _, call := range b.calls(t) {
+				if !strings.HasPrefix(call, "s3api get-object ") {
+					t.Errorf("ran aws %s", call)
+				}
+			}
+		})
 	}
 }
