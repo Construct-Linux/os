@@ -73,8 +73,9 @@ func NRGBA(img image.Image) *image.NRGBA {
 	}
 	b := img.Bounds()
 	out := image.NewNRGBA(b)
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
+	for dy := range b.Dy() {
+		for dx := range b.Dx() {
+			x, y := b.Min.X+dx, b.Min.Y+dy
 			out.SetNRGBA(x, y, At(img, x, y))
 		}
 	}

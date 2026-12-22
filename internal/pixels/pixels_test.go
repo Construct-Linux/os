@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"math"
 	"testing"
+	"time"
 )
 
 var (
@@ -87,7 +88,15 @@ func TestNRGBA(t *testing.T) {
 	}
 	for name, img := range map[string]image.Image{"rgba": rgba, "gray": gray, "paletted": pal,
 		"a part": src.SubImage(image.Rect(2, 1, 6, 4)), "a part of rgba": rgba.SubImage(image.Rect(1, 2, 5, 5))} {
-		n := NRGBA(img)
+		// A conversion that does not end fails here, not as the whole run's timeout.
+		done := make(chan *image.NRGBA, 1)
+		go func() { done <- NRGBA(img) }()
+		var n *image.NRGBA
+		select {
+		case n = <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s: not converted in 2 s", name)
+		}
 		if n.Bounds() != img.Bounds() {
 			t.Errorf("%s: bounds %v, want %v", name, n.Bounds(), img.Bounds())
 		}
