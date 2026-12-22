@@ -162,7 +162,7 @@ tasks:
       - go run ./cmd/image check-lock initrd.tar
 
   lock:
-    desc: "Pin every package the root and the initrd install, in image/apko.lock.yaml and image/initrd/apko.lock.yaml, as apko resolves them: recipes/' packages at their build in packages/, Wolfi's as pinned - or at Wolfi's newest with -- -all - then build both roots from the locks. The only way a pin changes."
+    desc: "Pin every package the root, the initrd and construct-tools install, in image/apko.lock.yaml, image/initrd/apko.lock.yaml and build/tools/apko.lock.yaml, as apko resolves them: recipes/' packages at their build in packages/, Wolfi's as pinned - or at Wolfi's newest with -- -all - then build both roots and the tools from the locks. The only way a pin changes."
     deps: [keygen]
     cmds:
       - mkdir -p _output/lock
@@ -170,16 +170,19 @@ tasks:
       # (image lock world) says what the pinned versions need, which is what is pinned.
       - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} lock image/apko.yaml --arch x86_64 --output _output/lock/rootfs.newest.json
       - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} lock image/initrd/apko.yaml --arch x86_64 --output _output/lock/initrd.newest.json
+      - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} lock build/tools/apko.yaml --arch x86_64 --output _output/lock/tools.newest.json
       - '{{.HANDBACK}} _output/lock'
       - go run ./cmd/image lock world {{.CLI_ARGS}}
       - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} lock _output/lock/rootfs.world.yaml --arch x86_64 --output _output/lock/rootfs.lock.json
       - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} lock _output/lock/initrd.world.yaml --arch x86_64 --output _output/lock/initrd.lock.json
+      - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.APKO}} lock _output/lock/tools.world.yaml --arch x86_64 --output _output/lock/tools.lock.json
       - '{{.HANDBACK}} _output/lock'
       - go run ./cmd/image lock write {{.CLI_ARGS}}
       # A lock is written only to be built: apko installs it and check-lock finds every package it
-      # installs pinned, or the lock is no lock to commit.
+      # installs pinned, or the lock is no lock to commit; apk installs the tools' in task tools.
       - task: rootfs
       - task: initrd
+      - task: tools
 
   lock:outdated:
     desc: "Say, as Markdown, what Wolfi's index has newer than the locks and which recipes Wolfi's own package passed. Writes nothing: task lock -- -all moves the pins. The lock workflow runs it every Monday."
@@ -205,8 +208,10 @@ tasks:
     desc: The container the root is laid in, and this repository's programs for it (cmd/image) and for the root (cmd/construct).
     deps: [keygen]
     cmds:
-      # packages/ and its public key, for systemd (build/tools/Dockerfile).
+      # packages/ and its public key, for systemd, and the lock's pins, what apk installs
+      # (build/tools/Dockerfile).
       - mkdir -p _output/tools-keys && cp melange.rsa.pub _output/tools-keys/
+      - go run ./cmd/image lock pins tools > _output/tools-keys/pins
       - >-
         docker build -q -t construct-tools -f build/tools/Dockerfile --build-arg WOLFI_BASE_IMAGE={{.WOLFI_BASE_IMAGE}}
         --build-context packages=packages --build-context keys=_output/tools-keys build/tools

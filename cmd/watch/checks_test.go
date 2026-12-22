@@ -82,6 +82,8 @@ func TestSecurityCheckTakesRecipesPackagesFromTheLocks(t *testing.T) {
 			"    # Wolfi's: as pinned, or at Wolfi's newest with task lock -- -all.\n    - zlib=1.3.1-r0\n",
 		"image/initrd/apko.lock.yaml": "include: image/initrd/apko.yaml\ncontents:\n  packages:\n    # recipes/' packages, at their build in packages/.\n" +
 			"    # Wolfi's: as pinned, or at Wolfi's newest with task lock -- -all.\n    - zlib=1.3.1-r0\n",
+		"build/tools/apko.lock.yaml": "include: build/tools/apko.yaml\ncontents:\n  packages:\n    # recipes/' packages, at their build in packages/.\n" +
+			"    # Wolfi's: as pinned, or at Wolfi's newest with task lock -- -all.\n    - zlib=1.3.1-r0\n",
 		"grype.json": `{"matches": [
 			{"vulnerability": {"id": "CVE-1", "severity": "High", "fix": {"versions": ["26.3.1"]}}, "artifact": {"name": "mesa-libgallium", "version": "26.3.0-r1"}},
 			{"vulnerability": {"id": "CVE-2", "severity": "High", "fix": {"versions": ["1.3.2-r0"]}}, "artifact": {"name": "zlib", "version": "1.3.1-r0"}}]}`,

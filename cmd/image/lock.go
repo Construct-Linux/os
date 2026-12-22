@@ -5,8 +5,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -258,10 +260,13 @@ func unlocked(l lock.File, db []apkPackage) []string {
 }
 
 // lockCmd is image lock write [-all], which writes the locks from what apko lock resolved into
-// _output/lock and says what changed, or image lock outdated, which says as Markdown what Wolfi
-// has newer than the locks and writes nothing.
+// _output/lock and says what changed, image lock outdated, which says as Markdown what Wolfi
+// has newer than the locks and writes nothing, or image lock pins tools, what task tools installs.
 func lockCmd(args []string) error {
-	const usage = "lock world [-all] | lock write [-all] | lock outdated | lock passed"
+	const usage = "lock world [-all] | lock write [-all] | lock outdated | lock passed | lock pins tools"
+	if len(args) == 2 && args[0] == "pins" && args[1] == "tools" {
+		return lockPins(os.Stdout, lock.Roots["tools"])
+	}
 	if len(args) == 0 || (args[0] != "world" && args[0] != "write" && args[0] != "outdated" && args[0] != "passed") {
 		return errors.New(usage)
 	}
@@ -278,7 +283,7 @@ func lockCmd(args []string) error {
 	if fl.NArg() > 0 {
 		return fmt.Errorf("lock %s takes no %q: %s", args[0], fl.Arg(0), usage)
 	}
-	roots := []lock.Root{lock.Roots["rootfs.tar"], lock.Roots["initrd.tar"]}
+	roots := []lock.Root{lock.Roots["rootfs.tar"], lock.Roots["initrd.tar"], lock.Roots["tools"]}
 	switch args[0] {
 	case "outdated":
 		return lockOutdated(roots)
@@ -343,6 +348,36 @@ func lockCmd(args []string) error {
 		fmt.Printf("%s: %d packages, %d changed\n", root.Lock, len(locks[i].Ours)+len(locks[i].Wolfi), len(ch))
 		for _, c := range ch {
 			fmt.Println(c)
+		}
+	}
+	return nil
+}
+
+// lockPins writes to w every pin of root's lock, name=version a line, for apk add to install
+// exactly those: construct-tools is no apko build, so nothing else holds it to its lock. A name
+// root's configuration asks for that the lock neither pins nor knows as provided fails it, as
+// apk would install it at whatever Wolfi has that hour.
+func lockPins(w io.Writer, root lock.Root) error {
+	l, err := lock.Read(root.Lock)
+	if err != nil {
+		return err
+	}
+	names, err := configList(root.Config, "packages")
+	if err != nil {
+		return err
+	}
+	var unpinned []string
+	for _, n := range l.Uncovered(names) {
+		if !slices.Contains(l.Provided, n) {
+			unpinned = append(unpinned, n)
+		}
+	}
+	if len(unpinned) > 0 || len(names) == 0 {
+		return fmt.Errorf("%s names what %s does not pin, %s: task lock", root.Config, root.Lock, strings.Join(unpinned, " "))
+	}
+	for _, p := range append(l.Ours, l.Wolfi...) {
+		if _, err := fmt.Fprintf(w, "%s=%s\n", p.Name, p.Version); err != nil {
+			return err
 		}
 	}
 	return nil

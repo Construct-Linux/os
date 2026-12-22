@@ -255,8 +255,8 @@ func indexOf(t *testing.T, path, db string) {
 	must(t, gz.Close())
 }
 
-// lockCheckout is a checkout task lock writes in: one recipe built in packages/, both roots'
-// configurations and locks, and apko's resolutions in _output/lock, by file, as resolved names:
+// lockCheckout is a checkout task lock writes in: one recipe built in packages/, every root's
+// configuration and lock, and apko's resolutions in _output/lock, by file, as resolved names:
 // a recipe's from packages/ and Wolfi's from its URL.
 func lockCheckout(t *testing.T, resolved map[string][]resolvedPackage) string {
 	t.Helper()
@@ -265,13 +265,12 @@ func lockCheckout(t *testing.T, resolved map[string][]resolvedPackage) string {
 		return "include: " + config + "\ncontents:\n  packages:\n    # recipes/' packages, at their build in packages/.\n" +
 			"    - foo=1.0-r0 # foo\n    # Wolfi's: as pinned, or at Wolfi's newest with task lock -- -all.\n    - zlib=1.3.1-r0\n"
 	}
-	writeTree(t, dir, map[string]string{
-		"recipes/foo.yaml":            "package:\n  name: foo\n  version: 1.0\n  epoch: 0\n",
-		"image/apko.yaml":             "contents:\n  packages:\n    - foo\n    - zlib\n",
-		"image/initrd/apko.yaml":      "contents:\n  packages:\n    - foo\n    - zlib\n",
-		"image/apko.lock.yaml":        lockBody("image/apko.yaml"),
-		"image/initrd/apko.lock.yaml": lockBody("image/initrd/apko.yaml"),
-	})
+	files := map[string]string{"recipes/foo.yaml": "package:\n  name: foo\n  version: 1.0\n  epoch: 0\n"}
+	for _, root := range lock.Roots {
+		files[root.Config] = "contents:\n  packages:\n    - foo\n    - zlib\n"
+		files[root.Lock] = lockBody(root.Config)
+	}
+	writeTree(t, dir, files)
 	must(t, os.MkdirAll(filepath.Join(dir, "packages", "x86_64"), 0o755))
 	indexOf(t, filepath.Join(dir, "packages", "x86_64", "APKINDEX.tar.gz"), "P:foo\nV:1.0-r0\no:foo\n\n")
 	must(t, os.MkdirAll(filepath.Join(dir, out, "lock"), 0o755))
@@ -289,9 +288,9 @@ func lockCheckout(t *testing.T, resolved map[string][]resolvedPackage) string {
 	return dir
 }
 
-// image lock write moves both locks or neither: a lock the initrd's resolution refuses leaves
-// the root's lock as it was too, so the tree never holds half a move for the next build to
-// install. With both resolutions good, both locks take theirs.
+// image lock write moves every lock or none: a lock the initrd's resolution refuses leaves the
+// root's and the tools' as they were too, so the tree never holds half a move for the next build
+// to install. With every resolution good, each lock takes its own.
 func TestLockWriteWritesBothLocksOrNeither(t *testing.T) {
 	foo := resolvedPackage{"foo", "/work/packages/x86_64/foo-1.0-r0.apk", "1.0-r0"}
 	zlib := resolvedPackage{"zlib", "https://packages.wolfi.dev/os/x86_64/zlib-1.3.1-r0.apk", "1.3.1-r0"}
@@ -301,8 +300,9 @@ func TestLockWriteWritesBothLocksOrNeither(t *testing.T) {
 		why      string
 		resolved map[string][]resolvedPackage
 	}{
-		{"the initrd has no resolution", map[string][]resolvedPackage{"rootfs.lock.json": {foo, zlib, added}}},
-		{"the initrd's resolution takes Wolfi's package for a recipe's", map[string][]resolvedPackage{"rootfs.lock.json": {foo, zlib, added}, "initrd.lock.json": {wolfisFoo, zlib, added}}},
+		{"the initrd has no resolution", map[string][]resolvedPackage{"rootfs.lock.json": {foo, zlib, added}, "tools.lock.json": {foo, zlib}}},
+		{"the initrd's resolution takes Wolfi's package for a recipe's", map[string][]resolvedPackage{"rootfs.lock.json": {foo, zlib, added}, "initrd.lock.json": {wolfisFoo, zlib, added}, "tools.lock.json": {foo, zlib}}},
+		{"the tools have no resolution", map[string][]resolvedPackage{"rootfs.lock.json": {foo, zlib, added}, "initrd.lock.json": {foo, zlib}}},
 	} {
 		dir := lockCheckout(t, c.resolved)
 		before := map[string]string{}
@@ -321,11 +321,11 @@ func TestLockWriteWritesBothLocksOrNeither(t *testing.T) {
 			}
 		}
 	}
-	t.Chdir(lockCheckout(t, map[string][]resolvedPackage{"rootfs.lock.json": {foo, zlib, added}, "initrd.lock.json": {foo, zlib}}))
+	t.Chdir(lockCheckout(t, map[string][]resolvedPackage{"rootfs.lock.json": {foo, zlib, added}, "initrd.lock.json": {foo, zlib}, "tools.lock.json": {foo, zlib, added}}))
 	if err := lockCmd([]string{"write"}); err != nil {
 		t.Fatal(err)
 	}
-	for path, want := range map[string]string{"image/apko.lock.yaml": "nettle=3.10.2-r2", "image/initrd/apko.lock.yaml": "foo=1.0-r0"} {
+	for path, want := range map[string]string{"image/apko.lock.yaml": "nettle=3.10.2-r2", "image/initrd/apko.lock.yaml": "foo=1.0-r0", "build/tools/apko.lock.yaml": "nettle=3.10.2-r2"} {
 		if l, err := lock.Read(path); err != nil || l.Pinned()[strings.Split(want, "=")[0]] != strings.Split(want, "=")[1] {
 			t.Errorf("%s does not pin %s: %+v, %v", path, want, l, err)
 		}
@@ -337,7 +337,7 @@ func TestLockWriteWritesBothLocksOrNeither(t *testing.T) {
 // it. So is any other argument of lock outdated and lock passed.
 func TestLockRefusesAnArgumentItDoesNotTake(t *testing.T) {
 	zlib := resolvedPackage{"zlib", "https://packages.wolfi.dev/os/x86_64/zlib-1.3.2-r0.apk", "1.3.2-r0"}
-	resolved := map[string][]resolvedPackage{"rootfs.newest.json": {zlib}, "initrd.newest.json": {zlib}}
+	resolved := map[string][]resolvedPackage{"rootfs.newest.json": {zlib}, "initrd.newest.json": {zlib}, "tools.newest.json": {zlib}}
 	world := filepath.Join(out, "lock", "rootfs.world.yaml")
 	for _, args := range [][]string{{"world", "-al"}, {"world", "all"}, {"world", "-all", "x"}, {"write", "--al"}, {"outdated", "-all"}, {"passed", "x"}} {
 		t.Chdir(lockCheckout(t, resolved))
@@ -361,6 +361,42 @@ func TestLockRefusesAnArgumentItDoesNotTake(t *testing.T) {
 		must(t, err)
 		if got := strings.Contains(string(b), "- zlib=1.3.1-r0"); got != pinned {
 			t.Errorf("lock world %s keeps Wolfi's pins: %v, want %v:\n%s", flag, got, pinned, b)
+		}
+	}
+}
+
+// construct-tools installs its lock's pins and nothing else of its own: a package its
+// configuration names that the lock does not pin, nor knows as provided, fails task tools before
+// apk takes it at whatever Wolfi has that hour.
+func TestToolsInstallOnlyWhatTheLockPins(t *testing.T) {
+	tools := lock.Roots["tools"]
+	for _, c := range []struct {
+		names, provided, want string
+	}{
+		{"foo zlib", "", "foo=1.0-r0\nzlib=1.3.1-r0\n"},
+		{"foo zlib extra", "", ""},
+		{"foo zlib extra", "extra", "foo=1.0-r0\nzlib=1.3.1-r0\n"},
+	} {
+		t.Chdir(lockCheckout(t, nil))
+		config := "contents:\n  packages:\n"
+		for _, n := range strings.Fields(c.names) {
+			config += "    - " + n + "\n"
+		}
+		writeFile(t, tools.Config, []byte(config))
+		if c.provided != "" {
+			l, err := lock.Read(tools.Lock)
+			must(t, err)
+			l.Provided = strings.Fields(c.provided)
+			must(t, l.Write(tools))
+		}
+		var b strings.Builder
+		err := lockPins(&b, tools)
+		if c.want == "" {
+			if err == nil || !strings.Contains(err.Error(), "extra") {
+				t.Errorf("%s, %s provided: installs %q (%v)", c.names, c.provided, b.String(), err)
+			}
+		} else if err != nil || b.String() != c.want {
+			t.Errorf("%s, %s provided: installs %q (%v), want %q", c.names, c.provided, b.String(), err, c.want)
 		}
 	}
 }

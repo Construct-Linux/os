@@ -34,10 +34,13 @@ type Pin struct{ Name, Version, Origin string }
 // builds, and the task that builds it.
 type Root struct{ Name, Config, Lock, Task string }
 
-// Roots are the roots that are locked, by the tar task rootfs or task initrd makes.
+// Roots are the roots that are locked, by the tar task rootfs or task initrd makes, and tools,
+// construct-tools, which task tools installs from its lock over wolfi-base: what lays the roots
+// into disks is as much the release as they are.
 var Roots = map[string]Root{
 	"rootfs.tar": {"rootfs", "image/apko.yaml", "image/apko.lock.yaml", "rootfs"},
 	"initrd.tar": {"initrd", "image/initrd/apko.yaml", "image/initrd/apko.lock.yaml", "initrd"},
+	"tools":      {"tools", "build/tools/apko.yaml", "build/tools/apko.lock.yaml", "tools"},
 }
 
 // The marks that open the lock's two parts.
