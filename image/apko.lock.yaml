@@ -8,7 +8,7 @@ include: image/apko.yaml
 contents:
   packages:
     # recipes/' packages, at their build in packages/.
-    - accountsservice=26.27.3-r2 # accountsservice
+    - accountsservice=26.27.3-r3 # accountsservice
     - adwaita-fonts=51.0-r0 # adwaita-fonts
     - adwaita-fonts-mono=51.0-r0 # adwaita-fonts
     - adwaita-fonts-sans=51.0-r0 # adwaita-fonts
@@ -33,8 +33,8 @@ contents:
     - cups-pk-helper=0.2.7-r0 # cups-pk-helper
     - cups-pk-helper-lang=0.2.7-r0 # cups-pk-helper
     - dconf=51.0-r0 # dconf
-    - decibels=49.6.1-r1 # decibels
-    - decibels-lang=49.6.1-r1 # decibels
+    - decibels=49.6.1-r2 # decibels
+    - decibels-lang=49.6.1-r2 # decibels
     - desktop-file-utils=0.28-r0 # desktop-file-utils
     - device-mapper=2.03.44-r3 # lvm2
     - device-mapper-event-libs=2.03.44-r3 # lvm2
@@ -168,7 +168,7 @@ contents:
     - i2c-tools-doc=4.4-r16 # i2c-tools
     - ibus=1.5.34-r1 # ibus
     - ibus-lang=1.5.34-r1 # ibus
-    - iio-sensor-proxy=3.9-r0 # iio-sensor-proxy
+    - iio-sensor-proxy=3.9-r1 # iio-sensor-proxy
     - intel-lpmd=0.1.0-r0 # intel-lpmd
     - intel-media-driver=26.3.5-r0 # intel-media-driver
     - ipp-usb=0.9.34-r3 # ipp-usb
@@ -703,7 +703,6 @@ contents:
     - hicolor-icon-theme=0.18-r9
     - hwdata-pci=0.414-r0
     - hwdata-usb=0.414-r0
-    - icu78-data-full=78.3-r4
     - icu79-data-full=79.1-r3
     - inih=63-r1
     - innoextract=1.9-r7
@@ -801,7 +800,6 @@ contents:
     - libical=4.0.9-r0
     - libice=1.1.2-r9
     - libice-dev=1.1.2-r9
-    - libicu78=78.3-r4
     - libicu79=79.1-r3
     - libidn2=2.3.8-r13
     - libinput=1.33.0-r0
