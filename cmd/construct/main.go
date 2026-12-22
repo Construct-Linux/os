@@ -277,6 +277,18 @@ func installCmd(ctx context.Context, args []string, in io.Reader, out io.Writer)
 		return err
 	}
 	esp := strings.TrimSpace(espPath.String())
+	// The kernel's own word on what Disks read of it: an exclusive open fails while anything has
+	// a partition - mounted, swap, under another device. Read-only: closing a disk opened for
+	// writing has udev look at it again. Not held, as mkfs and cryptsetup open the new partitions
+	// exclusively too.
+	excl, err := os.OpenFile(disk.Path(), os.O_RDONLY|unix.O_EXCL, 0)
+	if errors.Is(err, unix.EBUSY) {
+		return fmt.Errorf("install: %s is in use (a partition of it mounted, swap, or open under another device): nothing was written", disk.Path())
+	}
+	if err != nil {
+		return err
+	}
+	_ = excl.Close()
 	dev, err := os.OpenFile(disk.Path(), os.O_RDWR, 0)
 	if err != nil {
 		return err

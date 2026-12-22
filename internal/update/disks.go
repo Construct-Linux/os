@@ -56,6 +56,15 @@ func Disks(sys, proc, medium string) ([]BlockDisk, error) {
 	if err != nil {
 		return nil, err
 	}
+	mountinfo, err := os.ReadFile(filepath.Join(proc, "self", "mountinfo"))
+	if err != nil {
+		return nil, err
+	}
+	// A kernel without swap has no list of it.
+	swaps, err := os.ReadFile(filepath.Join(proc, "swaps"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
 	var disks []BlockDisk
 	for _, e := range entries {
 		name := e.Name()
@@ -70,10 +79,69 @@ func Disks(sys, proc, medium string) ([]BlockDisk, error) {
 		if d.Size == 0 {
 			continue
 		}
+		if d.Refused, err = inUse(sys, name, string(mountinfo), string(swaps)); err != nil {
+			return nil, err
+		}
 		disks = append(disks, d)
 	}
 	return disks, nil
 }
+
+// inUse says what holds the disk called name under sys, or a partition of it, by what the kernel
+// shows - another device over it (a LUKS or LVM mapping, a RAID), a file system mounted from it in
+// mountinfo, swap in swaps - or "" when nothing does. An install would write over a file system
+// that can still write back, and the kernel refuses to read the new table while a partition is
+// open. What the kernel does not show here, construct install's exclusive open finds.
+func inUse(sys, name, mountinfo, swaps string) (string, error) {
+	devs := []string{name}
+	parts, err := filepath.Glob(filepath.Join(sys, "block", name, name+"*", "partition"))
+	if err != nil {
+		return "", err
+	}
+	for _, p := range parts {
+		devs = append(devs, filepath.Base(filepath.Dir(p)))
+	}
+	for _, dev := range devs {
+		dir := filepath.Join(sys, "block", name)
+		if dev != name {
+			dir = filepath.Join(dir, dev)
+		}
+		holders, err := os.ReadDir(filepath.Join(dir, "holders"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		if len(holders) > 0 {
+			holder := holders[0].Name()
+			if mapped, err := readTrimmed(filepath.Join(sys, "block", holder, "dm", "name")); err == nil {
+				holder = mapped
+			}
+			return fmt.Sprintf("%s is in use by %s", dev, holder), nil
+		}
+		// major:minor, which every block device has.
+		number, _ := readTrimmed(filepath.Join(dir, "dev"))
+		for _, line := range strings.Split(mountinfo, "\n") {
+			// The mount's device number and mount point, and after "-" its type and source: btrfs
+			// gives every mount a number of its own, and only its source names the device.
+			f := strings.Fields(line)
+			sep := slices.Index(f, "-")
+			if sep < 5 || sep+2 >= len(f) {
+				continue
+			}
+			if f[2] == number || f[sep+2] == "/dev/"+dev {
+				return fmt.Sprintf("%s is mounted at %s", dev, mountPoint.Replace(f[4])), nil
+			}
+		}
+		for _, line := range strings.Split(swaps, "\n") {
+			if f := strings.Fields(line); len(f) > 0 && f[0] == "/dev/"+dev {
+				return dev + " is swap", nil
+			}
+		}
+	}
+	return "", nil
+}
+
+// mountPoint undoes mountinfo's escapes of the characters that would split its fields.
+var mountPoint = strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
 
 // readDisk is the disk called name under sys.
 func readDisk(sys, name string) (BlockDisk, error) {
@@ -116,27 +184,41 @@ func Installed(sys string) bool {
 }
 
 // Default is the disk the installer picks when it is not told: the first of disks that is neither
-// removable nor on USB - the machine's own, never a stick plugged into it.
+// removable nor on USB - the machine's own, never a stick plugged into it - and that an install
+// takes.
 func Default(disks []BlockDisk) (BlockDisk, error) {
+	var refused []string
 	for _, d := range disks {
-		if !d.Removable && !d.USB {
+		if d.Removable || d.USB {
+			continue
+		}
+		if d.Refused == "" {
 			return d, nil
 		}
+		refused = append(refused, d.Path()+": "+d.Refused)
+	}
+	if len(refused) > 0 {
+		return BlockDisk{}, fmt.Errorf("install: no disk of the machine's own can be installed on: %s", strings.Join(refused, "; "))
 	}
 	return BlockDisk{}, errors.New("install: the machine has no disk of its own to install on (only removable or USB ones): name one with --disk")
 }
 
 // Resolve is the disk p names - /dev/nvme0n1, or a link to it under /dev/disk - among disks, whose
-// devices are in dev (/dev). A partition, or a disk the installer did not list, is refused.
+// devices are in dev (/dev). A partition, a disk the installer did not list, or one an install
+// refuses, is refused.
 func Resolve(p, dev string, disks []BlockDisk) (BlockDisk, error) {
 	target, err := filepath.EvalSymlinks(p)
 	if err != nil {
 		return BlockDisk{}, fmt.Errorf("install: %s: %w", p, err)
 	}
 	for _, d := range disks {
-		if filepath.Join(dev, d.Name) == target {
-			return d, nil
+		if filepath.Join(dev, d.Name) != target {
+			continue
 		}
+		if d.Refused != "" {
+			return BlockDisk{}, fmt.Errorf("install: %s: %s", d.Path(), d.Refused)
+		}
+		return d, nil
 	}
 	return BlockDisk{}, fmt.Errorf("install: %s is %s, which is none of the disks it could be installed on", p, target)
 }
