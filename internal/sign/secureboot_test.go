@@ -19,6 +19,7 @@ import (
 
 	"github.com/foxboron/go-uefi/efi/signature"
 	"github.com/foxboron/go-uefi/pkcs7"
+	"golang.org/x/crypto/cryptobyte"
 )
 
 // rsaKeys are eight throwaway RSA-2048 keys, made once and side by side for the package's tests:
@@ -76,7 +77,7 @@ func testKeySet(t *testing.T, set int) (map[string][]byte, *rsa.PrivateKey, *x50
 // holds Construct's certificate and Microsoft's two KEK CAs, db Construct's and Microsoft's two
 // option ROM CAs, Construct's first in each. Signed again, the set is the same set: the
 // certificates machines hold, so a machine that enrolled one enrolls the next. Under another
-// key's certificate nothing is signed.
+// key's certificate nothing is signed, and a variable its signer did not sign is refused.
 func TestTheKeySetEnrollsAsTheFirmwareChecksIt(t *testing.T) {
 	pk, kek, db := testKeys(t, 0)
 	vars, err := SecureBootKeySet(pk, kek, db)
@@ -126,6 +127,19 @@ func TestTheKeySetEnrollsAsTheFirmwareChecksIt(t *testing.T) {
 	if _, err := SecureBootKeySet(pk, kek, SecureBootKey{Key: db.Key, Cert: other.Cert}); err == nil {
 		t.Error("db's key under another's certificate: no error")
 	}
+	// Signed over the set's own list, by another PK or another KEK.
+	otherPK, otherKEK, _ := testKeys(t, 1)
+	for name, signers := range map[string][2]SecureBootKey{"KEK.auth": {otherPK, kek}, "db.auth": {pk, otherKEK}} {
+		theirs, err := SecureBootKeySet(signers[0], signers[1], db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		forged := maps.Clone(vars)
+		forged[name] = theirs[name]
+		if err := VerifySecureBootKeySet(forged, pk.Cert, kek.Cert, db.Cert); err == nil {
+			t.Errorf("%s signed by another's key verified", name)
+		}
+	}
 }
 
 // A variable verifies only when its signature is over what the firmware checks it over: its name,
@@ -159,10 +173,39 @@ func TestAVariablesSignatureIsOverItsOwnList(t *testing.T) {
 	}
 	retimed := slices.Clone(own["db.auth"])
 	retimed[0]++ // EFI_TIME's year, the header's first field
+	// unattributed is db.auth signed by KEK's key over its list alone, with no signed attributes:
+	// over none of the name, GUID, attributes and time the firmware checks it over.
+	unattributed := func() []byte {
+		b := bytes.NewBuffer(slices.Clone(own["db.auth"]))
+		auth, err := signature.ReadEFIVariableAuthencation2(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list := b.Bytes()
+		der, err := pkcs7.SignPKCS7(kek.Key, kek.Cert, pkcs7.OIDData, list, pkcs7.NoAttr())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A variable's certificate data is the signed data, outside its ContentInfo.
+		cs := cryptobyte.String(der)
+		_, sig, err := pkcs7.ParseContentInfo(&cs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Read, the header holds the bytes after it too, which writing it would write twice.
+		auth.AuthInfo.Header.Certificate = nil
+		auth.AuthInfo.Header.Length += uint32(len(sig)) - uint32(len(auth.AuthInfo.CertData))
+		auth.AuthInfo.CertData = sig
+		var out bytes.Buffer
+		auth.Marshal(&out)
+		out.Write(list)
+		return out.Bytes()
+	}()
 	for name, forged := range map[string]map[string][]byte{
-		"db.auth signed over another db":   {"db.auth": signedOver("db.auth", pk, kek, otherDB)},
-		"KEK.auth signed over another KEK": {"KEK.auth": signedOver("KEK.auth", pk, otherKEK, db)},
-		"db.auth at another time":          {"db.auth": retimed},
+		"db.auth signed over another db":    {"db.auth": signedOver("db.auth", pk, kek, otherDB)},
+		"KEK.auth signed over another KEK":  {"KEK.auth": signedOver("KEK.auth", pk, otherKEK, db)},
+		"db.auth at another time":           {"db.auth": retimed},
+		"db.auth over no signed attributes": {"db.auth": unattributed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			vars := maps.Clone(own)

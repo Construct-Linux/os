@@ -334,7 +334,7 @@ func VerifyEFI(raw []byte, cert *x509.Certificate) error {
 	if err != nil {
 		return fmt.Errorf("not a PE image: %w", err)
 	}
-	if ok, err := pe.Verify(cert); !ok || err != nil {
+	if ok, err := pe.Verify(cert); !ok || err != nil { //nomutant:invert-logical go-uefi's PECOFFBinary.Verify answers false only with an error and true only without one
 		return fmt.Errorf("not signed under %q: %v", cert.Subject.CommonName, err)
 	}
 	return nil
