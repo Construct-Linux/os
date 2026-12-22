@@ -37,9 +37,9 @@ jobs:
       - name: Install Task
         run: sudo build/host-tools.sh task
 
-      # Grype, pinned in build/versions.env, over the SBOM the latest release carries, held to
-      # build/grype.yaml as task scan is. Its exit status says a Critical or High was found, which
-      # is what watch reads the report for; a report that is not written is the failure.
+      # task scan over the SBOM the latest release carries: Grype as build/versions.env pins it,
+      # held to build/grype.yaml. Its exit status says a Critical or High was found, which is what
+      # watch reads the report for; a report that is not written is the failure.
       - name: Scan the latest release's SBOM
         id: scan
         env:
@@ -51,17 +51,14 @@ jobs:
             echo "::notice::No release yet: the security check is skipped."
             exit 0
           fi
-          mkdir -p _output/watch/grype-db _output/watch/tmp
+          mkdir -p _output/watch
           if ! gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern sbom.spdx.json --dir _output/watch; then
             echo "::warning::$tag has no sbom.spdx.json: the security check is skipped."
             exit 0
           fi
-          grype_image=$(sed -n 's/^GRYPE_IMAGE=//p' build/versions.env)
-          docker run --rm -u "$(id -u)" -v "$PWD/_output/watch:/scan" -v "$PWD/build/grype.yaml:/grype.yaml:ro" \
-            -e GRYPE_DB_CACHE_DIR=/scan/grype-db -e TMPDIR=/scan/tmp \
-            "$grype_image" -c /grype.yaml -q sbom:/scan/sbom.spdx.json -o json=/scan/grype.json || true
-          test -s _output/watch/grype.json
-          echo "grype=_output/watch/grype.json" >> "$GITHUB_OUTPUT"
+          task scan SOURCE=_output/watch/sbom.spdx.json KIND=sbom || true
+          test -s _output/scan/grype.json
+          echo "grype=_output/scan/grype.json" >> "$GITHUB_OUTPUT"
           echo "release=$tag" >> "$GITHUB_OUTPUT"
 
       # After a failed scan too: without -grype the security issues are left as they are, and the

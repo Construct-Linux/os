@@ -367,14 +367,18 @@ tasks:
       - rm -rf _output/play
 
   scan:
-    desc: "Scan the stick's baked root (_output/usb/root, task usb) for vulnerabilities with Grype; fails on a Critical or High a version already fixes (build/grype.yaml). The report by severity is _output/scan/report.md, Grype's own _output/scan/grype.json."
+    desc: "Scan the stick's baked root (_output/usb/root, task usb) for vulnerabilities with Grype, or another SOURCE of Grype's KIND (task scan SOURCE=sbom.spdx.json KIND=sbom, the weekly watch's of a release); fails on a Critical or High a version already fixes (build/grype.yaml). The report by severity is _output/scan/report.md, Grype's own _output/scan/grype.json."
+    vars:
+      SOURCE: '{{.SOURCE | default "_output/usb/root"}}'
+      KIND: '{{.KIND | default "dir"}}'
     cmds:
-      - mkdir -p _output/scan/grype-db _output/scan/tmp
+      # An earlier scan's report is gone first: a scan that never ran must not leave one to read.
+      - rm -f _output/scan/grype.json && mkdir -p _output/scan/grype-db _output/scan/tmp
       # The report is written whether the scan passed or not; the scan's status is the task's.
       - >-
-        rc=0; docker run --rm -u {{.UID}} -v {{.ROOT_DIR}}/_output/usb/root:/root:ro -v {{.ROOT_DIR}}/_output/scan:/scan
+        rc=0; docker run --rm -u {{.UID}} -v {{.ROOT_DIR}}/{{.SOURCE}}:/source:ro -v {{.ROOT_DIR}}/_output/scan:/scan
         -v {{.ROOT_DIR}}/build/grype.yaml:/grype.yaml:ro -e GRYPE_DB_CACHE_DIR=/scan/grype-db -e TMPDIR=/scan/tmp
-        {{.GRYPE_IMAGE}} -c /grype.yaml -q dir:/root -o json=/scan/grype.json || rc=$?;
+        {{.GRYPE_IMAGE}} -c /grype.yaml -q {{.KIND}}:/source -o json=/scan/grype.json || rc=$?;
         go run ./cmd/image scan-report || exit 1; exit $rc
 
   test:usb:
@@ -668,7 +672,7 @@ tasks:
         aws s3 cp --only-show-errors --recursive {{.REL}}/ {{.DIST}}/updates/releases/{{.VERSION}}/
         --exclude '*' --include '*.raw.xz' --include '*.efi'
       - >-
-        prev=$(GH_TOKEN=$(construct-github-token) gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // ""');
+        prev=$(GH_TOKEN=$(construct-github-token) gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""');
         prevpkgs="";
         if [ -n "$prev" ]; then GH_TOKEN=$(construct-github-token) gh release download "$prev" -p packages.txt -D _output/prev --clobber && prevpkgs=_output/prev/packages.txt; fi;
         go run ./cmd/image release-notes -version {{.VERSION}} -prev "$prev" -packages {{.PUB}}/packages.txt -prev-packages "$prevpkgs" -dl-url "$CONSTRUCT_DL_URL" -o {{.PUB}}/notes.md
