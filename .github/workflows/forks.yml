@@ -71,7 +71,9 @@ jobs:
           retention-days: 30
 
       # A step's if is evaluated before its own env, so the push cannot test the secret it is
-      # given; this step does, and the token stays out of the steps that run the forks' code.
+      # given; this step does, and the token stays out of the steps that read the forks' code.
+      # None runs it - fork check parses JavaScript with node --check and TypeScript with the
+      # esbuild on PATH, never a program the tree carries - since a step after it holds the token.
       - name: Check for FORKS_TOKEN
         id: token
         env:
