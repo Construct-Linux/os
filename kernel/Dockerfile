@@ -27,10 +27,12 @@ WORKDIR /usr/src
 RUN --mount=type=cache,sharing=locked,id=construct-kernel-src-${KERNEL_VERSION},target=/var/cache/kernel \
     major="$(echo "${KERNEL_VERSION}" | cut -d. -f1)" && \
     tarball="/var/cache/kernel/linux-${KERNEL_VERSION}.tar.xz" && \
-    if [ ! -f "$tarball" ]; then \
-        curl -fsSL -o "$tarball" "https://cdn.kernel.org/pub/linux/kernel/v${major}.x/linux-${KERNEL_VERSION}.tar.xz"; \
+    # The cache mount outlives the build that filled it: a tarball is kept under its name only once
+    # it checks, so a cut download is fetched again instead of failing every build after it.
+    if ! echo "${KERNEL_SHA256}  $tarball" | sha256sum -c - 2>/dev/null; then \
+        curl -fsSL -o "$tarball.part" "https://cdn.kernel.org/pub/linux/kernel/v${major}.x/linux-${KERNEL_VERSION}.tar.xz" && \
+        echo "${KERNEL_SHA256}  $tarball.part" | sha256sum -c - && mv "$tarball.part" "$tarball"; \
     fi && \
-    # Every build, not only after a download: the cache mount outlives the build that filled it.
     echo "${KERNEL_SHA256}  $tarball" | sha256sum -c - && \
     tar -xf "$tarball" -C /usr/src && \
     mv linux-${KERNEL_VERSION} linux

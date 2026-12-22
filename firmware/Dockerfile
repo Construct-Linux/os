@@ -33,11 +33,15 @@ ARG INTEL_MICROCODE_SHA256
 RUN --mount=type=cache,sharing=locked,id=desktop-firmware,target=/var/cache/firmware \
     set -eu; cd /var/cache/firmware; \
     lf="linux-firmware-${LINUX_FIRMWARE_VERSION}.tar.xz"; \
-    [ -f "$lf" ] || curl -fsSL -o "$lf" "https://cdn.kernel.org/pub/linux/kernel/firmware/$lf"; \
-    echo "${LINUX_FIRMWARE_SHA256}  $lf" | sha256sum -c -; \
+    # A download is kept under its name only once it checks: a cut one would stay in the cache
+    # mount and fail every build after it.
+    if ! echo "${LINUX_FIRMWARE_SHA256}  $lf" | sha256sum -c - 2>/dev/null; then \
+        curl -fsSL -o "$lf.part" "https://cdn.kernel.org/pub/linux/kernel/firmware/$lf"; \
+        echo "${LINUX_FIRMWARE_SHA256}  $lf.part" | sha256sum -c -; mv "$lf.part" "$lf"; fi; \
     iu="intel-microcode-${INTEL_MICROCODE_VERSION}.tar.gz"; \
-    [ -f "$iu" ] || curl -fsSL -o "$iu" "https://github.com/intel/Intel-Linux-Processor-Microcode-Data-Files/archive/refs/tags/${INTEL_MICROCODE_VERSION}.tar.gz"; \
-    echo "${INTEL_MICROCODE_SHA256}  $iu" | sha256sum -c -; \
+    if ! echo "${INTEL_MICROCODE_SHA256}  $iu" | sha256sum -c - 2>/dev/null; then \
+        curl -fsSL -o "$iu.part" "https://github.com/intel/Intel-Linux-Processor-Microcode-Data-Files/archive/refs/tags/${INTEL_MICROCODE_VERSION}.tar.gz"; \
+        echo "${INTEL_MICROCODE_SHA256}  $iu.part" | sha256sum -c -; mv "$iu.part" "$iu"; fi; \
     mkdir -p /lf /fw /src; \
     tar -xJf "$lf" -C /lf --strip-components=1; \
     cd /lf && ./copy-firmware.sh -j"$(nproc)" --zstd /fw >/dev/null; \
