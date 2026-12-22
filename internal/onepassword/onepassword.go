@@ -102,6 +102,12 @@ func (a app) install(ctx context.Context) (string, error) {
 	if err := checkDetached(keys, tarball, sig); err != nil {
 		return "", err
 	}
+	return a.put(tarball, etag)
+}
+
+// put installs tarball, which 1Password signed, as the tree served with etag: extracted beside the
+// installed tree, and swapped in whole.
+func (a app) put(tarball, etag string) (string, error) {
 	staged := a.dir + ".new"
 	if err := os.RemoveAll(staged); err != nil {
 		return "", err
