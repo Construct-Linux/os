@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -25,6 +27,10 @@ const (
 	pcrPublic    = "pcr-public.pem"
 )
 
+// pcrPinned is the release PCR key's public half, pinned as the keys machines hold are
+// (heldKeys): what installed machines' TPMs hold /var's key to.
+const pcrPinned = "keys/pcr-public.pem"
+
 // signPCR signs the digests the last image usb left in its stage with the key in args.
 func signPCR(args []string) error {
 	fl := flag.NewFlagSet("sign-pcr", flag.ExitOnError)
@@ -33,6 +39,22 @@ func signPCR(args []string) error {
 	stage := filepath.Join(out, "usb")
 	if _, err := buildToSign(*ref, ""); err != nil {
 		return err
+	}
+	// PCRPolicy holds the key to the half the kernel image carries; a release's image carries
+	// the pinned one, so that a release's key is the one machines' TPMs know, whatever its alias
+	// names or the image was given.
+	if sign.IsKMS(*ref) {
+		carried, err := os.ReadFile(filepath.Join(stage, pcrPublic))
+		if err != nil {
+			return err
+		}
+		pinned, err := os.ReadFile(pcrPinned)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(carried, pinned) {
+			return fmt.Errorf("the kernel image carries a PCR key that is not %s, the one installed machines hold /var's key to: it is never signed with a release's key (%s)", pcrPinned, *ref)
+		}
 	}
 	key, err := sign.OpenRSA(context.Background(), *ref)
 	if err != nil {

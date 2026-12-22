@@ -11,7 +11,7 @@ import (
 
 // testKeys are the harness's throwaway keys, there already: keygen:test makes none.
 func (w *world) testKeys() {
-	for _, f := range []string{".cache/test-keys/release.pgp", ".cache/test-keys/pcr.pem", ".cache/test-keys/secureboot/db.crt"} {
+	for _, f := range []string{".cache/test-keys/release.pgp", ".cache/test-keys/pcr.pem", ".cache/test-keys/pcr-public.pem", ".cache/test-keys/secureboot/db.crt"} {
 		w.file(f, "")
 	}
 }

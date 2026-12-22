@@ -270,18 +270,21 @@ tasks:
       - go run ./cmd/image secureboot-keys -dir {{.SB}} -pk {{.SB}}/PK.pem -kek {{.SB}}/KEK.pem -db {{.SB}}/db.pem
 
   keygen:pcr:
-    desc: "The PCR key, {{.SIGNING_HOME}}/pcr.pem, beside the release key: it signs each kernel image's PCR 11 policy, which an installed machine's TPM releases /var's key to (cmd/image/pcrsig.go). RSA-2048, the one kind of key besides Ed25519: a TPM cannot verify Ed25519, and systemd verifies PCR policies as RSA. Once: --force refuses to replace it, REPLACE_PCR_KEY=true makes another."
-    status: ['test -f {{.SIGNING_HOME}}/pcr.pem']
+    desc: "The PCR key, {{.SIGNING_HOME}}/pcr.pem, beside the release key, and its public half, pcr-public.pem, which task usb gives the kernel image: it signs each kernel image's PCR 11 policy, which an installed machine's TPM releases /var's key to (cmd/image/pcrsig.go). RSA-2048, the one kind of key besides Ed25519: a TPM cannot verify Ed25519, and systemd verifies PCR policies as RSA. Once: --force refuses to replace it, REPLACE_PCR_KEY=true makes another."
+    status: ['test -f {{.SIGNING_HOME}}/pcr.pem', 'test -f {{.SIGNING_HOME}}/pcr-public.pem']
     cmds:
       # Every machine installed from these builds has /var sealed in its TPM to policies this key
       # signed: under another, the next update's kernel image opens it only with the recovery key.
+      # A key without its public half is kept, and the half made of it.
       - >-
-        test ! -f {{.SIGNING_HOME}}/pcr.pem || test "{{.REPLACE_PCR_KEY}}" = true ||
+        test ! -f {{.SIGNING_HOME}}/pcr.pem || test ! -f {{.SIGNING_HOME}}/pcr-public.pem || test "{{.REPLACE_PCR_KEY}}" = true ||
         { echo "{{.SIGNING_HOME}}/pcr.pem is the key machines installed from these builds have /var sealed to: REPLACE_PCR_KEY=true makes another, and the next update opens /var on each of them only with its recovery key" >&2; exit 1; }
       # In SIGNING_HOME, which is the owner's alone (0700).
       - mkdir -p -m 700 {{.SIGNING_HOME}}
-      - openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out {{.SIGNING_HOME}}/pcr.pem
+      - cmd: openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out {{.SIGNING_HOME}}/pcr.pem
+        if: 'test ! -f {{.SIGNING_HOME}}/pcr.pem || test "{{.REPLACE_PCR_KEY}}" = true'
       - chmod 600 {{.SIGNING_HOME}}/pcr.pem
+      - openssl pkey -in {{.SIGNING_HOME}}/pcr.pem -pubout -out {{.SIGNING_HOME}}/pcr-public.pem
 
   keygen:release:
     desc: "The release key as a file, {{.SIGNING_HOME}}/release.pem (Ed25519), and its OpenPGP public key release.pgp, which machines trust: for a person's own builds; a release's is in KMS (task keys:kms)."
@@ -295,13 +298,16 @@ tasks:
       - go run ./cmd/image release-key -key {{.SIGNING_HOME}}/release.pem -uid "{{.UID_NAME}}" -o {{.SIGNING_HOME}}/release.pgp
 
   keys:kms:
-    desc: "The public half of a release's KMS keys into keys/, to commit: release.pgp and the Secure Boot key set - each key's certificate, once, and the PK, KEK and db variables, which PK and KEK sign here and nowhere else. Once; --force signs the variables again, under the same certificates, when what they hold changes (go test ./cmd/image says when). Needs AWS credentials that may sign with all five keys (infra kms.tf)."
-    status: ['test -f keys/release.pgp && test -f keys/secureboot/db.crt && test -f keys/secureboot/db.auth']
+    desc: "The public half of a release's KMS keys into keys/, to commit: release.pgp, the PCR key's pcr-public.pem and the Secure Boot key set - each key's certificate, once, and the PK, KEK and db variables, which PK and KEK sign here and nowhere else. Once; --force signs the variables again, under the same certificates, when what they hold changes (go test ./cmd/image says when). Needs AWS credentials that may sign with all five keys (infra kms.tf)."
+    status: ['test -f keys/release.pgp && test -f keys/pcr-public.pem && test -f keys/secureboot/db.crt && test -f keys/secureboot/db.auth']
     cmds:
       # The release key's creation time is part of its fingerprint, so release.pgp is made once
       # and kept; the certificates are what machines hold, so secureboot-keys keeps each one it
       # finds and signs the variables under it.
       - test -f keys/release.pgp || go run ./cmd/image release-key -key kms:{{.CONSTRUCT_KMS_RELEASE}} -uid "CONSTRUCT release <release@constructlinux.org>" -o keys/release.pgp
+      # Once, as the keys machines hold: a half made again of whatever the alias names now would
+      # pass for the one installed machines hold /var's key to.
+      - test -f keys/pcr-public.pem || go run ./cmd/image public-key -key kms:{{.CONSTRUCT_KMS_PCR}} -o keys/pcr-public.pem
       - >-
         go run ./cmd/image secureboot-keys -dir keys/secureboot -pk kms:{{.CONSTRUCT_KMS_SECUREBOOT_PK}}
         -kek kms:{{.CONSTRUCT_KMS_SECUREBOOT_KEK}} -db kms:{{.CONSTRUCT_KMS_SECUREBOOT_DB}}
@@ -329,7 +335,9 @@ tasks:
       # Releases are Ed25519 alone: gpg checks them on the machine (systemd-sysupdate), so the
       # keyring it is given is refused here if it holds any other kind of key.
       - go run ./cmd/image check-key _output/release-key/release.pgp
-      - go run ./cmd/image public-key -key {{.PCR_KEY}} -o _output/release-key/pcr-public.pem
+      # The PCR key's public half as it is kept, never made here of the key: sign-pcr holds the
+      # key to it, so a key that is not the one installed machines hold /var's key to stops here.
+      - cp {{.PUBLIC}}/pcr-public.pem _output/release-key/pcr-public.pem
       # The Secure Boot variables the ESP carries for systemd-boot to enroll, signed, and the
       # certificates usb-seal checks them against: public, never the keys beside them.
       - mkdir -p _output/release-key/secureboot
@@ -706,9 +714,9 @@ tasks:
         --title "CONSTRUCT {{.VERSION}}" --notes-file {{.PUB}}/notes.md
         $(find {{.PUB}} -maxdepth 1 -type f ! -name notes.md ! -name '*.raw.xz' ! -name '*.efi' | sort)
       - aws s3 cp --only-show-errors _output/stick/{{.STICK}} {{.DIST}}/dl/
-      # The public keys at keys.<domain>, whose addresses do not move: the same files every release.
+      # The public keys at keys.<domain>, whose addresses do not move: the same files every
+      # release, the PCR key's half among them.
       - aws s3 sync --only-show-errors keys/ {{.DIST}}/keys/
-      - aws s3 cp --only-show-errors _output/release-key/pcr-public.pem {{.DIST}}/keys/pcr-public.pem
       # The indexes last, once all they name is up, each read, changed and put up in one step: an
       # index read before the uploads would undo a withdrawal put up during them. dl's first, and
       # the channel machines follow last.
