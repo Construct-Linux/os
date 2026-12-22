@@ -111,28 +111,32 @@ func (r repo) upstreamBranch(ctx context.Context) (string, error) {
 }
 
 // patchIDs maps each commit in rng (a rev-list range) to its stable patch id, and back: two
-// commits of one change made on both sides have the same id whatever their hashes.
+// commits of one change made on both sides have the same id whatever their hashes. One log of
+// every commit's diff goes through one patch-id, which answers "<id> <commit>" for each commit
+// with a diff, as it would for each diff alone: two processes a side, however many commits.
 func (r repo) patchIDs(ctx context.Context, rng string) (map[string]string, error) {
-	shas, err := r.lines(ctx, "rev-list", "--no-merges", rng)
+	log := exec.CommandContext(ctx, "git", "log", "-p", "--no-merges", "--format=commit %H", rng)
+	id := exec.CommandContext(ctx, "git", "patch-id", "--stable")
+	log.Dir, id.Dir = r.dir, r.dir
+	diffs, err := log.StdoutPipe()
 	if err != nil {
 		return nil, err
 	}
+	id.Stdin = diffs
+	if err := log.Start(); err != nil {
+		return nil, err
+	}
+	out, idErr := id.Output()
+	if err := log.Wait(); err != nil {
+		return nil, fmt.Errorf("git log -p %s: %w", rng, err)
+	}
+	if idErr != nil {
+		return nil, fmt.Errorf("git patch-id %s: %w", rng, idErr)
+	}
 	ids := map[string]string{}
-	for _, sha := range shas {
-		show := exec.CommandContext(ctx, "git", "show", "--format=", sha)
-		show.Dir = r.dir
-		diff, err := show.Output()
-		if err != nil {
-			return nil, fmt.Errorf("git show %s: %w", sha, err)
-		}
-		id := exec.CommandContext(ctx, "git", "patch-id", "--stable")
-		id.Dir, id.Stdin = r.dir, bytes.NewReader(diff)
-		out, err := id.Output()
-		if err != nil {
-			return nil, fmt.Errorf("git patch-id %s: %w", sha, err)
-		}
-		if f := strings.Fields(string(out)); len(f) > 0 {
-			ids[sha] = f[0]
+	for _, line := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(line); len(f) == 2 {
+			ids[f[1]] = f[0]
 		}
 	}
 	return ids, nil
