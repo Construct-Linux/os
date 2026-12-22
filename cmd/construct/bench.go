@@ -71,7 +71,7 @@ func compare(ctx context.Context, stdout io.Writer, root string, rounds, seconds
 	}()
 	runs = map[string][]bench.Result{}
 	order := []bench.Profile{kernel, construct}
-	for r := 0; r < rounds; r++ {
+	for r := range rounds {
 		for i := range order {
 			p := order[i]
 			if r%2 == 1 {

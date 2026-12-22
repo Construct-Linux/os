@@ -388,3 +388,230 @@ func TestLockOnRemoval(t *testing.T) {
 		t.Error("maybe passed")
 	}
 }
+
+// A LUKS2 header whose password is in slot 1, and the same once a security key took slot 0: a
+// key's slot may be any the header has free.
+const (
+	passwordInSlot1 = `{"keyslots":{"1":{"type":"luks2"}},"tokens":{}}`
+	keyInSlot0      = `{"keyslots":{"0":{"type":"luks2"},"1":{"type":"luks2"}},"tokens":{"0":{"type":"systemd-fido2","keyslots":["0"]}}}`
+)
+
+// keysInSlot0 puts on PATH, over keyAddOnAFakeDisk's, a systemd-cryptenroll that enrolls a key in
+// slot 0 of header and wipes it from there, or, with refuseWipe, refuses to.
+func keysInSlot0(t *testing.T, header string, refuseWipe bool) {
+	t.Helper()
+	wipe := `echo '` + passwordInSlot1 + `' > "` + header + `"`
+	if refuseWipe {
+		wipe = `echo "Failed to wipe slot 0: Device or resource busy" >&2; exit 1`
+	}
+	fakePrograms(t, map[string]string{"systemd-cryptenroll": `[ "$PASSWORD" = "correct horse" ] || exit 1
+case "$1" in
+--wipe-slot=0) ` + wipe + ` ;;
+--fido2-device=*) echo '` + keyInSlot0 + `' > "` + header + `" ;;
+*) exit 1 ;;
+esac`})
+	if err := os.WriteFile(header, []byte(passwordInSlot1+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func currentUser(t *testing.T) string {
+	t.Helper()
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return me.Username
+}
+
+func readHeader(t *testing.T, header string) string {
+	t.Helper()
+	b, err := os.ReadFile(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// construct key list says of each key whether it opens the disk - it has a slot, whichever - or
+// signs in only; as JSON, the keys recorded, none as an empty list.
+func TestKeyListSaysWhatEachKeyOpens(t *testing.T) {
+	me := currentUser(t)
+	root := t.TempDir()
+	var out bytes.Buffer
+	if err := keyList([]string{"--json"}, &out, root); err != nil || !strings.Contains(out.String(), `"keys":[]`) {
+		t.Errorf("no keys: %s %v", out.String(), err)
+	}
+	keys := []securitykey.Key{
+		{Name: "YubiKey", User: me, Slot: 0, U2F: "a", Added: "2026-12-01"},
+		{Name: "Backup", User: me, Slot: 3, U2F: "b", Added: "2026-12-02"},
+		{Name: "Phone", User: me, Slot: -1, U2F: "c", Added: "2026-12-03"},
+	}
+	if err := securitykey.Write(filepath.Join(root, "etc"), keys); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := keyList(nil, &out, root); err != nil {
+		t.Fatal(err)
+	}
+	want := "YubiKey\t" + me + "\topens the disk\tadded 2026-12-01\n" +
+		"Backup\t" + me + "\topens the disk\tadded 2026-12-02\n" +
+		"Phone\t" + me + "\tsigns in only\tadded 2026-12-03\n"
+	if out.String() != want {
+		t.Errorf("construct key list says\n%s\nwant\n%s", out.String(), want)
+	}
+	out.Reset()
+	if err := keyList([]string{"--json"}, &out, root); err != nil {
+		t.Fatal(err)
+	}
+	var got struct{ Keys []securitykey.Key }
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || !slices.Equal(got.Keys, keys) {
+		t.Errorf("as JSON: %s %v", out.String(), err)
+	}
+}
+
+// On a disk that is not encrypted a key signs in only: it takes no slot, and no password is asked.
+func TestAKeyAddedToADiskNotEncryptedSignsInOnly(t *testing.T) {
+	me := currentUser(t)
+	root, _ := keyAddOnAFakeDisk(t, writeSlot3)
+	if err := os.Remove(filepath.Join(root, "dev/mapper/var")); err != nil {
+		t.Fatal(err)
+	}
+	fakeCredential(t)
+	if err := keyAdd(t.Context(), []string{"--name", "YubiKey", "--device", "/dev/hidraw-fake", "--user", me}, strings.NewReader(""), io.Discard, root); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := securitykey.Read(filepath.Join(root, "etc"))
+	if err != nil || len(keys) != 1 || keys[0].Slot != -1 || keys[0].U2F == "" {
+		t.Errorf("recorded %+v %v, want a key in no slot that signs in", keys, err)
+	}
+}
+
+// Without --device, key add takes the one key plugged in, and refuses to choose between two; a
+// name already recorded is refused before the key is asked for anything.
+func TestKeyAddTakesTheOneKeyPluggedIn(t *testing.T) {
+	me := currentUser(t)
+	root, header := keyAddOnAFakeDisk(t, writeSlot3)
+	fakeCredential(t)
+	plugged := fakePrograms(t, map[string]string{"fido2-token": `case "$1" in
+-L) cat "$d/plugged" 2>/dev/null || { echo "cannot list the keys" >&2; exit 1; } ;;
+-I) [ "$2" = /dev/hidraw4 ] || { echo "no key at $2" >&2; exit 1; }; echo 'options: rk, up, clientPin' ;;
+*) exit 1 ;;
+esac`})
+	add := func(name string) error {
+		return keyAdd(t.Context(), []string{"--name", name, "--user", me, "--pin-file", "-"},
+			strings.NewReader("correct horse\n482913\n"), io.Discard, root)
+	}
+	two := "/dev/hidraw4: vendor=0x1050, product=0x0407 (YubiKey)\n/dev/hidraw7: vendor=0x20a0, product=0x42b1\n"
+	writeFile(t, filepath.Join(plugged, "plugged"), []byte(two))
+	if err := add("YubiKey"); err == nil || !strings.Contains(err.Error(), "2 security keys plugged in") {
+		t.Errorf("two keys plugged in: %v", err)
+	}
+	writeFile(t, filepath.Join(plugged, "plugged"), []byte("/dev/hidraw4: vendor=0x1050, product=0x0407 (YubiKey)\n"))
+	if err := add("YubiKey"); err != nil {
+		t.Fatalf("one key plugged in: %v", err)
+	}
+	if keys, err := securitykey.Read(filepath.Join(root, "etc")); err != nil || len(keys) != 1 || keys[0].Slot != 3 {
+		t.Errorf("recorded %+v %v", keys, err)
+	}
+	if err := os.WriteFile(header, []byte(unenrolled+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := add("YubiKey"); err == nil || !strings.Contains(err.Error(), "called \"YubiKey\" already") {
+		t.Errorf("a name recorded already: %v", err)
+	}
+	if readHeader(t, header) != unenrolled {
+		t.Errorf("a key add refused wrote a slot: %s", readHeader(t, header))
+	}
+	if err := os.Remove(filepath.Join(plugged, "plugged")); err != nil {
+		t.Fatal(err)
+	}
+	if err := add("Backup"); err == nil || !strings.Contains(err.Error(), "cannot list the keys") {
+		t.Errorf("keys that cannot be listed: %v", err)
+	}
+}
+
+// A key add that fails once its slot is written takes the slot back, whichever it is - slot 0
+// too - and says so when the slot could not be taken back: it opens the disk with a key nothing
+// lists.
+func TestAKeyAddThatFailsAfterItsSlotTakesItBack(t *testing.T) {
+	me := currentUser(t)
+	for _, refuseWipe := range []bool{false, true} {
+		root, header := keyAddOnAFakeDisk(t, writeSlot3)
+		keysInSlot0(t, header, refuseWipe)
+		fakePrograms(t, map[string]string{"fido2-cred": `echo "fido2-cred: FIDO_ERR_UNSUPPORTED_OPTION" >&2; exit 1`})
+		err := keyAdd(t.Context(), []string{"--name", "YubiKey", "--device", "/dev/hidraw-fake", "--user", me, "--pin-file", "-"},
+			strings.NewReader("correct horse\n482913\n"), io.Discard, root)
+		if err == nil {
+			t.Fatal("a key add whose credential failed added its key")
+		}
+		said := strings.Contains(err.Error(), "slot 0, which stays in the disk's header")
+		if refuseWipe {
+			if !said || readHeader(t, header) != keyInSlot0 {
+				t.Errorf("a slot not taken back: %v; the header is %s", err, readHeader(t, header))
+			}
+		} else if said || readHeader(t, header) != passwordInSlot1 {
+			t.Errorf("slot 0 taken back: %v; the header is %s", err, readHeader(t, header))
+		}
+	}
+}
+
+// construct key remove takes a key's slot out of /var's header, the person's password unlocking
+// it, and the key out of the record; a key that signs in only asks for no password; a name not
+// recorded is refused.
+func TestKeyRemove(t *testing.T) {
+	me := currentUser(t)
+	root, header := keyAddOnAFakeDisk(t, writeSlot3)
+	if err := os.WriteFile(header, []byte(enrolled+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	etc := filepath.Join(root, "etc")
+	if err := securitykey.Write(etc, []securitykey.Key{
+		{Name: "YubiKey", User: me, Slot: 3, U2F: "a"},
+		{Name: "Phone", User: me, Slot: -1, U2F: "b"},
+		{Name: "Backup", User: me, Slot: -1, U2F: "c"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	remains := func() []string {
+		keys, err := securitykey.Read(etc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, k := range keys {
+			names = append(names, k.Name)
+		}
+		return names
+	}
+	// Each remove waits for the others' lock: one never let go is this test's failure, not its hang.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var out bytes.Buffer
+	if err := keyRemove(ctx, []string{"--name", "YubiKey"}, strings.NewReader("correct horse\n"), &out, root); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "removed YubiKey\n" || readHeader(t, header) != unenrolled || !slices.Equal(remains(), []string{"Phone", "Backup"}) {
+		t.Fatalf("said %q, left %v; the header is %s", out.String(), remains(), readHeader(t, header))
+	}
+	if err := keyRemove(ctx, []string{"--name", "Backup"}, strings.NewReader(""), io.Discard, root); err != nil || !slices.Equal(remains(), []string{"Phone"}) {
+		t.Errorf("a key that signs in only: %v, left %v", err, remains())
+	}
+	if err := keyRemove(ctx, []string{"--name", "Tablet"}, strings.NewReader("correct horse\n"), io.Discard, root); err == nil || !slices.Equal(remains(), []string{"Phone"}) {
+		t.Errorf("a key not recorded: %v, left %v", err, remains())
+	}
+	if err := keyRemove(ctx, []string{"--nmae", "Phone"}, nil, io.Discard, root); err == nil || !slices.Equal(remains(), []string{"Phone"}) {
+		t.Errorf("a flag misspelt: %v, left %v", err, remains())
+	}
+	// A key in slot 0, the first of the header's.
+	keysInSlot0(t, header, false)
+	if err := os.WriteFile(header, []byte(keyInSlot0+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := securitykey.Write(etc, []securitykey.Key{{Name: "YubiKey", User: me, Slot: 0, U2F: "a"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := keyRemove(ctx, []string{"--name", "YubiKey"}, strings.NewReader("correct horse\n"), io.Discard, root); err != nil || readHeader(t, header) != passwordInSlot1 {
+		t.Errorf("a key in slot 0: %v; the header is %s", err, readHeader(t, header))
+	}
+}

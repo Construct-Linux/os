@@ -218,4 +218,13 @@ func TestReportFirewall(t *testing.T) {
 			t.Errorf("a firewall not loaded, root %v: %q", admin, got)
 		}
 	}
+	// The report says what its reader may read: root's counters, a person's scans.
+	fakeFirewall(t, false)
+	want := "firewall:        on, 1 scans this boot (what it dropped is root's to read: sudo construct report)\n"
+	if os.Geteuid() == 0 {
+		want = "firewall:        42 packets dropped, 1 scans this boot\n"
+	}
+	if got := report(t, t.TempDir(), unit("active")); !strings.Contains(got, want) {
+		t.Errorf("no %q in\n%s", want, got)
+	}
 }

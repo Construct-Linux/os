@@ -119,7 +119,7 @@ func main() {
 	case "firmware":
 		err = firmwareCmd(ctx, os.Args[2:], stdout)
 	case "firewall":
-		err = firewallCmd(ctx, os.Args[2:], stdout)
+		err = firewallCmd(ctx, os.Args[2:], stdout, "/")
 	case "power":
 		err = powerCmd(ctx, os.Args[2:], stdout)
 	case "bench":

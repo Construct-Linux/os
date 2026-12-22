@@ -154,9 +154,10 @@ func powerSuspends(ctx context.Context, stdout io.Writer) error {
 	if err := (program.With{Stdout: &out}).Run(ctx, "journalctl", "-b", "--no-pager", "-o", "json", "MESSAGE_ID="+sleepMessageID); err != nil {
 		return err
 	}
-	n := 0
+	listed := false
 	sc := bufio.NewScanner(&out)
-	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	// An entry is a line of JSON, longer than the scanner's own 64 KiB once its fields are many.
+	sc.Buffer(nil, 1024*1024)
 	for sc.Scan() {
 		var e map[string]any
 		if json.Unmarshal(sc.Bytes(), &e) != nil {
@@ -164,9 +165,9 @@ func powerSuspends(ctx context.Context, stdout io.Writer) error {
 		}
 		us, _ := strconv.ParseInt(fmt.Sprint(e["__REALTIME_TIMESTAMP"]), 10, 64)
 		fmt.Fprintf(stdout, "%s  %s\n", time.UnixMicro(us).Format("2006-01-02 15:04"), e["MESSAGE"])
-		n++
+		listed = true
 	}
-	if n == 0 {
+	if !listed {
 		fmt.Fprintln(stdout, "No suspend this boot yet.")
 	}
 	return sc.Err()

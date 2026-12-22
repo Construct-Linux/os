@@ -54,6 +54,32 @@ func TestSyncThemeFollowsTheImage(t *testing.T) {
 	}
 }
 
+// A login after which neither the image's theme nor the home's copy changed writes nothing: every
+// file, the stamp too, is the one the last login left.
+func TestSyncThemeWritesNothingWhenNothingChanged(t *testing.T) {
+	src, dst := t.TempDir(), filepath.Join(t.TempDir(), "gtk-4.0")
+	writeTree(t, src, map[string]string{"gtk.css": "v1", "assets/a.svg": "a"})
+	if ok, err := syncTheme(src, dst); err != nil || !ok {
+		t.Fatalf("first sync: %v %v", ok, err)
+	}
+	files := map[string]os.FileInfo{}
+	for _, rel := range []string{"gtk.css", "assets/a.svg", themeStamp} {
+		info, err := os.Stat(filepath.Join(dst, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[rel] = info
+	}
+	if ok, err := syncTheme(src, dst); err != nil || !ok {
+		t.Fatalf("second sync: %v %v", ok, err)
+	}
+	for rel, before := range files {
+		if after, err := os.Stat(filepath.Join(dst, rel)); err != nil || !os.SameFile(before, after) {
+			t.Errorf("%s was written again: %v", rel, err)
+		}
+	}
+}
+
 func TestSyncThemeLeavesTheUsersTheme(t *testing.T) {
 	src, dst := t.TempDir(), filepath.Join(t.TempDir(), "gtk-4.0")
 	writeTree(t, src, map[string]string{"gtk.css": "v1"})
@@ -120,6 +146,26 @@ func TestSyncThemeLeavesALinkedTheme(t *testing.T) {
 	}
 	if got := readFile(t, filepath.Join(dst, "gtk.css")); got != "linked" {
 		t.Fatalf("the linked gtk.css changed: %q", got)
+	}
+	// A link the user put where the theme's own gtk.css was, to a file of the same bytes: still
+	// theirs, though what it leads to is what the stamp knows.
+	dst = t.TempDir()
+	if ok, err := syncTheme(src, dst); err != nil || !ok {
+		t.Fatalf("first sync: %v %v", ok, err)
+	}
+	writeTree(t, filepath.Dir(other), map[string]string{"gtk.css": "v1"})
+	if err := os.Remove(filepath.Join(dst, "gtk.css")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, filepath.Join(dst, "gtk.css")); err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, src, map[string]string{"gtk.css": "v2"})
+	if ok, err := syncTheme(src, dst); err != nil || ok {
+		t.Fatalf("sync over a link to the theme's own bytes: %v %v", ok, err)
+	}
+	if target, err := os.Readlink(filepath.Join(dst, "gtk.css")); err != nil || target != other {
+		t.Errorf("the link is now %q, %v", target, err)
 	}
 }
 

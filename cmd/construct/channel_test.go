@@ -28,8 +28,9 @@ func TestChannel(t *testing.T) {
 	if err := channelCmd([]string{"nightly"}, &out, root); err == nil {
 		t.Error("a channel without transfers: no error")
 	}
-	if err := channelCmd([]string{"stable"}, &out, root); err != nil {
-		t.Fatal(err)
+	out.Reset()
+	if err := channelCmd([]string{"stable"}, &out, root); err != nil || !strings.HasPrefix(out.String(), "following stable: ") {
+		t.Fatalf("%q %v", out.String(), err)
 	}
 	b, _ := os.ReadFile(filepath.Join(root, channelFile))
 	if ch, err := currentChannel(root); !strings.Contains(string(b), "SYSUPDATE_COMPONENT=--component=stable\n") || ch != "stable" || err != nil {
@@ -230,5 +231,60 @@ func TestTheChannelFileNamesAChannelReleasesAreOfferedOn(t *testing.T) {
 		if err := channelCmd([]string{"--link"}, io.Discard, root); err == nil {
 			t.Errorf("%s: --link read it, and linked the default component to %v", ch, defaultComponent(t, root))
 		}
+	}
+}
+
+// --link leaves the default component nothing but the channel's links: one to a transfer the
+// channel no longer has goes, every one of them, and a link a cut-off --link left half-made is
+// replaced by the whole one.
+func TestLinkingTakesOutWhatTheChannelHasNot(t *testing.T) {
+	root := laidRoot(t)
+	at := filepath.Join(root, linkedDefault)
+	for _, name := range []string{"30-old.transfer", "40-older.transfer", ".20-root.transfer.new"} {
+		if err := os.MkdirAll(at, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/usr/lib/sysupdate.stable.d/"+name, filepath.Join(at, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := channelCmd([]string{"--link"}, io.Discard, root); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if strings.Join(names, " ") != "10-root-verity.transfer 20-root.transfer 90-uki.transfer" {
+		t.Errorf("the default component holds %v", names)
+	}
+	if got := defaultComponent(t, root)["20-root.transfer"]; got != "https://u.example/testing" {
+		t.Errorf("the default component's root reads %s", got)
+	}
+}
+
+// The machine's own channel is root's to change, and root changes it: following one writes the
+// machine's /etc and links its /run.
+func TestRootFollowsTheMachinesChannel(t *testing.T) {
+	if !asRoot(t) {
+		return
+	}
+	usr, etc, run := over(t, "/usr/lib"), over(t, "/etc"), over(t, "/run")
+	for _, dir := range []string{"sysupdate.d", "sysupdate.stable.d", "sysupdate.testing.d"} {
+		writeFile(t, filepath.Join(usr, dir, "20-root.transfer"), []byte("[Source]\nType=url-file\nPath=https://u.example/"+dir+"\n"))
+	}
+	var out strings.Builder
+	if err := channelCmd([]string{"stable"}, &out, "/"); err != nil {
+		t.Fatalf("root following stable: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(etc, "construct/channel")); err != nil || !strings.Contains(string(b), channelLine+"stable\n") {
+		t.Errorf("the channel file: %q %v", b, err)
+	}
+	if target, err := os.Readlink(filepath.Join(run, "sysupdate.d/20-root.transfer")); err != nil || target != "/usr/lib/sysupdate.stable.d/20-root.transfer" {
+		t.Errorf("the default component's root: %q %v", target, err)
 	}
 }

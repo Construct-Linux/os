@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -121,6 +123,69 @@ func TestUntilTouched(t *testing.T) {
 		// The installer shows the error as it is: a person's words, not the last tool's.
 		if c.want == securitykey.ErrNotTouched && strings.Contains(err.Error(), "enroll") {
 			t.Errorf("%s: %q carries the tool's words", c.name, err)
+		}
+	}
+}
+
+// An install enrolls the key and then its backup with the new disk, each in a slot of its own and
+// with a credential that signs its owner in, named for the person to tell apart; the log the
+// installer shows says which key is to be touched, of how many, and a failure says which key failed.
+func TestAnInstallEnrollsEachSecurityKey(t *testing.T) {
+	if !asRoot(t) {
+		return
+	}
+	over(t, "/run")
+	const (
+		none = `{"keyslots":{"0":{"type":"luks2"}},"tokens":{}}`
+		one  = `{"keyslots":{"0":{"type":"luks2"},"1":{"type":"luks2"}},"tokens":{"0":{"type":"systemd-fido2","keyslots":["1"]}}}`
+		two  = `{"keyslots":{"0":{"type":"luks2"},"1":{"type":"luks2"},"2":{"type":"luks2"}},"tokens":{"0":{"type":"systemd-fido2","keyslots":["1"]},"1":{"type":"systemd-fido2","keyslots":["2"]}}}`
+	)
+	fakeCredential(t)
+	made, err := exec.LookPath("fido2-cred")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := fakePrograms(t, map[string]string{
+		"fido2-token": `[ "$1" = -I ] && echo 'options: rk, up, clientPin'`,
+		"cryptsetup":  `[ "$1" = luksDump ] && cat "$d/header"`,
+		"systemd-cryptenroll": `case "$1" in
+--fido2-device=/dev/hidraw-broken) echo "FIDO_ERR_PIN_INVALID" >&2; exit 1 ;;
+--fido2-device=*) if grep -q '"1"' "$d/header"; then echo '` + two + `' > "$d/header"; else echo '` + one + `' > "$d/header"; fi ;;
+*) exit 1 ;;
+esac`,
+		"fido2-cred": `if [ "$1" = -M ] && [ "$6" = /dev/hidraw-nocred ]; then echo "FIDO_ERR_UNSUPPORTED_OPTION" >&2; exit 1; fi; exec ` + made + ` "$@"`,
+	})
+	enroll := func(devices ...string) (string, []securitykey.Key, error) {
+		writeFile(t, filepath.Join(dir, "header"), []byte(none+"\n"))
+		var keys []securityKey
+		for _, d := range devices {
+			keys = append(keys, securityKey{device: d, pin: "482913"})
+		}
+		var log strings.Builder
+		done, err := enrollSecurityKeys(t.Context(), slog.New(slog.NewJSONHandler(&log, &slog.HandlerOptions{ReplaceAttr: dropTime})), "/dev/fake-var", "correct horse", "ada", keys)
+		return log.String(), done, err
+	}
+	log, done, err := enroll("/dev/hidraw4", "/dev/hidraw5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(done) != 2 || done[0].Name != "Security key" || done[0].Slot != 1 || done[1].Name != "Backup key 1" || done[1].Slot != 2 ||
+		done[0].User != "ada" || done[1].U2F == "" {
+		t.Errorf("enrolled %+v", done)
+	}
+	for _, want := range []string{
+		`"msg":"touch the security key","step":"key","key":1,"of":2,"device":"/dev/hidraw4","try":1`,
+		`"msg":"touch the security key again","step":"key","key":1,"of":2,"device":"/dev/hidraw4","try":1`,
+		`"msg":"touch the security key","step":"key","key":2,"of":2,"device":"/dev/hidraw5","try":1`,
+		`"msg":"touch the security key again","step":"key","key":2,"of":2,"device":"/dev/hidraw5","try":1`,
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("no %s in\n%s", want, log)
+		}
+	}
+	for _, device := range []string{"/dev/hidraw-broken", "/dev/hidraw-nocred"} {
+		if _, done, err := enroll("/dev/hidraw4", device); err == nil || !strings.HasPrefix(err.Error(), "security key 2 ("+device+"): ") || done != nil {
+			t.Errorf("%s: %+v %v", device, done, err)
 		}
 	}
 }

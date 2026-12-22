@@ -33,7 +33,7 @@ func keyCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 	case "add":
 		return keyAdd(ctx, args[1:], stdin, stdout, "/")
 	case "remove":
-		return keyRemove(ctx, args[1:], stdin, stdout)
+		return keyRemove(ctx, args[1:], stdin, stdout, "/")
 	case "lock-on-removal":
 		return keyLockOnRemoval(args[1:], stdout, "/etc")
 	case "removed":
@@ -197,7 +197,7 @@ func keyAdd(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 	return nil
 }
 
-func keyRemove(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
+func keyRemove(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer, root string) error {
 	fl := flag.NewFlagSet("key remove", flag.ContinueOnError)
 	name := fl.String("name", "", "the key to remove, as construct key list names it")
 	if err := fl.Parse(args); err != nil {
@@ -206,12 +206,13 @@ func keyRemove(ctx context.Context, args []string, stdin io.Reader, stdout io.Wr
 	// Held from reading the record to writing it, as key add holds it: a remove and an add at once
 	// would each write the record without the other's change, and the removed key would come back
 	// naming a slot the add may since have taken.
-	unlock, err := securitykey.Lock(ctx, "/run")
+	etc := filepath.Join(root, "etc")
+	unlock, err := securitykey.Lock(ctx, filepath.Join(root, "run"))
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	keys, err := securitykey.Read("/etc")
+	keys, err := securitykey.Read(etc)
 	if err != nil {
 		return err
 	}
@@ -221,7 +222,7 @@ func keyRemove(ctx context.Context, args []string, stdin io.Reader, stdout io.Wr
 	}
 	k := keys[i]
 	if k.Slot >= 0 {
-		partition, err := securitykey.VarPartition(ctx, "/dev")
+		partition, err := securitykey.VarPartition(ctx, filepath.Join(root, "dev"))
 		if err != nil {
 			return err
 		}
@@ -233,7 +234,7 @@ func keyRemove(ctx context.Context, args []string, stdin io.Reader, stdout io.Wr
 			return err
 		}
 	}
-	if err := securitykey.Write("/etc", slices.Delete(keys, i, i+1)); err != nil {
+	if err := securitykey.Write(etc, slices.Delete(keys, i, i+1)); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "removed %s\n", k.Name)

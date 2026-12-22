@@ -158,6 +158,25 @@ func TestAMachineInstalledOnUSBGetsNoLiveUser(t *testing.T) {
 	}
 }
 
+// A stick, or the test disk, that has its person already - one added by hand to a development
+// root - keeps them alone: construct live writes no live user beside them.
+func TestARootWithItsPersonGetsNoLiveUser(t *testing.T) {
+	sys := t.TempDir()
+	writeFile(t, filepath.Join(sys, "block/dm-0/dm/name"), []byte("root\n"))
+	etc, varDir := factoryFreshEtc(t), t.TempDir()
+	passwd := "root:x:0:0:root:/root:/bin/bash\nada:x:1000:1000:Ada:/var/home/ada:/bin/bash\n"
+	writeFile(t, filepath.Join(etc, "passwd"), []byte(passwd))
+	if err := liveCmd(sys, etc, varDir, filepath.Join(t.TempDir(), "installer.desktop")); err != nil {
+		t.Fatalf("construct live: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(etc, "passwd")); string(b) != passwd {
+		t.Errorf("passwd is now\n%s", b)
+	}
+	if entries, _ := os.ReadDir(varDir); len(entries) != 0 {
+		t.Errorf("construct live wrote %v in /var", entries)
+	}
+}
+
 // factoryFreshEtc is an /etc with the account files a factory reset makes anew, or a stick boots
 // with: the image's users and groups alone.
 func factoryFreshEtc(t *testing.T) string {

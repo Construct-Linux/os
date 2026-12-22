@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -72,5 +73,47 @@ func TestPowerSuspendRunsJournalctlAsEveryProgram(t *testing.T) {
 	start := time.Now()
 	if err := powerCmd(ctx, []string{"suspend"}, io.Discard); err == nil || time.Since(start) > 2*time.Second {
 		t.Errorf("interrupted after 100ms, it ended after %s: %v", time.Since(start).Round(time.Millisecond), err)
+	}
+}
+
+// A boot without a suspend says so, and one whose entry is longer than a scanner's own line (the
+// journal's JSON of an entry with many fields) lists it all the same, the others with it.
+func TestPowerSuspendListsEveryEntryOrSaysThereIsNone(t *testing.T) {
+	fakePrograms(t, map[string]string{"journalctl": ":"})
+	var out strings.Builder
+	if err := powerCmd(t.Context(), []string{"suspend"}, &out); err != nil || out.String() != "No suspend this boot yet.\n" {
+		t.Errorf("a boot without a suspend: %q %v", out.String(), err)
+	}
+	long := strings.Repeat("x", 100*1024)
+	fakePrograms(t, map[string]string{"journalctl": `echo '{"__REALTIME_TIMESTAMP":"1766300000000000","MESSAGE":"Slept 1h.","CONSTRUCT_NOTE":"` + long + `"}'
+echo '{"__REALTIME_TIMESTAMP":"1766303600000000","MESSAGE":"Slept 2h."}'`})
+	out.Reset()
+	if err := powerCmd(t.Context(), []string{"suspend"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "Slept 1h.") || !strings.Contains(got, "Slept 2h.") || strings.Contains(got, "No suspend") {
+		t.Errorf("construct power suspend says\n%s", got)
+	}
+}
+
+// construct power measures over the seconds it is given, and says what it measured; interrupted,
+// it stops and says why.
+func TestPowerMeasuresOverItsSeconds(t *testing.T) {
+	var out strings.Builder
+	start := time.Now()
+	if err := powerCmd(t.Context(), []string{"--seconds", "1"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took < time.Second {
+		t.Errorf("measured over %s, asked for 1s", took)
+	}
+	if !strings.Contains(out.String(), "CPU package") {
+		t.Errorf("construct power says %q", out.String())
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	out.Reset()
+	if err := powerCmd(ctx, nil, &out); !errors.Is(err, context.Canceled) || out.Len() != 0 {
+		t.Errorf("interrupted: %v, said %q", err, out.String())
 	}
 }

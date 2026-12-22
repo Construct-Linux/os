@@ -113,14 +113,18 @@ func TestVersionLess(t *testing.T) {
 	}
 }
 
-// The sound device's subsystem id is read from the first PCI multimedia device that has one,
+// The sound device's subsystem id is read from the first PCI multimedia device that has one -
+// not one whose subsystem vendor is none (0x0000), nor one whose id the kernel gave cut short -
 // and the devices a maker's packages are looked up by are the sensor hub, by its driver, and the
-// sound device, by its class: the X9-15p's 8086:e345 and 8086:e428, not its GPU.
+// sound device, by its class, each with a whole id: the X9-15p's 8086:e345 and 8086:e428, not its
+// GPU.
 func TestSoundDeviceAndSensorHub(t *testing.T) {
 	sys := t.TempDir()
 	for dev, files := range map[string]map[string]string{
 		"0000:00:02.0": {"class": "0x030000\n", "vendor": "0x8086\n", "device": "0xb0a0\n", "subsystem_vendor": "0x17aa\n", "subsystem_device": "0x2355\n"},
 		"0000:00:12.0": {"class": "0x0c8000\n", "vendor": "0x8086\n", "device": "0xe345\n"},
+		"0000:00:1f.0": {"class": "0x040100\n", "vendor": "0x8086\n", "device": "0xe4\n", "subsystem_vendor": "0x0000\n", "subsystem_device": "0x0000\n"},
+		"0000:00:1f.1": {"class": "0x040100\n", "device": "0xe42a\n", "subsystem_vendor": "0x17aa\n", "subsystem_device": "0x23\n"},
 		"0000:00:1f.3": {"class": "0x040380\n", "vendor": "0x8086\n", "device": "0xe428\n", "subsystem_vendor": "0x17aa\n", "subsystem_device": "0x2355\n"},
 	} {
 		for name, body := range files {

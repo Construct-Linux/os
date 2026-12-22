@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Construct-Linux/os/internal/program"
+	"github.com/Construct-Linux/os/internal/testns"
 )
 
 // An install interrupted while /var is made closes /var's mapping all the same: one left open
@@ -83,8 +83,7 @@ func TestAnInstallWhoseReaderWentAwayClosesItsVar(t *testing.T) {
 	// Gone before the first record.
 	_ = r.Close()
 	var stderr bytes.Buffer
-	child := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
-	child.Env = append(os.Environ(), "CONSTRUCT_TEST_CHILD="+t.Name())
+	child := testns.Again(t, "CONSTRUCT_TEST_CHILD="+t.Name())
 	child.Stdout, child.Stderr = w, &stderr
 	err = child.Run()
 	_ = w.Close()
@@ -110,10 +109,45 @@ func TestABrokenPipeOtherThanStandardOutputDoesNotInterrupt(t *testing.T) {
 		fmt.Printf("ran: %v, interrupted: %v\n", err, ctx.Err())
 		os.Exit(0)
 	}
-	child := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
-	child.Env = append(os.Environ(), "CONSTRUCT_TEST_CHILD="+t.Name())
-	out, err := child.CombinedOutput()
+	out, err := testns.Again(t, "CONSTRUCT_TEST_CHILD="+t.Name()).CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "ran: <nil>, interrupted: <nil>") {
 		t.Errorf("a program that left its standard input unread: %v %s", err, out)
+	}
+}
+
+// With a TPM, /var is sealed to the signed policy of the running kernel image's PCR key, which
+// the initrd copied to /run, the password as the TPM's PIN; a kernel image that carries none
+// makes no /var, rather than one the TPM would open for any kernel.
+func TestATPMOpensVarByTheKernelImagesPCRKey(t *testing.T) {
+	if !asRoot(t) {
+		return
+	}
+	run := over(t, "/run")
+	dir := fakePrograms(t, map[string]string{
+		"cryptsetup":          `echo cryptsetup "$@" >> "$d/ran"; cat > /dev/null`,
+		"systemd-cryptenroll": `echo systemd-cryptenroll "$@" >> "$d/ran"; [ "$1" = --recovery-key ] && echo fake-recovery-key; exit 0`,
+		// /var's file system is where this test stops: what follows is prepareVar's.
+		"mkfs.ext4": `echo "mkfs.ext4: stopped by the test" >&2; exit 1`,
+	})
+	ran := func() string {
+		b, _ := os.ReadFile(filepath.Join(dir, "ran"))
+		_ = os.Remove(filepath.Join(dir, "ran"))
+		return string(b)
+	}
+	ada := newPerson("ada", "Ada", "correct horse")
+	if _, err := makeVar(t.Context(), slog.New(slog.DiscardHandler), "/dev/fake-var", ada, true); err == nil || !strings.Contains(err.Error(), "carries no PCR key") {
+		t.Errorf("no PCR key: %v", err)
+	}
+	if got := ran(); strings.Contains(got, "--tpm2") || strings.Contains(got, "open") {
+		t.Errorf("without a PCR key, ran\n%s", got)
+	}
+	writeFile(t, filepath.Join(run, "systemd/tpm2-pcr-public-key.pem"), []byte("-----BEGIN PUBLIC KEY-----\n"))
+	recovery, err := makeVar(t.Context(), slog.New(slog.DiscardHandler), "/dev/fake-var", ada, true)
+	if err == nil || !strings.Contains(err.Error(), "stopped by the test") || recovery != "fake-recovery-key" {
+		t.Errorf("with a PCR key: %q %v", recovery, err)
+	}
+	if got := ran(); !strings.Contains(got, "systemd-cryptenroll --tpm2-device=auto --tpm2-with-pin=yes --tpm2-public-key="+pcrPublicKey+" --tpm2-public-key-pcrs=11 --tpm2-pcrs= /dev/fake-var\n") ||
+		!strings.Contains(got, "cryptsetup open --key-file - /dev/fake-var "+installVar) {
+		t.Errorf("with a PCR key, ran\n%s", got)
 	}
 }

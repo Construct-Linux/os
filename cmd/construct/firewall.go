@@ -22,14 +22,15 @@ const firewallUsage = "status | log [--json] | allow PORT/tcp|udp [from ADDRESS|
 
 // firewallCmd is construct firewall (internal/firewall): status, log, allow, deny, unblock, and
 // watch, which construct-firewall-notice.service runs in the session to tell the person of a scan.
-func firewallCmd(ctx context.Context, args []string, out io.Writer) error {
+// The person's rules are under root.
+func firewallCmd(ctx context.Context, args []string, out io.Writer, root string) error {
 	usage := errors.New("usage: construct firewall " + firewallUsage)
 	if len(args) == 0 {
 		return usage
 	}
 	switch args[0] {
 	case "status":
-		return firewallStatus(ctx, out)
+		return firewallStatus(ctx, out, root)
 	case "log":
 		if len(args) > 2 || (len(args) == 2 && args[1] != "--json") {
 			return usage
@@ -68,7 +69,7 @@ func firewallCmd(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err := firewall.Allow(ctx, "/", r); err != nil {
+		if err := firewall.Allow(ctx, root, r); err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "allowed %s, as %s (%s/%s.nft): construct firewall deny %s takes it back.\n", r, r.Name, firewall.RulesDir, r.Name, r.Name)
@@ -77,7 +78,7 @@ func firewallCmd(ctx context.Context, args []string, out io.Writer) error {
 		if len(args) != 2 {
 			return usage
 		}
-		if err := firewall.Deny(ctx, "/", args[1]); err != nil {
+		if err := firewall.Deny(ctx, root, args[1]); err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "denied again: %s\n", args[1])
@@ -101,7 +102,7 @@ func firewallCmd(ctx context.Context, args []string, out io.Writer) error {
 	return usage
 }
 
-func firewallStatus(ctx context.Context, out io.Writer) error {
+func firewallStatus(ctx context.Context, out io.Writer, root string) error {
 	counters, err := firewall.Counters(ctx)
 	if err != nil {
 		return err
@@ -114,7 +115,7 @@ func firewallStatus(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	rules, err := firewall.Rules("/")
+	rules, err := firewall.Rules(root)
 	if err != nil {
 		return err
 	}
