@@ -101,6 +101,33 @@ func TestFactoryResetRebootsOnlyWhenTheMachineWentDown(t *testing.T) {
 	}
 }
 
+// What the lifecycle keeps for a person to read and could not write fails a check of its own: the
+// report names a file that is not there. A stick update that never ended keeps the machine's
+// account of it, stick-update.txt, here where a directory holds its place.
+func TestALifecycleFileItCannotWriteFails(t *testing.T) {
+	t.Chdir(t.TempDir())
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "v3.raw"), []byte("v3"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "stick-update.txt", "in-the-way"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fg := newFakeGuest(t, false, [2]string{"os-release", lifeVersions["v2"] + "\n"})
+	fg.fm.boots = true
+	r := &report{dir: dir}
+	synctest.Test(t, func(t *testing.T) {
+		v, g, _, err := r.rollback(fakeLifeRun(t, dir, lifeVersions))
+		if err != nil || v == nil {
+			t.Fatalf("rollback: %v", err)
+		}
+		powerOff(v, g)
+	})
+	if x, ok := checkOf(r, "file stick-update.txt"); !ok || x.ok {
+		t.Errorf("stick-update.txt, which could not be written: %+v, in the report: %v", x, ok)
+	}
+}
+
 // v3 rolls back to v2 by rebooting: a machine still on v2 because it never rebooted after v3's
 // stick updated it has not rolled back.
 func TestRollbackNeedsTheReboot(t *testing.T) {
