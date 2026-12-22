@@ -14,7 +14,9 @@ import (
 )
 
 // taskSteps are the commands task runs for name with vars, in order and with the tasks it calls
-// among them, as task --dry prints them: what the Taskfile does, read by task itself.
+// among them, as task --dry prints them: what the Taskfile does, read by task itself. Without
+// colour: task colours its lines when CI is set, as GitHub's runners set it, and a coloured line
+// does not start "task: [".
 func taskSteps(t *testing.T, name string, vars ...string) []string {
 	t.Helper()
 	if _, err := exec.LookPath("task"); err != nil {
@@ -24,7 +26,7 @@ func taskSteps(t *testing.T, name string, vars ...string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("task", append([]string{"--dry", name}, vars...)...)
+	cmd := exec.Command("task", append([]string{"--color=false", "--dry", name}, vars...)...)
 	cmd.Dir = root
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
