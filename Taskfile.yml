@@ -631,11 +631,11 @@ tasks:
       # main takes no push but a person's, past its required checks: the branch is the builder's,
       # and a run again replaces it.
       - >-
-        if git diff --quiet image/; then echo "release:lock: the locks already pin what the recipes build";
-        else git add image/apko.lock.yaml image/initrd/apko.lock.yaml &&
+        if git diff --quiet image/ build/tools/; then echo "release:lock: the locks already pin what the recipes build";
+        else git add image/apko.lock.yaml image/initrd/apko.lock.yaml build/tools/apko.lock.yaml &&
         git -c user.name="construct builder" -c user.email="construct-builder@users.noreply.github.com"
         commit -q -m "image: lock what the recipes build at $(git rev-parse --short HEAD)"
-        -m "task lock {{.CLI_ARGS}} on builder $CONSTRUCT_BUILDER, which built both roots from these locks." -m "$(git diff --cached -U0 image/ | grep -E '^[-+] ')" &&
+        -m "task lock {{.CLI_ARGS}} on builder $CONSTRUCT_BUILDER, which built both roots and construct-tools from these locks." -m "$(git diff --cached -U0 image/ build/tools/ | grep -E '^[-+] ')" &&
         git push -q origin "+HEAD:refs/heads/{{.BRANCH}}" && echo "release:lock: pushed {{.BRANCH}}"; fi
 
   release:build:
