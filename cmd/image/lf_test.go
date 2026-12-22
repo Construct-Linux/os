@@ -569,8 +569,7 @@ func TestCheckCountsOnView(t *testing.T) {
 	if got.Pass != 1 || got.Fail != 1 || !slices.Equal(got.Checks, []string{"focus calendar day"}) {
 		t.Errorf("counted %+v", got)
 	}
-	l.r.viewSweep("shell-calendar", []pixels.Rect{{X: 1, Y: 2, W: 30, H: 40}}, 0.004)
-	if v := l.r.lookViewOf("shell-calendar"); len(v.Sweep.Areas) != 1 || v.Sweep.Areas[0].W != 30 || v.LF.Fail != 1 {
+	if v := l.r.lookViewOf("shell-calendar"); v.LF.Fail != 1 {
 		t.Errorf("look.json's view %+v", v)
 	}
 }
@@ -955,5 +954,49 @@ func TestQuickToggleFocus(t *testing.T) {
 	flat := &lfLook{X: 50, Y: 50, W: 100, H: 40, Shadow: &lfShadow{Color: "#00E5FF", Spread: 2}}
 	if v := verdicts(focusSeen{Toggle: flat, Focused: true}, solid(1280, 800, tG)); v["lf: focus quick toggle style"].ok || v["lf: focus quick toggle drawn"].ok {
 		t.Errorf("no inset ring, none drawn: %+v", v)
+	}
+}
+
+// C3's sweep: a view has at most one solid accent area larger than a mark - more than 4 stage px
+// of stroke and wider than the 24 px disc - and the full accent covers at most 0.9% of it.
+func TestSweep(t *testing.T) {
+	l := testLF(t, 2)
+	sweep := func(img image.Image) (areas, share result) {
+		l.r.results = nil
+		l.sweep("v", img)
+		for _, x := range l.r.results {
+			switch x.name {
+			case "lf: accent areas v":
+				areas = x
+			case "lf: accent share v":
+				share = x
+			}
+		}
+		return areas, share
+	}
+	// One primary action, 96x96 px: an area, and 9216 px, exactly 0.9% of 1280x800.
+	img := solid(1280, 800, tG)
+	fill(img, pixels.Rect{X: 100, Y: 100, W: 96, H: 96}, tAccent)
+	areas, share := sweep(img)
+	if !areas.ok || !share.ok || share.detail != "0.90% of the view the full accent, want <= 0.9%" {
+		t.Errorf("one area at the share: %+v, %+v", areas, share)
+	}
+	img.SetNRGBA(1000, 700, tAccent)
+	if _, share := sweep(img); share.ok {
+		t.Errorf("a pixel over the share: %+v", share)
+	}
+	// Marks are no areas: strokes of 3 stage px and squares under the disc.
+	marks := solid(1280, 800, tG)
+	fill(marks, pixels.Rect{X: 100, Y: 100, W: 96, H: 96}, tAccent)
+	fill(marks, pixels.Rect{X: 300, Y: 100, W: 6, H: 100}, tAccent)
+	fill(marks, pixels.Rect{X: 400, Y: 100, W: 6, H: 100}, tAccent)
+	fill(marks, pixels.Rect{X: 500, Y: 100, W: 40, H: 40}, tAccent)
+	fill(marks, pixels.Rect{X: 600, Y: 100, W: 40, H: 40}, tAccent)
+	if areas, _ := sweep(marks); !areas.ok || !strings.HasPrefix(areas.detail, "1 solid accent areas") {
+		t.Errorf("marks counted as areas: %+v", areas)
+	}
+	fill(marks, pixels.Rect{X: 800, Y: 400, W: 96, H: 96}, tAccent)
+	if areas, _ := sweep(marks); areas.ok {
+		t.Errorf("two areas passed: %+v", areas)
 	}
 }

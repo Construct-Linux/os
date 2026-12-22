@@ -21,7 +21,6 @@ import (
 	"github.com/Construct-Linux/os/internal/github"
 	"github.com/Construct-Linux/os/internal/harness"
 	"github.com/Construct-Linux/os/internal/needle"
-	"github.com/Construct-Linux/os/internal/pixels"
 	"github.com/Construct-Linux/os/internal/qemu"
 )
 
@@ -175,8 +174,8 @@ type look struct {
 }
 
 // lookView is one view of a run against its needle: the share of it that differs, none when it is
-// new or could not be compared with its needle (Error says why), and what lf said of it - its
-// counts, and the sweep's solid accent areas and accent share, which the counts alone do not show.
+// new or could not be compared with its needle (Error says why), and what lf said of it, its
+// counts.
 type lookView struct {
 	Name  string       `json:"name"`
 	Group string       `json:"group"`
@@ -185,34 +184,14 @@ type lookView struct {
 	OK    bool         `json:"ok"`
 	Error string       `json:"error,omitempty"`
 	LF    needle.LF    `json:"lf"`
-	Sweep lookSweep    `json:"sweep"`
 	Noise needle.Noise `json:"noise"`
 	// NeedleNoise is the needle's, for the change; none when the view has no valid needle.
 	NeedleNoise *needle.Noise `json:"needle_noise,omitempty"`
 }
 
-// lookSweep is C3's sweep of a view: its solid accent areas larger than a mark, in the
-// screenshot's pixels, and the share of it that is the full accent.
-type lookSweep struct {
-	Areas []pixels.Rect `json:"areas"`
-	Share float64       `json:"share"`
-}
-
-// viewSweep keeps what the sweep found on a view, for look.json.
-func (r *report) viewSweep(view string, areas []pixels.Rect, share float64) {
-	if r.sweeps == nil {
-		r.sweeps = map[string]lookSweep{}
-	}
-	// A list even when empty: look.json's readers take it as one.
-	r.sweeps[view] = lookSweep{Areas: append([]pixels.Rect{}, areas...), Share: share}
-}
-
 // lookViewOf is the run's view name in look.json, with what the run knows of it.
 func (r *report) lookViewOf(name string) lookView {
-	v := lookView{Name: name, Sweep: r.sweeps[name], LF: needle.LF{Checks: []string{}}}
-	if v.Sweep.Areas == nil {
-		v.Sweep.Areas = []pixels.Rect{}
-	}
+	v := lookView{Name: name, LF: needle.LF{Checks: []string{}}}
 	if s := r.views[name]; s != nil {
 		v.Group, v.LF, v.Noise = s.Group, s.LF, s.Noise
 	}

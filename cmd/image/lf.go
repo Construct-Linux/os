@@ -642,7 +642,6 @@ func (l *lf) sweep(name string, img image.Image) {
 	share := pixels.Share(img, all, cols, lfSweepTol)
 	l.check("accent share", name, share <= lfAccentShareMax,
 		fmt.Sprintf("%.2f%% of the view the full accent, want <= %.1f%%", share*100, lfAccentShareMax*100))
-	l.r.viewSweep(name, areas, share)
 }
 
 // lfSweepChecks is how many checks the sweep makes on every view: a view with no more than these
