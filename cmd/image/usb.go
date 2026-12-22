@@ -36,6 +36,10 @@ func usb(args []string) error {
 	broken := fl.Bool("broken", false, "add image/test/broken: a release whose GDM fails, for the lifecycle test's rollback")
 	release := fl.String("version", "", "the release's version, YYYYMMDD.N (image release-version); without it, the build's time")
 	_ = fl.Parse(args)
+	// A build whose GDM fails is a test build's, which a release's key never signs.
+	if *broken && !*test {
+		return fmt.Errorf("usb: -broken is the lifecycle's test layer, taken with -test alone")
+	}
 	if *release != "" {
 		if _, _, err := parseCalVer(*release); err != nil {
 			return fmt.Errorf("usb: -version: %w", err)
@@ -73,7 +77,7 @@ func usb(args []string) error {
 			return err
 		}
 	}
-	b := built{Version: version, Test: *test || *broken, Release: *release != "", Append: strings.Join(extra, " ")}
+	b := built{Version: version, Test: *test, Release: *release != "", Append: strings.Join(extra, " ")}
 	if err := writeBuilt(stage, b); err != nil {
 		return err
 	}
