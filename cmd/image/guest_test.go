@@ -269,3 +269,32 @@ func TestRunPoweroffFailsWithoutAPowerOff(t *testing.T) {
 		})
 	}
 }
+
+// eval answers what the shell's Eval returned, as gdbus prints it in GVariant text: between single
+// quotes, or double quotes when it holds a single one - a window's title can - each escaped
+// with a backslash, as backslashes are. A false is an error.
+func TestEvalReadsTheShellsAnswer(t *testing.T) {
+	for printed, want := range map[string]string{
+		`(true, '"plain"')`:                `"plain"`,
+		`(true, "\"it's\"")`:               `"it's"`,
+		`(true, '"back\\\\slash"')`:        `"back\\slash"`,
+		`(true, "\"both ' and \\\"\"")`:    `"both ' and \""`,
+		`(true, '"á"')`:                    `"á"`,
+		`(true, '')`:                       ``,
+		`(false, "SyntaxError: it's bad")`: `SyntaxError: it's bad`,
+	} {
+		bin := t.TempDir()
+		answer := filepath.Join(bin, "answer")
+		if err := os.WriteFile(answer, []byte(printed+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte("#!/bin/sh\ncat "+answer+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		got, err := (&guest{cid: 1}).eval("x")
+		if got != want || (err == nil) != strings.HasPrefix(printed, "(true") {
+			t.Errorf("gdbus printed %s: eval = %q, %v; want %q", printed, got, err, want)
+		}
+	}
+}
