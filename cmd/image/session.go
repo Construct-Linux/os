@@ -156,6 +156,7 @@ func (r *report) desktopHasIcon(g *guest, label string, want bool) bool {
 // console checks Ctrl+Alt+F3 reaches a text login, as logind starts one there (getty@ answering
 // as autovt@), and comes back to the session, whose VT it was on.
 func (r *report) console(g *guest) {
+	// One script: the VT it goes back to is the one it read.
 	out, err := g.run(`back=$(cat /sys/class/tty/tty0/active); chvt 3; `+
 		`for i in $(seq 20); do systemctl is-active -q autovt@tty3.service && break; sleep 0.5; done; `+
 		`systemctl is-active autovt@tty3.service; chvt "${back#tty}"; echo back=$back`, "")
@@ -263,10 +264,19 @@ func (r *report) screencast(g *guest) {
 // espeak-ng module - then turns it off again: without Orca in the image, the switch did nothing.
 func (r *report) screenReader(g *guest) {
 	gs := asLive + `gsettings set org.gnome.desktop.a11y.applications screen-reader-enabled `
-	out, err := g.run(gs+`true; for i in $(seq 40); do `+
-		asLive+`systemctl --user -q is-active orca.service && pgrep -u live -f sd_espeak-ng >/dev/null && break; sleep 0.5; done; `+
-		asLive+`systemctl --user is-active orca.service; pgrep -u live -l -f 'speech-dispatcher|sd_espeak-ng' | sed 's/^[0-9]* //' | sort -u | tr '\n' ' '`, "")
-	_, offErr := g.run(gs+`false; for i in $(seq 20); do `+asLive+`systemctl --user -q is-active orca.service || break; sleep 0.5; done`, "")
+	orca := asLive + `systemctl --user -q is-active orca.service`
+	_, err := g.run(gs+`true`, "")
+	until(20*time.Second, 500*time.Millisecond, func() bool {
+		_, up := g.run(orca+` && pgrep -u live -f sd_espeak-ng >/dev/null`, "")
+		return err != nil || up == nil
+	})
+	out, outErr := g.run(asLive+`systemctl --user is-active orca.service; pgrep -u live -l -f 'speech-dispatcher|sd_espeak-ng' | sed 's/^[0-9]* //' | sort -u | tr '\n' ' '`, "")
+	err = errors.Join(err, outErr)
+	_, offErr := g.run(gs+`false`, "")
+	until(10*time.Second, 500*time.Millisecond, func() bool {
+		_, up := g.run(orca, "")
+		return offErr != nil || up != nil
+	})
 	r.add("the screen reader speaks", err == nil && offErr == nil && strings.HasPrefix(strings.TrimSpace(out), "active") &&
 		strings.Contains(out, "sd_espeak-ng"), oneLine(out)+errText(err)+errText(offErr))
 }

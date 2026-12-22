@@ -398,7 +398,8 @@ func (r *report) systemChecks(g *guest) {
 		`ip netns add fwtest && ip link add fw0 type veth peer name fw1 netns fwtest && `+
 		`ip addr add 10.99.0.1/24 dev fw0 && ip link set fw0 up && `+
 		`ip -n fwtest addr add 10.99.0.2/24 dev fw1 && ip -n fwtest link set fw1 up && `+
-		// Python takes its time to listen: the local answer is waited for, up to ten seconds.
+		// Python takes its time to listen: the local answer is waited for, up to ten seconds, in
+		// the script that started the server and stops it.
 		`{ python3 -m http.server 8765 --bind 0.0.0.0 >/dev/null 2>&1 & p=$!; l=7; `+
 		`for i in $(seq 20); do curl -s -o /dev/null -m 1 http://127.0.0.1:8765/ && { l=0; break; }; sleep 0.5; done; echo local=$l; `+
 		`ip netns exec fwtest curl -s -o /dev/null -m 3 http://10.99.0.1:8765/; echo network=$?; kill $p; }; `+
@@ -434,13 +435,11 @@ func (r *report) systemChecks(g *guest) {
 	// The session was told (construct firewall watch), and the notice goes, or the views measured
 	// after this one would show it.
 	var told []string
-	for range 10 {
+	until(10*time.Second, time.Second, func() bool {
 		told = nil
-		if err := g.evalJSON(`return Main.messageTray.getSources().flatMap(s => s.notifications.map(n => n.title));`, &told); err == nil && slices.Contains(told, "Someone is scanning this computer") {
-			break
-		}
-		time.Sleep(time.Second)
-	}
+		err := g.evalJSON(`return Main.messageTray.getSources().flatMap(s => s.notifications.map(n => n.title));`, &told)
+		return err == nil && slices.Contains(told, "Someone is scanning this computer")
+	})
 	r.add("firewall scan notice", slices.Contains(told, "Someone is scanning this computer"), strings.Join(told, "; "))
 	// The notice is the Firewall entry's, so GNOME keeps a policy for it alone, and a click on it
 	// opens the Construct app (on its Firewall page).
@@ -733,10 +732,7 @@ type shellView struct {
 // answered the section is a spinner and "Searching", which a slow machine still shows when the
 // settle time is up.
 func waitSearch(_ *qemu.VM, l *lf) {
-	until(20*time.Second, 500*time.Millisecond, func() bool {
-		v, err := l.g.eval(`Main.overview.searchController._searchResults.searchInProgress === false`)
-		return err == nil && v == "true"
-	})
+	l.g.shellUntil(20*time.Second, `Main.overview.searchController._searchResults.searchInProgress === false`)
 }
 
 // wakePointer moves the pointer, which brings a locked session's display back.
@@ -1254,7 +1250,11 @@ func (r *report) suspend(v *qemu.VM, g *guest) {
 	r.add("locked after resume", locked == "true", "screenShield.locked: "+locked)
 	// construct power's sleep hook wrote what the suspend cost.
 	// systemd-sleep runs the post hooks after the machine answers again: waited for.
-	hook, _ := g.run(`for i in $(seq 30); do m=$(journalctl -b -q -o cat MESSAGE_ID=8b1d2f6c3a4e4d0f9c7b5a2e1f6d3c4b | tail -1); [ -n "$m" ] && break; sleep 1; done; echo "$m"`, "")
+	var hook string
+	until(30*time.Second, time.Second, func() bool {
+		hook, _ = g.run(`journalctl -b -q -o cat MESSAGE_ID=8b1d2f6c3a4e4d0f9c7b5a2e1f6d3c4b | tail -1`, "")
+		return strings.TrimSpace(hook) != ""
+	})
 	if !strings.HasPrefix(hook, "Slept ") {
 		// The hook's own words, when it said something else.
 		hook, _ = g.run(`journalctl -b -q -o cat -t systemd-sleep -t construct-power | tail -4`, "")
@@ -1262,7 +1262,11 @@ func (r *report) suspend(v *qemu.VM, g *guest) {
 	} else {
 		r.add("the suspend is measured", true, oneLine(hook))
 	}
-	net, _ := g.run(`for i in $(seq 30); do nmcli -t -f STATE general | grep -qx connected && break; sleep 1; done; nmcli -t -f STATE general`, "")
+	var net string
+	until(30*time.Second, time.Second, func() bool {
+		net, _ = g.run(`nmcli -t -f STATE general`, "")
+		return strings.TrimSpace(net) == "connected"
+	})
 	r.add("network after resume", strings.TrimSpace(net) == "connected", oneLine(net))
 }
 

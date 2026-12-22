@@ -1458,18 +1458,17 @@ func (l *lf) awaitButton(v *qemu.VM, ref string, btn pixels.Rect) {
 	was, _ := pixels.ModeColor(before, l.px(btn))
 	tmp := filepath.Join(l.r.dir, "await.png")
 	defer os.Remove(tmp)
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+	until(3*time.Second, 200*time.Millisecond, func() bool {
 		if v.PNG(tmp) != nil {
-			continue
+			return false
 		}
 		img, err := pixels.ReadPNG(tmp)
 		if err != nil {
-			continue
+			return false
 		}
-		if now, _ := pixels.ModeColor(img, l.px(btn)); !pixels.Near(now, was, lfSurfaceTol) {
-			return
-		}
-	}
+		now, _ := pixels.ModeColor(img, l.px(btn))
+		return !pixels.Near(now, was, lfSurfaceTol)
+	})
 }
 
 func (l *lf) buttonState(name, ref string, btn pixels.Rect) {
