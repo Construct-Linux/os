@@ -5,8 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -164,9 +162,9 @@ func (r *report) shortcuts(v *qemu.VM, g *guest) {
 	for name, why := range launched {
 		fmt.Fprintf(&b, "\n%s did not start: %s\n", name, why)
 	}
-	_ = os.WriteFile(filepath.Join(r.dir, "shortcuts.txt"), []byte(b.String()), 0o644)
+	r.save("shortcuts.txt", b.String())
 	js, _ := json.MarshalIndent(cells, "", "  ")
-	_ = os.WriteFile(filepath.Join(r.dir, "shortcuts.json"), js, 0o644)
+	r.save("shortcuts.json", string(js))
 	r.add("shortcuts matrix", len(launched) == 0, fmt.Sprintf("%d chords in %d targets: shortcuts.txt; not started: %v",
 		len(shortcutChords), len(shortcutTargets)-len(launched), launched))
 }

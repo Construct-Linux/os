@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"image"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -325,8 +324,7 @@ func (r *report) systemChecks(g *guest) {
 	r.add("sched_ext", up, oneLine(sched)+errText(err))
 	if !up {
 		log, _ := g.run("journalctl -b --no-pager -o short-monotonic -u scx_loader.service | tail -n 80; journalctl -b -k --no-pager -o short-monotonic | grep -i sched_ext", "")
-		_ = os.MkdirAll(filepath.Join(r.dir, "units"), 0o755)
-		_ = os.WriteFile(filepath.Join(r.dir, "units", "scx_loader.service.log"), []byte(log), 0o644)
+		r.save(filepath.Join("units", "scx_loader.service.log"), log)
 	}
 	// scx_loader runs it (etc/scx_loader.toml), and answers which over its bus.
 	loader, err := g.run(`scxctl get 2>&1`, "")
@@ -340,7 +338,7 @@ func (r *report) systemChecks(g *guest) {
 		r.add("dns", true, oneLine(res))
 	} else {
 		diag, _ := g.run(`ls -l /etc/resolv.conf; echo ---; cat /etc/resolv.conf; echo ---; ls -l /run/NetworkManager/ 2>&1; cat /run/NetworkManager/resolv.conf 2>&1; echo ---; systemctl is-active systemd-resolved; resolvectl status 2>&1 | head -20; echo ---; NetworkManager --print-config 2>/dev/null | grep -A3 -i '^\[main\]'; nmcli dev show 2>&1 | grep -i dns`, "")
-		_ = os.WriteFile(filepath.Join(r.dir, "dns.txt"), []byte(diag), 0o644)
+		r.save("dns.txt", diag)
 		r.add("dns", false, "no answer for dl.flathub.org; see dns.txt")
 	}
 	// What waits for a person does not start with the machine: Docker and containerd come up when
@@ -471,7 +469,7 @@ func (r *report) systemChecks(g *guest) {
 	r.add("firewall notice silenced", strings.HasPrefix(muted, "1") && !slices.Contains(mutedTold, "Someone is scanning this computer") && strings.TrimSpace(unmuted) == "true",
 		oneLine(muted)+" told: "+strings.Join(mutedTold, "; ")+"; on again: "+oneLine(unmuted))
 	dock, err := g.run(asLive+`docker run --rm cgr.dev/chainguard/wolfi-base echo container-ran 2>&1`, "")
-	_ = os.WriteFile(filepath.Join(r.dir, "docker.txt"), []byte(dock), 0o644)
+	r.save("docker.txt", dock)
 	r.add("docker", err == nil && strings.Contains(dock, "container-ran"), lastLine(dock))
 	// A port Docker publishes without an address is this machine's (etc/docker/daemon.json).
 	published, err := g.run(`c=$(`+asLive+`docker run -d --rm -p 8766:8080 cgr.dev/chainguard/wolfi-base sleep 30) && `+asLive+`docker port "$c"; `+asLive+`docker rm -f "$c" >/dev/null 2>&1`, "")
@@ -1244,7 +1242,7 @@ func (r *report) suspend(v *qemu.VM, g *guest) {
 	}
 	// What the machine said from the suspend on: what a resume broke is read here.
 	resumed, _ := g.run(`journalctl -b -q --no-pager -o short-monotonic -p warning --since "-5min"`, "")
-	_ = os.WriteFile(filepath.Join(r.dir, "resume.txt"), []byte(resumed), 0o644)
+	r.save("resume.txt", resumed)
 	slept := err == nil && strings.TrimSpace(after) != strings.TrimSpace(before)
 	if !slept {
 		// What logind and the kernel said, for the failure to carry its own reason.

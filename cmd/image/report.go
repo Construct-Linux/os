@@ -80,6 +80,19 @@ func (r *report) skip(name, why string) {
 	fmt.Printf("SKIP %-36s %s\n", name, why)
 }
 
+// save writes data into the report as name, a path under its directory; one it cannot write is a
+// failure of its own, as a shot is, since the report names the file for a person to read.
+func (r *report) save(name, data string) {
+	path := filepath.Join(r.dir, name)
+	err := os.MkdirAll(filepath.Dir(path), 0o755)
+	if err == nil {
+		err = os.WriteFile(path, []byte(data), 0o644)
+	}
+	if err != nil {
+		r.add("file "+name, false, err.Error())
+	}
+}
+
 // guestFile copies the guest's file at path into the report as name; one it cannot copy is a
 // failure, as a shot is.
 func (r *report) guestFile(path, name string, g *guest) {
@@ -87,12 +100,11 @@ func (r *report) guestFile(path, name string, g *guest) {
 	if err == nil {
 		var b []byte
 		if b, err = base64.StdEncoding.DecodeString(strings.TrimSpace(out)); err == nil {
-			err = os.WriteFile(filepath.Join(r.dir, name), b, 0o644)
+			r.save(name, string(b))
+			return
 		}
 	}
-	if err != nil {
-		r.add("file "+name, false, err.Error())
-	}
+	r.add("file "+name, false, err.Error())
 }
 
 // shot saves the screen as name.png; one it cannot take is a failure of its own, since the report
@@ -154,12 +166,12 @@ func (r *report) system(g *guest) {
 		// A crashed shell's JavaScript stack - which extension's code called into C last - is
 		// logged as it dies, below error priority; the native stack alone stops at GJS.
 		js, _ := g.run(`journalctl -b --no-pager -o cat _COMM=gnome-shell | grep -A80 'Stack trace for context' || true`, "")
-		_ = os.WriteFile(filepath.Join(r.dir, "coredumps.txt"), []byte(js+"\n"+info), 0o644)
+		r.save("coredumps.txt", js+"\n"+info)
 		// The whole journal: a core's error is logged once it is written, so journal-context.txt's
 		// seconds before it can miss the crash - Code's was 73 s earlier (issue #135) - and the
 		// release builder's machine is gone after the run.
 		if all, err := whole(); err == nil {
-			_ = os.WriteFile(filepath.Join(r.dir, "journal.txt"), []byte(all), 0o644)
+			r.save("journal.txt", all)
 		}
 	}
 	errs, errsErr := g.run(`journalctl -b -p err -q --no-pager -o short-monotonic`, "")
@@ -168,7 +180,7 @@ func (r *report) system(g *guest) {
 	// disables and enables every extension), a cursor the theme lacks, and St's CSS warnings - a
 	// property the theme writes that the shell ignores ("at line L, col C" of its stylesheet).
 	shell, shellErr := g.run(`journalctl -b --no-pager -o cat _COMM=gnome-shell | grep -E 'JS ERROR|already disposed|Could not load cursor|at line [0-9]+, col [0-9]+' || true`, "")
-	_ = os.WriteFile(filepath.Join(r.dir, "shell-log.txt"), []byte(shell), 0o644)
+	r.save("shell-log.txt", shell)
 	lines := 0
 	if s := strings.TrimSpace(shell); s != "" {
 		lines = strings.Count(s, "\n") + 1
@@ -176,11 +188,9 @@ func (r *report) system(g *guest) {
 	r.add("shell log", shellErr == nil && lines == 0, fmt.Sprintf("%d lines in shell-log.txt: %s", lines, oneLine(firstLine(shell)))+errText(shellErr))
 	r.add("system units", failedErr == nil && strings.TrimSpace(failed) == "", "failed: "+oneLine(failed)+errText(failedErr))
 	// Each failed unit's own log, while the machine that has it is still up.
-	units := filepath.Join(r.dir, "units")
 	for _, u := range strings.Fields(failed) {
 		log, _ := g.run("journalctl -b --no-pager -n 60 -u "+u, "")
-		_ = os.MkdirAll(units, 0o755)
-		_ = os.WriteFile(filepath.Join(units, u+".log"), []byte(log), 0o644)
+		r.save(filepath.Join("units", u+".log"), log)
 	}
 	if r.user != nil {
 		userFailed, err := g.run(`set -o pipefail; systemctl --user -M `+r.user.Name+`@ --failed --no-legend --plain | awk '{print $1}'`, "")
@@ -194,13 +204,13 @@ func (r *report) system(g *guest) {
 	errs = withoutBenchOOM(errs, r.benchWindow)
 	errs = withoutCastFormats(errs, r.castWindow)
 	errs = withoutFrozenLogins(errs, r.sleepWindow)
-	_ = os.WriteFile(filepath.Join(r.dir, "journal-errors.txt"), []byte(errs), 0o644)
+	r.save("journal-errors.txt", errs)
 	// What every error came after and with: an error line alone - a read cut short by a process
 	// killed, say - does not name what was killed, and a failure only the release builder's
 	// timing shows cannot be booted again to look.
 	if strings.TrimSpace(errs) != "" {
 		if all, err := whole(); err == nil {
-			_ = os.WriteFile(filepath.Join(r.dir, "journal-context.txt"), []byte(aroundErrors(all, errs, 5, 2)), 0o644)
+			r.save("journal-context.txt", aroundErrors(all, errs, 5, 2))
 		}
 	}
 	// An error in the journal is a fault of the image's, whoever logged it: none is expected. -q, or
@@ -214,22 +224,22 @@ func (r *report) system(g *guest) {
 	// desktop and the slowest units in boot.txt. Not a gate - a VM's numbers are not a machine's -
 	// but a baseline to compare builds by.
 	boot, bootErr := g.run(`systemd-analyze time; echo; systemd-analyze critical-chain graphical.target; echo; systemd-analyze blame | head -30`, "")
-	_ = os.WriteFile(filepath.Join(r.dir, "boot.txt"), []byte(boot), 0o644)
 	// The initrd's own timeline, which systemd-analyze's chain does not show: on a stick's first
 	// boot it makes /var, and where that time goes is in its journal.
 	initrd, _ := g.run(`journalctl -b -o short-monotonic --no-pager | sed '/Switching root/q'`, "")
-	_ = os.WriteFile(filepath.Join(r.dir, "initrd.txt"), []byte(initrd), 0o644)
+	r.save("initrd.txt", initrd)
 	// The session's own chain, which the system's stops short of: what the user manager started
 	// for the person, and how long each took.
 	if r.user != nil {
 		session, _ := g.run(asUser(r.user.Name, r.user.UID)+`sh -c 'systemd-analyze --user time; echo; systemd-analyze --user critical-chain graphical-session.target; echo; systemd-analyze --user blame | head -20' 2>&1`, "")
-		_ = os.WriteFile(filepath.Join(r.dir, "boot.txt"), []byte(boot+"\n== the session ("+r.user.Name+") ==\n"+session), 0o644)
+		boot += "\n== the session (" + r.user.Name + ") ==\n" + session
 	}
+	r.save("boot.txt", boot)
 	r.add("boot time", bootErr == nil, oneLine(firstLine(boot))+errText(bootErr))
 	r.shellStartup(g)
 	// Plymouth's own log, when the disk was built to boot with plymouth.debug.
 	if ply, err := g.run("cat /var/log/plymouth-debug.log", ""); err == nil && ply != "" {
-		_ = os.WriteFile(filepath.Join(r.dir, "plymouth-debug.log"), []byte(ply), 0o644)
+		r.save("plymouth-debug.log", ply)
 	}
 
 }

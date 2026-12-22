@@ -166,7 +166,7 @@ func (r *report) console(g *guest) {
 // writes its archive, and the summary's sections are all there.
 func (r *report) diagnose(g *guest) {
 	out, err := g.run(`cd /tmp && construct diagnose -o /tmp --power-seconds 0 && tar tzf /tmp/construct-diagnose-*.tar.gz | sort; rm -f /tmp/construct-diagnose-*.tar.gz`, "")
-	_ = os.WriteFile(filepath.Join(r.dir, "diagnose.txt"), []byte(out), 0o644)
+	r.save("diagnose.txt", out)
 	ok := err == nil
 	for _, want := range []string{"PCI devices with no driver:", "Errors this boot, by unit:", "Batteries:", "/summary.txt", "/hardware/lspci.txt", "/boot/plot.svg"} {
 		ok = ok && strings.Contains(out, want)

@@ -2,8 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -65,7 +63,7 @@ func (r *report) memory(g *guest) {
 		r.skip("memory", "no samples: "+err.Error())
 		return
 	}
-	_ = os.WriteFile(filepath.Join(r.dir, "memory.txt"), []byte(samples), 0o644)
+	r.save("memory.txt", samples)
 	peak, n := memPeak(samples)
 	if n == 0 {
 		r.skip("memory", "no samples in "+memWatch)

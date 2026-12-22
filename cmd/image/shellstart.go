@@ -2,8 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -158,7 +156,7 @@ func (r *report) shellStartup(g *guest) {
 		r.skip("shell startup", "no session's shell started since boot")
 		return
 	}
-	_ = os.WriteFile(filepath.Join(r.dir, "shell-startup.txt"), []byte(s.text()), 0o644)
+	r.save("shell-startup.txt", s.text())
 	detail := fmt.Sprintf("%.2f s from the shell's unit to its startup complete, %.2f s to the last extension loaded", s.total(), s.populated()-s.unit)
 	if e, ok := s.slowest(); ok {
 		detail += fmt.Sprintf("; %d extensions in %.2f s, the slowest %s in %.0f ms", len(s.extensions), s.extensionsTotal(), e.uuid, e.seconds()*1000)

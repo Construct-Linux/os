@@ -1884,7 +1884,7 @@ func (l *lf) guestFiles() {
 		// From the live user's home: in root's, which live cannot read, ghostty exits 1 and says nothing.
 		`out=$(cd /var/home/live && `+user+`ghostty +validate-config 2>&1); rc=$?; echo "$out"; echo "rc=$rc"; ls -l /var/home/live/.config/ghostty; cat /var/home/live/.config/ghostty/config.ghostty`, "")
 	// All of it, for a failure that says nothing on the line (rc=1 with no diagnostic, once).
-	_ = os.WriteFile(filepath.Join(l.r.dir, "ghostty.txt"), []byte(ghostty), 0o644)
+	l.r.save("ghostty.txt", ghostty)
 	said, rest, _ := strings.Cut(ghostty, "rc=")
 	rc, _, _ := strings.Cut(rest, "\n")
 	l.check("ghostty", "themes and seed", err == nil && strings.Contains(said, "themes\nseed\n") && rc == "0",

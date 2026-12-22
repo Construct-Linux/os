@@ -2,8 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -36,7 +34,7 @@ func (r *report) idle(g *guest) {
 		r.add("session at rest", false, err.Error())
 		return
 	}
-	_ = os.WriteFile(filepath.Join(r.dir, "idle.txt"), []byte(strings.TrimLeft(out, "\n")), 0o644)
+	r.save("idle.txt", strings.TrimLeft(out, "\n"))
 	shell := firstLine(out)
 	detail := fmt.Sprintf("the shell over %d s: %s", idleWindow, oneLine(shell))
 	// Whatever else is busy on a desktop nobody is using, named in the report rather than in a
