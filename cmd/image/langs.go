@@ -95,12 +95,15 @@ func hasCommand(files []string) bool {
 	return false
 }
 
+// apkDB is where apko writes a root's apk database, in the root and in the initrd.
+const apkDB = "usr/lib/apk/db/installed"
+
 // installedDB is the root's apk database: its packages and the files each installed.
 func installedDB(rootTar string) ([]apkPackage, error) {
 	var db []apkPackage
 	found := false
 	err := tarLayer{file: rootTar}.walk(func(h *tar.Header, r io.Reader) error {
-		if h.Name != "usr/lib/apk/db/installed" && h.Name != "lib/apk/db/installed" {
+		if h.Name != apkDB {
 			return nil
 		}
 		found = true
@@ -109,7 +112,7 @@ func installedDB(rootTar string) ([]apkPackage, error) {
 		return err
 	})
 	if err == nil && !found {
-		err = fmt.Errorf("%s has no lib/apk/db/installed", rootTar)
+		err = fmt.Errorf("%s has no %s", rootTar, apkDB)
 	}
 	return db, err
 }

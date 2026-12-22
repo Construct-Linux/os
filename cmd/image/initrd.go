@@ -17,8 +17,7 @@ import (
 var initrdTar = filepath.Join(out, "initrd.tar")
 
 // initrdTrim is what the initrd carries from its packages and never reads: documentation,
-// translations, headers and static libraries, hwdb's sources (udev in the initrd needs no
-// hardware database), the shell completions, tpm2-tss's FAPI library, which systemd does not
+// translations, hwdb's sources (udev in the initrd needs no hardware database), the shell completions, tpm2-tss's FAPI library, which systemd does not
 // load (it loads ESYS, RC and MU) and which alone links libcurl, every face of Adwaita but the
 // one Plymouth writes in, and the keyboard layouts' descriptions for settings screens, which
 // xkbcommon does not read, and libfido2's udev rule, which hands security keys to a plugdev group
@@ -31,19 +30,19 @@ var initrdTar = filepath.Join(out, "initrd.tar")
 // (69-dm-lvm runs lvm on every new disk). Not its package: device-mapper depends on lvm2, which
 // brings device-mapper's own udev rules (device-mapper-udev) that make /dev/mapper/root, and
 // without them the initrd never found the root.
-// Globs are filepath.Match's.
+// Globs are filepath.Match's, and each matches something in the initrd: the build fails on one
+// that matches nothing, which a package's change left behind.
 var initrdTrim = []string{
-	"usr/share/doc", "usr/share/man", "usr/share/info", "usr/share/locale", "usr/share/i18n",
-	"usr/share/bash-completion", "usr/share/zsh", "usr/share/fish", "usr/share/gtk-doc",
-	"usr/include", "usr/lib/pkgconfig", "usr/share/pkgconfig", "usr/lib/udev/hwdb.d",
+	"usr/share/doc", "usr/share/info", "usr/share/locale",
+	"usr/share/bash-completion", "usr/share/zsh", "usr/share/fish", "usr/lib/udev/hwdb.d",
 	"var/lib/db/sbom", "usr/lib/libtss2-fapi.so*",
 	"usr/share/fonts/Adwaita/AdwaitaMono-*", "usr/share/fonts/Adwaita/AdwaitaSans-Italic.ttf",
 	"usr/share/xkeyboard-config-2/rules/*.xml", "usr/share/xkeyboard-config-2/rules/*.lst",
 	"usr/lib/udev/rules.d/70-u2f.rules",
 	"usr/lib/security", "usr/lib/libnss_systemd.so*", "usr/lib/libnss_myhostname.so*", "usr/lib/libnss_resolve.so*",
-	"usr/lib/systemd/systemd-networkd*", "usr/lib/systemd/systemd-resolved", "usr/lib/systemd/systemd-timesyncd",
+	"usr/lib/systemd/systemd-networkd*", "usr/lib/systemd/systemd-resolved",
 	"usr/lib/systemd/system/systemd-networkd*", "usr/lib/systemd/system/systemd-resolved*",
-	"usr/lib/systemd/system/systemd-timesyncd*", "usr/lib/systemd/network", "usr/bin/networkctl", "usr/bin/resolvectl",
+	"usr/lib/systemd/network", "usr/bin/networkctl", "usr/bin/resolvectl",
 	"usr/bin/lv*", "usr/bin/pv*", "usr/bin/vg*", "usr/bin/blkdeactivate", "usr/bin/fsadm", "usr/libexec/lvresize_fs_helper",
 	"usr/lib/liblvm2cmd.so*", "usr/lib/libdevmapper-event-lvm2*", "usr/lib/device-mapper", "etc/lvm",
 	"usr/lib/udev/rules.d/11-dm-lvm.rules", "usr/lib/udev/rules.d/69-dm-lvm.rules",
@@ -51,21 +50,26 @@ var initrdTrim = []string{
 }
 
 // initrdDrop are packages the initrd's own pull in and it never runs: tpm2-tss's FAPI library
-// brings libcurl, which brings Kerberos twice (krb5 and Heimdal, through OpenLDAP and SASL) and
-// a second OpenSSL; systemd brings curl and quota-tools for units an initrd does not start.
-// OpenSSL 3 is linked by nothing left (everything is on 4). Their files go, by the initrd's apk
-// database; checkELF then proves nothing left links them.
+// brings libcurl, which brings Kerberos twice (krb5 and Heimdal, through OpenLDAP and SASL);
+// systemd brings curl and quota-tools for units an initrd does not start. Their files go, by the
+// initrd's apk database; checkELF then proves nothing left links them. Each is installed: the
+// build fails on one that is not.
 var initrdDrop = []string{
 	"curl", "libcurl-openssl4", "libpsl", "krb5-libs", "krb5-conf", "heimdal-libs",
-	"cyrus-sasl-heimdal-libs", "libldap-2.7", "quota-tools", "libcrypto3", "libssl3",
+	"cyrus-sasl-heimdal-libs", "libldap-2.7", "quota-tools",
 }
 
-// removeGlobs removes what each of globs matches under stage.
+// removeGlobs removes what each of globs matches under stage, and fails on a glob that matches
+// nothing.
 func removeGlobs(stage string, globs []string) error {
+	var stale []string
 	for _, p := range globs {
 		matches, err := filepath.Glob(filepath.Join(stage, p))
 		if err != nil {
 			return err
+		}
+		if len(matches) == 0 {
+			stale = append(stale, p)
 		}
 		for _, m := range matches {
 			if err := os.RemoveAll(m); err != nil {
@@ -73,12 +77,16 @@ func removeGlobs(stage string, globs []string) error {
 			}
 		}
 	}
+	if len(stale) > 0 {
+		return fmt.Errorf("initrdTrim (cmd/image/initrd.go) names what the initrd does not have; take it out:\n  %s", strings.Join(stale, "\n  "))
+	}
 	return nil
 }
 
-// dropPackages removes the files the apk database under stage lists for each of names.
+// dropPackages removes the files the apk database under stage lists for each of names, and fails
+// on a name it does not list.
 func dropPackages(stage string, names []string) error {
-	f, err := os.Open(filepath.Join(stage, "usr/lib/apk/db/installed"))
+	f, err := os.Open(filepath.Join(stage, apkDB))
 	if err != nil {
 		return err
 	}
@@ -87,15 +95,20 @@ func dropPackages(stage string, names []string) error {
 	if err != nil {
 		return err
 	}
+	stale := slices.Clone(names)
 	for _, p := range db {
 		if !slices.Contains(names, p.Name) {
 			continue
 		}
+		stale = slices.DeleteFunc(stale, func(n string) bool { return n == p.Name })
 		for _, file := range p.Files {
 			if err := os.Remove(filepath.Join(stage, file)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
 		}
+	}
+	if len(stale) > 0 {
+		return fmt.Errorf("initrdDrop (cmd/image/initrd.go) names what the initrd does not install; take it out:\n  %s", strings.Join(stale, "\n  "))
 	}
 	return nil
 }

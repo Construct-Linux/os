@@ -179,5 +179,5 @@ func packagesList(args []string) error {
 	if *to == "" {
 		return errors.New("packages-list: -o is required")
 	}
-	return writePackages(filepath.Join(root, "usr/lib/apk/db/installed"), *to)
+	return writePackages(filepath.Join(root, apkDB), *to)
 }

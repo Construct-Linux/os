@@ -206,7 +206,7 @@ func (r *report) typeMatrix(v *qemu.VM, g *guest, l *lf) {
 			_, _ = g.run(asLive+`gsettings set org.gnome.desktop.interface `+k+` "`+saved[k]+`"`, "")
 		}
 	}()
-	pkgs, _ := g.run(`awk '/^P:/{p=substr($0,3)} /^V:/{v=substr($0,3); if (p ~ /^(gtk-4|libadwaita|pango|cairo|freetype|harfbuzz|fontconfig|gjs|mutter|gnome-shell|adwaita-fonts-sans|adwaita-fonts-mono)$/) printf "%s %s; ", p, v}' /usr/lib/apk/db/installed`, "")
+	pkgs, _ := g.run(`awk '/^P:/{p=substr($0,3)} /^V:/{v=substr($0,3); if (p ~ /^(gtk-4|libadwaita|pango|cairo|freetype|harfbuzz|fontconfig|gjs|mutter|gnome-shell|adwaita-fonts-sans|adwaita-fonts-mono)$/) printf "%s %s; ", p, v}' /`+apkDB, "")
 	_, _ = g.eval(`Main.overview.hide(); Main.panel.statusArea.dateMenu.menu.close(); Main.panel.statusArea.quickSettings.menu.close(); true`)
 
 	rep := typeReport{Scale: l.k, Packages: strings.TrimSpace(pkgs), Settings: typeSettings, Seen: map[string]any{}}
