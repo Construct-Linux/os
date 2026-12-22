@@ -483,19 +483,11 @@ func bakedRoot(stage, root string, layers []layer, version, updates string) (str
 // makes, the hardware database, the units the presets enable; and fstab and os-release.
 func bake(root, version string) error {
 	// What a person or a program writes outside /var on a writable root lives in /var here, as on
-	// Fedora's image-based desktops: the read-only root links there (image/rootfs's tmpfiles.d makes
-	// the targets). Laid first: systemd-tmpfiles below would make /root/.ssh in a /root still a
-	// directory. /usr/local stays the image's: Wolfi's gcc puts cc and c++ in its bin.
-	for link, target := range map[string]string{
-		"home": "var/home", "opt": "var/opt", "srv": "var/srv", "mnt": "var/mnt", "root": "var/roothome",
-	} {
-		p := filepath.Join(root, link)
-		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("%s holds what the packages put there: %w", p, err)
-		}
-		if err := os.Symlink(target, p); err != nil {
-			return err
-		}
+	// Fedora's image-based desktops: the read-only root links there. Laid first, so that what the
+	// triggers below write in root's home goes to /var too. /usr/local stays the image's: Wolfi's
+	// gcc puts cc and c++ in its bin.
+	if err := varLinks(root); err != nil {
+		return err
 	}
 	if err := fontDirTimes(root, version); err != nil {
 		return err
@@ -611,6 +603,28 @@ HOME_URL="https://github.com/Construct-Linux/os"
 		_ = os.MkdirAll(filepath.Join(root, d), 0o755)
 	}
 	return os.Chmod(filepath.Join(root, "tmp"), os.ModeSticky|0o777)
+}
+
+// varTmpfiles is the image's tmpfiles.d file whose L lines are the root's links into /var, beside
+// the d lines that make what they link to.
+const varTmpfiles = "construct.conf"
+
+// varLinks lays the links varTmpfiles names in root with systemd-tmpfiles, which takes the file by
+// name from root's own directories, in place of the empty directories the packages made there: one
+// a package put files in fails the build, as the link would hide them.
+func varLinks(root string) error {
+	var links []string
+	eachLine(filepath.Join(root, "usr/lib/tmpfiles.d", varTmpfiles), func(line string) {
+		if f := strings.Fields(line); len(f) >= 2 && f[0] == "L" {
+			links = append(links, f[1])
+		}
+	})
+	for _, l := range links {
+		if err := os.Remove(filepath.Join(root, l)); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("%s holds what the packages put there: %w", l, err)
+		}
+	}
+	return run("systemd-tmpfiles", "--root="+root, "--create", "--exclude-prefix=/var", varTmpfiles)
 }
 
 // varSkeleton records the directories and links the packages put in /var, with their owners and

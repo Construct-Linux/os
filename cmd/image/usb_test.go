@@ -35,3 +35,52 @@ func TestOutputSaysWhy(t *testing.T) {
 		t.Errorf("a failure's error = %v, want what it said", err)
 	}
 }
+
+// /home, /opt, /srv, /mnt and /root link into /var, as image/rootfs's construct.conf says: bake
+// lays its L lines over the empty directories the packages made, and each link's directory is one
+// a tmpfiles.d line of the image makes at every boot. A directory a package put files in is
+// refused, as the link would hide them.
+func TestTheRootLinksIntoVar(t *testing.T) {
+	if _, err := exec.LookPath("systemd-tmpfiles"); err != nil {
+		t.Skip("no systemd-tmpfiles here")
+	}
+	conf, err := os.ReadFile("../../image/rootfs/usr/lib/tmpfiles.d/" + varTmpfiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := tree(t, map[string]string{"usr/lib/tmpfiles.d/" + varTmpfiles: string(conf)})
+	for _, d := range []string{"home", "root", "mnt", "srv"} {
+		if err := os.Mkdir(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := varLinks(root); err != nil {
+		t.Fatal(err)
+	}
+	made, err := tmpfilesPaths("../../image/rootfs/usr/lib/tmpfiles.d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	etc, err := tmpfilesPaths("../../image/rootfs/etc/tmpfiles.d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{
+		"home": "var/home", "opt": "var/opt", "srv": "var/srv", "mnt": "var/mnt", "root": "var/roothome",
+	} {
+		if got, err := os.Readlink(filepath.Join(root, link)); err != nil || got != target {
+			t.Errorf("/%s links to %q (%v), want %s", link, got, err, target)
+		}
+		if !made["/"+target] && !etc["/"+target] {
+			t.Errorf("no tmpfiles.d line of the image makes /%s, which /%s links to", target, link)
+		}
+	}
+
+	full := tree(t, map[string]string{"usr/lib/tmpfiles.d/" + varTmpfiles: string(conf), "opt/vendor/tool": "x"})
+	if err := varLinks(full); err == nil || !strings.Contains(err.Error(), "/opt holds what the packages put there") {
+		t.Errorf("a package's /opt: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(full, "opt/vendor/tool")); err != nil {
+		t.Errorf("the package's file in /opt: %v", err)
+	}
+}
