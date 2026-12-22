@@ -255,25 +255,10 @@ func writeNotes(w io.Writer, in notesInput) {
 	if in.Grype != nil {
 		fmt.Fprintln(w, "## Security")
 		fmt.Fprintln(w)
-		v := in.Grype.Verdicts()
-		fixed := bySeverity(v.Fixed)
 		fmt.Fprintln(w, "Grype over the release's root, on the day it was built:")
 		fmt.Fprintln(w)
-		writeCounts(w, v)
+		writeCounts(w, in.Grype.Verdicts())
 		fmt.Fprintln(w)
-		var urgent []grype.Match
-		for _, s := range []string{"Critical", "High"} {
-			urgent = append(urgent, fixed[s]...)
-		}
-		if len(urgent) > 0 {
-			fmt.Fprintln(w, "| vulnerability | severity | package | installed | fixed in |")
-			fmt.Fprintln(w, "|---|---|---|---|---|")
-			for _, m := range urgent {
-				fmt.Fprintf(w, "| %s | %s | %s | %s | %s |\n", m.Vulnerability.ID, m.Vulnerability.Severity,
-					m.Artifact.Name, m.Artifact.Version, strings.Join(m.Vulnerability.Fix.Versions, ", "))
-			}
-			fmt.Fprintln(w)
-		}
 		fmt.Fprintln(w, "The whole report is `grype.md`; Grype's own, `grype.json`; the packages, `sbom.spdx.json`.")
 		fmt.Fprintln(w)
 	}

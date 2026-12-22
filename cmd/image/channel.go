@@ -47,6 +47,9 @@ func stickVersion(name string) (string, bool) {
 type indexKind struct {
 	fileVersion func(name string) (string, bool)
 	release     func(files map[string]string) error
+	// owns is whether the index is the only one that names its files, so that those it no longer
+	// names can go (dropped): dl's sticks; a channel's releases are in the other channels' too.
+	owns bool
 }
 
 var (
@@ -55,10 +58,10 @@ var (
 	channelKind = indexKind{update.FileVersion, func(files map[string]string) error {
 		_, err := update.Find(files)
 		return err
-	}}
+	}, false}
 	// dl's are sticks, one a version: a stick's name is its version's alone, and update.ParseSums
 	// refuses a name twice.
-	dlKind     = indexKind{stickVersion, func(map[string]string) error { return nil }}
+	dlKind     = indexKind{stickVersion, func(map[string]string) error { return nil }, true}
 	indexKinds = map[string]indexKind{"channel": channelKind, "dl": dlKind}
 )
 
@@ -245,6 +248,9 @@ func channelIndex(args []string) error {
 	}
 	if err := os.WriteFile(filepath.Join(*to, "SHA256SUMS"), []byte(idx.String()), 0o644); err != nil {
 		return err
+	}
+	if !kind.owns {
+		return nil
 	}
 	var b strings.Builder
 	for _, f := range dropped {

@@ -73,7 +73,7 @@ func TestWriteNotes(t *testing.T) {
 	writeNotes(&b, in)
 	s := b.String()
 	for _, want := range []string{"# CONSTRUCT 20261004.1", "kernel 7.2.8-r0", "The first release", "**gdm**",
-		"| CVE-2026-1 | High | openssl | 3.5.0-r0 | 3.5.1-r0 |", "450 of 454", "suspend and resume",
+		"| High | 1 | 0 | 0 |", "450 of 454", "suspend and resume",
 		"https://dl.example/construct_20261004.1.raw.xz", "gpg --verify SHA256SUMS.gpg"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %q in:\n%s", want, s)
