@@ -1,13 +1,17 @@
 package main
 
 import (
+	"encoding/json"
 	"image"
 	"image/color"
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/Construct-Linux/os/internal/pixels"
 )
@@ -139,5 +143,120 @@ func TestMeasureSpecimen(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "crops", "default", "dark-sans-400-9.png")); err != nil {
 		t.Error(err)
+	}
+}
+
+// typeGuest is a guest the type matrix runs in: its interface keys as they were last set, GTK's
+// specimen as specimen says it ran under them, and every Eval in the shell answered with a stage,
+// a window and a date menu at once. The specimen's settings are what GTK makes of the keys
+// (expectedGtk) unless specimen says otherwise.
+func typeGuest(t *testing.T, specimen func(keys map[string]string) string) {
+	t.Helper()
+	var mu sync.Mutex
+	keys := map[string]string{"font-rendering": "automatic", "font-hinting": "slight", "font-antialiasing": "grayscale", "font-rgba-order": "rgb"}
+	set := regexp.MustCompile(`gsettings set org\.gnome\.desktop\.interface (\S+) ['"]'?([^'"]*)'?['"]`)
+	get := regexp.MustCompile(`gsettings get org\.gnome\.desktop\.interface (\S+)$`)
+	inner, err := json.Marshal(`{"X":0,"Y":0,"W":640,"H":400,"scheme":"dark","actors":[],"clock":null,"labels":[],"days":[]}`)
+	must(t, err)
+	eval := "(true, '" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(string(inner)) + "')\n"
+	newFakeVM(t, func(script string) (string, int) {
+		mu.Lock()
+		defer mu.Unlock()
+		if m := set.FindStringSubmatch(script); m != nil {
+			keys[m[1]] = m[2]
+		}
+		switch m := get.FindStringSubmatch(script); {
+		case m != nil:
+			return "'" + keys[m[1]] + "'\n", 0
+		case strings.Contains(script, "org.gnome.Shell.Eval"):
+			return eval, 0
+		case strings.Contains(script, apkDB):
+			return "gtk-4 4.24.0-r0; ", 0
+		case strings.Contains(script, "cat "+typeDir+"/specimen.json"):
+			return specimen(keys), 0
+		}
+		return "", 0
+	})
+}
+
+// specimenSaid is specimen.json as GTK's specimen writes it, under keys: seen, unless set, is
+// what GTK makes of them, and lines are its lines, none when false.
+func specimenSaid(keys map[string]string, seen *gtkSeen, lines bool) string {
+	run := specimenRun{Fullscreen: true, Fonts: map[string]string{"sans-serif": "Adwaita Sans"}}
+	run.Settings = expectedGtk(keys["font-rendering"], keys["font-hinting"], keys["font-antialiasing"], keys["font-rgba-order"], false)
+	if seen != nil {
+		run.Settings = *seen
+	}
+	if lines {
+		for i, kind := range []string{"stems", "align", "word"} {
+			run.Items = append(run.Items, specimenItem{Theme: "dark", FG: "#E6EDF2", BG: "#0B1116", Family: "Adwaita Sans", Weight: 400, Size: 11,
+				Kind: kind, X: 10, Y: float64(10 + 30*i), W: 120, H: 20})
+		}
+	}
+	b, _ := json.Marshal(run)
+	return string(b)
+}
+
+// The matrix takes the specimen under each setting and passes a setting only when GTK saw what it
+// was told and its lines were measured; the image's own rendering is the type-specimen view, a
+// setting GTK's source says draws as another is compared with it, and type.json and type.html say
+// it all. With no line measured under any setting the matrix fails.
+func TestTypeMatrix(t *testing.T) {
+	settings := typeSettings
+	t.Cleanup(func() { typeSettings = settings })
+	typeSettings = []typeSetting{
+		{Name: "default"},
+		{Name: "unheard", Rendering: "manual", Hinting: "full", Antialias: "grayscale"},
+		{Name: "unmeasured", Rendering: "manual", Hinting: "none", Antialias: "grayscale"},
+		{Name: "like-default", Rendering: "automatic", Hinting: "full", Antialias: "rgba", Same: "default"},
+		{Name: "unread", Rendering: "manual", Hinting: "slight", Antialias: "grayscale", Same: "default"},
+	}
+	typeGuest(t, func(keys map[string]string) string {
+		switch keys["font-hinting"] + " " + keys["font-rendering"] {
+		case "full manual":
+			return specimenSaid(keys, &gtkSeen{FontRendering: "automatic"}, true)
+		case "none manual":
+			return specimenSaid(keys, nil, false)
+		case "slight manual":
+			return "{"
+		}
+		return specimenSaid(keys, nil, true)
+	})
+	v := lfScreen(t, func() image.Image { return solid(640, 400, tInk) })
+	l := testLF(t, 1)
+	r := l.r
+	synctest.Test(t, func(t *testing.T) { r.typeMatrix(v, &guest{cid: 3}, l) })
+	for name, ok := range map[string]bool{"type: default": true, "type: unheard": false, "type: unmeasured": false, "type: like-default": true, "type: unread": false, "type: matrix": true} {
+		if res := resultNamed(t, r, name); res.ok != ok {
+			t.Errorf("%s: %+v, want ok %v", name, res, ok)
+		}
+	}
+	for _, res := range r.results {
+		if strings.HasPrefix(res.name, "type: shell") && !res.ok {
+			t.Errorf("%s: %+v", res.name, res)
+		}
+	}
+	for _, f := range []string{"type-specimen.png", "type-specimen.json", "type/unheard.png", "type/like-default.png", "type.html"} {
+		if _, err := os.Stat(filepath.Join(r.dir, f)); err != nil {
+			t.Errorf("no %s: %v", f, err)
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(r.dir, "type.json"))
+	must(t, err)
+	var rep typeReport
+	must(t, json.Unmarshal(b, &rep))
+	if len(rep.Same) != 1 || rep.Same[0].Setting != "like-default" || rep.Same[0].Same != "default" || rep.Same[0].Differ != 0 {
+		t.Errorf("type.json compares %+v, want like-default with default, alike", rep.Same)
+	}
+	if len(rep.Rows) != 3 || rep.Packages != "gtk-4 4.24.0-r0;" || rep.Screen != "640x400" {
+		t.Errorf("type.json: %d rows, packages %q, screen %q; want the 3 rows of default, unheard and like-default on 640x400", len(rep.Rows), rep.Packages, rep.Screen)
+	}
+
+	typeSettings = []typeSetting{{Name: "default"}}
+	typeGuest(t, func(keys map[string]string) string { return specimenSaid(keys, nil, false) })
+	l = testLF(t, 1)
+	synctest.Test(t, func(t *testing.T) { l.r.typeMatrix(v, &guest{cid: 3}, l) })
+	if res := resultNamed(t, l.r, "type: matrix"); res.ok {
+		t.Errorf("no line measured passed: %+v", res)
 	}
 }
