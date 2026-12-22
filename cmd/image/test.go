@@ -503,6 +503,13 @@ func (r *report) systemChecks(g *guest) {
 	// Firmware and the system's own updates, which GNOME Software reaches over the bus.
 	bus, err := g.run(`busctl --system list --activatable --no-legend | awk '{print $1}' | grep -xE 'org.freedesktop.fwupd|org.freedesktop.sysupdate1' | sort | tr '\n' ' '`, "")
 	r.add("updates services", err == nil && strings.TrimSpace(bus) == "org.freedesktop.fwupd org.freedesktop.sysupdate1", oneLine(bus)+errText(err))
+	// What polkitd answers the session's shell, with the details systemd-sysupdated gives it: the
+	// host target, the followed channel, updates with no password, another target asks for an
+	// administrator. pkcheck exits 0 for yes and 2 for a password.
+	pk, err := g.run(`p=$(pgrep -u live -o -x gnome-shell) && for t in host/host component/stable component/testing; do `+
+		`pkcheck --action-id org.freedesktop.sysupdate1.update --process $p --detail class ${t%/*} --detail name ${t#*/} >/dev/null 2>&1; echo $t=$?; done`, "")
+	r.add("only the followed channel updates without a password", err == nil &&
+		strings.Join(strings.Fields(pk), " ") == "host/host=0 component/stable=2 component/testing=2", oneLine(pk)+errText(err))
 	// A laptop's sensors, which a VM has not: iio-sensor-proxy starts when udev finds one.
 	laptop, err := g.run(`grep -l iio-sensor-proxy.service /usr/lib/udev/rules.d/*.rules`, "")
 	r.add("laptop services", err == nil && strings.Contains(laptop, "80-iio-sensor-proxy.rules"), oneLine(laptop)+errText(err))

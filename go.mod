@@ -9,6 +9,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/kms v1.65.2
 	github.com/foxboron/go-uefi v0.0.0-20261004203234-c7f1f57bdc6e
 	github.com/openwall/yescrypt-go v1.0.0
+	github.com/robertkrimen/otto v0.5.1
 	github.com/ulikunitz/xz v0.5.18
 	go.uber.org/goleak v1.3.0
 	golang.org/x/crypto v0.62.0
@@ -34,4 +35,5 @@ require (
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/spf13/afero v1.9.3 // indirect
 	golang.org/x/text v0.45.0 // indirect
+	gopkg.in/sourcemap.v1 v1.0.5 // indirect
 )
