@@ -38,6 +38,8 @@ type fakeVM struct {
 	// does.
 	running net.Conn
 	conns   []net.Conn
+	// bin holds the fake programs, and cut when QEMU is to end as a power cut ends it.
+	bin string
 }
 
 // fakeCall is what a fake process asks the test.
@@ -69,13 +71,15 @@ func newFakeVM(t *testing.T, guest func(string) (string, int)) *fakeVM {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
+	fm.bin = bin
 	scripts := map[string]string{
 		"ssh": "#!/bin/sh\nFAKE_AS=ssh exec \"$FAKE_EXE\" -test.run='^TestFakeProcess$' -- \"$@\"\n",
 		// QEMU's process ends as it starts, and the machine runs on in the fake: qemu.VM waits for
 		// its process on a goroutine, which, in a system call for the machine's life, would hold a
 		// synctest bubble's clock still. What it is asked to print, it prints before it ends.
 		"qemu-system-x86_64": "#!/bin/sh\n[ \"$*\" = \"-device help\" ] && FAKE_AS=qemu exec \"$FAKE_EXE\" -test.run='^TestFakeProcess$' -- \"$@\"\n" +
-			"FAKE_AS=qemu \"$FAKE_EXE\" -test.run='^TestFakeProcess$' -- \"$@\" </dev/null >/dev/null 2>&1 &\n",
+			"FAKE_AS=qemu \"$FAKE_EXE\" -test.run='^TestFakeProcess$' -- \"$@\" </dev/null >/dev/null 2>&1 &\n" +
+			"[ -e \"${0%/*}/cut\" ] && exit 9\nexit 0\n",
 		// No harness image: QEMU is the host's, which is the fake above.
 		"docker": "#!/bin/sh\nexit 1\n",
 	}
@@ -149,6 +153,14 @@ func (fm *fakeVM) serve(c net.Conn) {
 		}
 		fm.mu.Unlock()
 		_ = json.NewEncoder(c).Encode(fakeReply{})
+	}
+}
+
+// cutPower has each QEMU started after it end otherwise than a guest's power-off ends one, status
+// 0, as a machine whose shutdown hung until its power was cut.
+func (fm *fakeVM) cutPower(t *testing.T) {
+	if err := os.WriteFile(filepath.Join(fm.bin, "cut"), nil, 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 

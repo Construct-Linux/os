@@ -128,6 +128,34 @@ func TestALifecycleFileItCannotWriteFails(t *testing.T) {
 	}
 }
 
+// A machine that does not power off when the person shuts it down fails the step it ends: its
+// shutdown hung until its power was cut, which the person sees, and which the next boot of its disk
+// would otherwise hide by replaying what it left.
+func TestAMachineThatDoesNotPowerOffFailsItsStep(t *testing.T) {
+	for _, cut := range []bool{false, true} {
+		t.Run(fmt.Sprint("cut=", cut), func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			dir := t.TempDir()
+			forgedSticks(t, dir)
+			sg := newStickGuest(t, pullRefusals,
+				[2]string{"os-release", lifeVersions["v1"] + "\n"},
+				[2]string{"ls /boot/EFI/Linux/", "construct_" + lifeVersions["v1"] + ".efi\n"})
+			if cut {
+				sg.fm.cutPower(t)
+			}
+			r := &report{dir: dir}
+			synctest.Test(t, func(t *testing.T) {
+				if _, err := r.refuseForged(fakeLifeRun(t, dir, lifeVersions)); err != nil {
+					t.Error(err)
+				}
+			})
+			if x, ok := checkOf(r, "v1 powers off with the forged sticks in"); !ok || x.ok == cut {
+				t.Errorf("%+v, in the report: %v", x, ok)
+			}
+		})
+	}
+}
+
 // v3 rolls back to v2 by rebooting: a machine still on v2 because it never rebooted after v3's
 // stick updated it has not rolled back.
 func TestRollbackNeedsTheReboot(t *testing.T) {
