@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,5 +99,60 @@ func TestCopiedHeader(t *testing.T) {
 	}
 	if got := string(copied(brandCopies["Bibata_Cursor"][0], pinned, []byte("{}"))); got != "{}" {
 		t.Errorf("json copy = %q", got)
+	}
+}
+
+// orchis is setup's world with a fork that copies brand's files: its checkout on gnome-51 and
+// its recipe, and with brand the recipe of brand at pinned.
+func orchis(t *testing.T, brand bool) world {
+	t.Helper()
+	w := setup(t)
+	dir := filepath.Join(w.forks, "Orchis-theme")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "init", "-q", "-b", "gnome-51")
+	write(t, dir, "README", "Orchis\n")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "base")
+	write(t, w.recipes, "orchis.yaml", "package:\n  name: orchis\n  version: \"1\"\n\npipeline:\n  - uses: git-checkout\n    with:\n"+
+		"      repository: https://github.com/Construct-Linux/Orchis-theme\n      branch: gnome-51\n      expected-commit: "+git(t, dir, "rev-parse", "HEAD")+"\n")
+	if brand {
+		write(t, w.recipes, "construct-brand.yaml", "package:\n  name: construct-brand\n  version: \"1\"\n\npipeline:\n  - uses: git-checkout\n    with:\n"+
+			"      repository: https://github.com/Construct-Linux/brand\n      branch: main\n      expected-commit: "+pinned+"\n")
+	}
+	return w
+}
+
+// fork brand writes the copies of a fork that holds them, from the brand the recipes pin: a fork
+// that holds none, or recipes that pin no brand, are errors. The context is cancelled so that
+// GitHub is not asked: what was to be fetched fails.
+func TestBrandCmd(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	w := orchis(t, false)
+	for name, want := range map[string]string{"nosuch": "no recipe in", "thefork": "thefork holds no copy of brand's files", "orchis": "Construct-Linux/construct-brand"} {
+		if err := brandCmd(ctx, w.checks(name), io.Discard); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("fork brand %s: %v, want %q", name, err, want)
+		}
+	}
+	w = orchis(t, true)
+	if err := brandCmd(ctx, w.checks("orchis"), io.Discard); err == nil || !strings.Contains(err.Error(), "context canceled") {
+		t.Errorf("fork brand orchis, brand not fetched: %v", err)
+	}
+}
+
+// check of a fork that copies brand's files stops when it cannot know brand's commit, or read
+// brand.ref.
+func TestCheckBrandUnreadable(t *testing.T) {
+	if err := checkCmd(t.Context(), orchis(t, false).checks("orchis"), io.Discard); err == nil || !strings.Contains(err.Error(), "Construct-Linux/construct-brand") {
+		t.Errorf("check with no brand recipe: %v", err)
+	}
+	w := orchis(t, true)
+	if err := os.Mkdir(filepath.Join(w.forks, "Orchis-theme", brandRef), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkCmd(t.Context(), w.checks("orchis"), io.Discard); err == nil || !strings.Contains(err.Error(), brandRef) {
+		t.Errorf("check with a brand.ref it cannot read: %v", err)
 	}
 }

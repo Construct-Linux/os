@@ -210,8 +210,71 @@ func TestCleanMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	recipe, _ := os.ReadFile(filepath.Join(w.recipes, "thefork.yaml"))
-	if !strings.Contains(string(recipe), "version: \"2\"\n  epoch: 0\n") {
-		t.Errorf("upstream's v2 not taken:\n%s", recipe)
+	if !strings.Contains(string(recipe), "version: \"2\"\n  epoch: 0\n") || !strings.Contains(out.String(), "(upstream's 2 from metadata.json)") {
+		t.Errorf("upstream's v2 not taken:\n%s\n%s", recipe, out.String())
+	}
+}
+
+// fork update syncs, checks and pins; a merge the check refuses is not pinned.
+func TestUpdate(t *testing.T) {
+	w := setup(t)
+	write(t, w.upstream, "c.txt", "c\n")
+	git(t, w.upstream, "add", "-A")
+	git(t, w.upstream, "commit", "-q", "-m", "c: add")
+	var out bytes.Buffer
+	if err := updateCmd(t.Context(), w.args("thefork"), &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	recipe, _ := os.ReadFile(filepath.Join(w.recipes, "thefork.yaml"))
+	if !strings.Contains(string(recipe), "expected-commit: "+git(t, w.fork, "rev-parse", "HEAD")) {
+		t.Errorf("the merge is not pinned:\n%s\n%s", recipe, out.String())
+	}
+
+	write(t, w.upstream, "broken.json", "{\n")
+	git(t, w.upstream, "add", "-A")
+	git(t, w.upstream, "commit", "-q", "-m", "broken: add")
+	out.Reset()
+	if err := updateCmd(t.Context(), w.args("thefork"), &out); err == nil || !strings.Contains(out.String(), "broken.json: not valid JSON") {
+		t.Errorf("update past a failed check: %v\n%s", err, out.String())
+	}
+	if after, _ := os.ReadFile(filepath.Join(w.recipes, "thefork.yaml")); !bytes.Equal(recipe, after) {
+		t.Errorf("a merge the check refused is pinned:\n%s", after)
+	}
+}
+
+// fork exits 2 with its usage when given no command, 1 with what failed, 0 with what it said.
+func TestRun(t *testing.T) {
+	w := setup(t)
+	for _, c := range []struct {
+		args         []string
+		code         int
+		stdout, said string
+	}{
+		{nil, 2, "", "usage:"},
+		{[]string{"nosuch"}, 1, "", `fork: unknown command "nosuch"`},
+		{[]string{"list", "-recipes", w.recipes}, 0, "thefork thefork gnome-51 " + git(t, w.fork, "rev-parse", "HEAD") + "\n", ""},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(t.Context(), c.args, &stdout, &stderr); code != c.code || stdout.String() != c.stdout || !strings.HasPrefix(stderr.String(), c.said) {
+			t.Errorf("fork %q: exit %d, stdout %q, stderr %q", c.args, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
+// fork clone asks GitHub of each fork the recipes build from, or of the one named first. The
+// context is cancelled so that GitHub is not asked: what was to be asked fails.
+func TestCloneAsksGitHub(t *testing.T) {
+	w := setup(t)
+	t.Chdir(filepath.Dir(w.recipes))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, args := range [][]string{nil, {"thefork", "-forks", w.forks}} {
+		if err := cloneCmd(ctx, args, io.Discard); err == nil || !strings.Contains(err.Error(), "thefork: ") || !strings.Contains(err.Error(), "context canceled") {
+			t.Errorf("fork clone %q: %v", args, err)
+		}
+	}
+	if err := cloneCmd(ctx, []string{"-nosuch"}, io.Discard); err == nil {
+		t.Error("an unknown flag was no error")
 	}
 }
 
@@ -438,5 +501,69 @@ func TestEachCommandTakesTheFlagsItsUsageNames(t *testing.T) {
 				t.Errorf("fork %s -%s: %s; its usage names it: %v", name, flag, said, flags[flag])
 			}
 		}
+	}
+}
+
+// check skips what is not the fork's to parse - what a package manager vendored or a build
+// made, an icon theme's links, tsconfig's JSON with comments - and applies the recipe's patches
+// from a -recipes given relative to where it runs.
+func TestCheckSkipsWhatIsNotItsToParse(t *testing.T) {
+	w := setup(t)
+	for _, d := range []string{"node_modules/x", "dist", "links"} {
+		if err := os.MkdirAll(filepath.Join(w.fork, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, w.fork, "node_modules/x/package.json", "not JSON")
+	write(t, w.fork, "dist/bundle.json", "not JSON")
+	write(t, w.fork, "tsconfig.json", "{\n  // comments\n}\n")
+	if err := os.Symlink("../nowhere.svg", filepath.Join(w.fork, "links", "a.svg")); err != nil {
+		t.Fatal(err)
+	}
+	git(t, w.fork, "add", "-A", "-f")
+	git(t, w.fork, "commit", "-q", "-m", "what check leaves alone")
+	write(t, w.recipes, "new.patch", "diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+new\n")
+	recipe, _ := os.ReadFile(filepath.Join(w.recipes, "thefork.yaml"))
+	write(t, w.recipes, "thefork.yaml", string(recipe)+"  - uses: patch\n    with:\n      patches: new.patch\n")
+	t.Chdir(filepath.Dir(w.recipes))
+	var out bytes.Buffer
+	if err := checkCmd(t.Context(), []string{"thefork", "-recipes", "recipes", "-forks", w.forks}, &out); err != nil {
+		t.Errorf("%v\n%s", err, out.String())
+	}
+}
+
+// check fails each file that does not parse, by the tool that parses it, and metadata that
+// declares more than GNOME Shell 51.
+func TestCheckFailsWhatDoesNotParse(t *testing.T) {
+	w := setup(t)
+	tools := t.TempDir()
+	for tool, said := range map[string]string{"node": "SyntaxError: js", "esbuild": "ERROR: ts", "glib-compile-schemas": "no such key"} {
+		write(t, tools, tool, "#!/bin/sh\necho '"+said+"' >&2\nexit 1\n")
+		if err := os.Chmod(filepath.Join(tools, tool), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.Mkdir(filepath.Join(w.fork, "schemas"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, w.fork, "bad.js", "export const x =;\n")
+	write(t, w.fork, "bad.ts", "export const x: =;\n")
+	write(t, w.fork, "bad.json", "{\n")
+	write(t, w.fork, "bad.ui", "<interface>\n")
+	write(t, w.fork, "schemas/org.example.gschema.xml", "<schemalist/>\n")
+	write(t, w.fork, "metadata.json", `{"shell-version": ["50", "51"]}`)
+	git(t, w.fork, "add", "-A")
+	git(t, w.fork, "commit", "-q", "-m", "what does not parse")
+	var out bytes.Buffer
+	err := checkCmd(t.Context(), w.checks("thefork"), &out)
+	for _, want := range []string{"FAIL: bad.js: does not parse:\nSyntaxError: js", "FAIL: bad.ts: does not parse:\nERROR: ts", "FAIL: bad.json: not valid JSON",
+		"FAIL: bad.ui: not well-formed XML", "FAIL: " + filepath.Join(w.fork, "schemas") + ": no such key", "FAIL: metadata.json: shell-version"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in:\n%s", want, out.String())
+		}
+	}
+	if err == nil {
+		t.Error("check passed")
 	}
 }

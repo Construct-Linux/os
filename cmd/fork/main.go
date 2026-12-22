@@ -77,37 +77,43 @@ func (w *where) flags(fl *flag.FlagSet, takes int) {
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
+	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run is the command args name, and the status fork exits with.
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, usage)
+		return 2
 	}
 	var err error
-	switch os.Args[1] {
+	switch args[0] {
 	case "sync":
-		err = syncCmd(ctx, os.Args[2:], os.Stdout)
+		err = syncCmd(ctx, args[1:], stdout)
 	case "check":
-		err = checkCmd(ctx, os.Args[2:], os.Stdout)
+		err = checkCmd(ctx, args[1:], stdout)
 	case "pin":
-		err = pinCmd(ctx, os.Args[2:], os.Stdout)
+		err = pinCmd(ctx, args[1:], stdout)
 	case "update":
-		err = updateCmd(ctx, os.Args[2:], os.Stdout)
+		err = updateCmd(ctx, args[1:], stdout)
 	case "clone":
-		err = cloneCmd(ctx, os.Args[2:], os.Stdout)
+		err = cloneCmd(ctx, args[1:], stdout)
 	case "merge":
-		err = mergeCmd(ctx, os.Args[2:], os.Stdout)
+		err = mergeCmd(ctx, args[1:], stdout)
 	case "propose":
-		err = proposeCmd(ctx, os.Args[2:], os.Stdout)
+		err = proposeCmd(ctx, args[1:], stdout)
 	case "list":
-		err = listCmd(os.Args[2:], os.Stdout)
+		err = listCmd(args[1:], stdout)
 	case "brand":
-		err = brandCmd(ctx, os.Args[2:], os.Stdout)
+		err = brandCmd(ctx, args[1:], stdout)
 	default:
-		err = fmt.Errorf("unknown command %q\n%s", os.Args[1], usage)
+		err = fmt.Errorf("unknown command %q\n%s", args[0], usage)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "fork:", err)
-		os.Exit(1)
+		fmt.Fprintln(stderr, "fork:", err)
+		return 1
 	}
+	return 0
 }
 
 // parse reads the flags and the one recipe argument, in either order.

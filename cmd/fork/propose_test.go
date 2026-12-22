@@ -162,7 +162,7 @@ func (h hub) clone(t *testing.T) string {
 func TestTheForksWorkflow(t *testing.T) {
 	h := newHub(t)
 	ctx := t.Context()
-	if said := h.clone(t); !strings.Contains(said, "brand: no upstream") {
+	if said := h.clone(t); !strings.Contains(said, "brand: no upstream") || !strings.Contains(said, h.fork+": upstream is upstream/thefork") {
 		t.Errorf("clone said:\n%s", said)
 	}
 	if got := git(t, h.fork, "remote", "get-url", "upstream"); got != h.upstream {
@@ -193,12 +193,12 @@ func TestTheForksWorkflow(t *testing.T) {
 	if rs := h.results(t); len(rs) != 1 || rs[0] != want {
 		t.Fatalf("merge came to %+v, want %+v\n%s", rs, want, out.String())
 	}
-	if summary, _ := os.ReadFile(filepath.Join(h.out, "summary.md")); !strings.Contains(string(summary), "## thefork: merged") || !strings.Contains(string(summary), "# thefork: merged") {
+	if summary, _ := os.ReadFile(filepath.Join(h.out, "summary.md")); !strings.Contains(string(summary), "## thefork: merged") || !strings.Contains(string(summary), "\n# thefork: merged") {
 		t.Errorf("summary.md:\n%s", summary)
 	}
 
 	out.Reset()
-	if err := proposeCmd(ctx, h.args(), &out); err != nil {
+	if err := proposeCmd(ctx, h.args(), &out); err != nil || strings.Contains(out.String(), "note:") {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	if got := git(t, h.forkOrigin, "rev-parse", "upstream-merge"); got != head {
@@ -246,7 +246,8 @@ func TestTheForksWorkflow(t *testing.T) {
 	}
 }
 
-// A merge that conflicts is left in its checkout for a person, and proposed by no one.
+// A merge that conflicts is left in its checkout for a person, and proposed by no one. The next
+// merge, over the one left in progress, fails its sync, and quotes no report of the one before.
 func TestAConflictIsNotProposed(t *testing.T) {
 	h := newHub(t)
 	h.clone(t)
@@ -264,6 +265,13 @@ func TestAConflictIsNotProposed(t *testing.T) {
 	}
 	if b, _ := git2(h.forkOrigin, "rev-parse", "-q", "--verify", "upstream-merge"); b != "" || len(h.gh(t)) != 0 {
 		t.Errorf("a conflict was proposed: upstream-merge %q, gh %q", b, h.gh(t))
+	}
+	if err := mergeCmd(t.Context(), h.args(), &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	summary, _ := os.ReadFile(filepath.Join(h.out, "summary.md"))
+	if rs := h.results(t); len(rs) != 1 || rs[0].Result != syncFailed || strings.Contains(string(summary), "\n# thefork: conflicts") {
+		t.Errorf("merge over a merge in progress came to %+v:\n%s", rs, summary)
 	}
 }
 
