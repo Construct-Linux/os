@@ -1,4 +1,4 @@
-package main
+package taskfile
 
 import (
 	"os"
@@ -109,8 +109,8 @@ func (w *world) stub(name, script string) {
 }
 
 // standIn records a stand-in's name and arguments, \x1f after each and \x1e after the call, in
-// one write.
-const standIn = "#!/bin/bash\nrec=$(printf '%s\\x1f' \"${0##*/}\" \"$@\")\nprintf '%s\\x1e' \"$rec\" >> \"$STANDIN_LOG\"\n"
+// one write, and with no process of its own: a task's run starts dozens.
+const standIn = "#!/bin/bash\nprintf -v rec '%s\\x1f' \"${0##*/}\" \"$@\"\nprintf '%s\\x1e' \"$rec\" >> \"$STANDIN_LOG\"\n"
 
 // task runs the real task with args in the checkout, returning what it printed.
 func (w *world) task(args ...string) (string, error) {
