@@ -132,6 +132,20 @@ func (l fileLayer) walk(fn func(*tar.Header, io.Reader) error) error {
 	return nil
 }
 
+// dropLayer takes its names out of the root: merge writes them from no layer.
+type dropLayer []string
+
+func (l dropLayer) name() string { return strings.Join(l, " ") }
+
+func (l dropLayer) walk(fn func(*tar.Header, io.Reader) error) error {
+	for _, n := range l {
+		if err := fn(&tar.Header{Name: n}, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // cliDir holds cmd/construct at usr/bin/construct, which task tools builds for the root (the tools
 // container that lays the root has no Go): a layer of its own.
 var cliDir = filepath.Join(out, "construct")
@@ -153,11 +167,14 @@ func rootLayers(test bool) []layer {
 		dirLayer{dir: transfersDir},
 	}
 	// The key a release's signature is checked against, as task usb exported it from the signing
-	// keyring, where construct install and systemd-sysupdate read it: absent from a disk built
-	// without one, which then can verify no update.
+	// keyring, where construct install and systemd-sysupdate read it, in place of the keyring
+	// Wolfi's systemd ships, which holds Fedora's, Ubuntu's and openSUSE's keys. A disk built
+	// without one carries neither, and so can verify no update.
 	keyring := filepath.Join(keyDir, "release.pgp")
 	if _, err := os.Stat(keyring); err == nil {
 		layers = append(layers, fileLayer{file: keyring, at: rootKeyrings})
+	} else {
+		layers = append(layers, dropLayer(rootKeyrings))
 	}
 	if test {
 		layers = append(layers, dirLayer{dir: "image/test/rootfs"})
@@ -196,7 +213,8 @@ func disk(args []string) error {
 }
 
 // merge writes every layer into one tar, a name laid down by a later layer replacing the earlier
-// one's, and every directory a file sits in present before it.
+// one's - or, by a dropLayer, taking it out - and every directory a file sits in present before
+// it.
 func merge(layers []layer, dst string) error {
 	owner := make(map[string]int)
 	// A directory's own header, from the layer that has it: a tar may list a directory's files
@@ -243,6 +261,9 @@ func merge(layers []layer, dst string) error {
 		return tw.WriteHeader(&h)
 	}
 	for i, l := range layers {
+		if _, drop := l.(dropLayer); drop {
+			continue
+		}
 		if err := l.walk(func(h *tar.Header, r io.Reader) error {
 			if owner[h.Name] != i {
 				return nil
