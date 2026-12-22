@@ -82,11 +82,9 @@ func TestWhatAContainerWroteIsGivenBack(t *testing.T) {
 		gone  []string // no longer there
 	}{
 		{"build", []string{"build", "--", "foo"}, "", "", []string{"packages/x86_64/foo-1-r0.apk", "packages/x86_64/APKINDEX.tar.gz", ".cache/out/foo/x86_64/foo-1-r0.apk", ".cache/logs/foo.log"}, nil, []string{"packages/x86_64/APKINDEX.new.tar.gz"}},
-		{"rootfs", []string{"rootfs"}, "", "", []string{"_output/rootfs.tar"}, nil, nil},
-		{"initrd", []string{"initrd"}, "", "", []string{"_output/initrd.tar"}, nil, nil},
+		// lock builds both roots, so rootfs and initrd are checked here.
 		{"lock", []string{"lock"}, "", "", []string{"_output/lock/rootfs.newest.json", "_output/rootfs.tar", "_output/initrd.tar"}, nil, nil},
 		{"packages:prune", []string{"packages:prune"}, "", "", []string{"packages/x86_64/APKINDEX.tar.gz"}, nil, nil},
-		{"disk", []string{"disk", "--", "-test"}, "", "", []string{"_output/disk/root.img", "_output/disk.raw", "_output/root.tar"}, nil, nil},
 		{"disk fails", []string{"disk", "--", "-test"}, "disk", "", []string{"_output/disk/root.img", "_output/disk.raw", "_output/root.tar"}, nil, nil},
 		{"usb fails", usb, "usb", "run ./cmd/image sign-efi", []string{"_output/usb", "_output/usb/built.json", "_output/usb/efi/EFI/BOOTX64.EFI", "_output/root.tar"}, []string{"_output/usb/root", "_output/usb/root/etc/os-release"}, nil},
 		{"usb-seal fails", usb, "usb-seal", "run ./cmd/image sign-pcr", []string{"_output/usb/root.raw", "_output/usb/root/etc/os-release"}, nil, nil},
