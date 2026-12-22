@@ -110,5 +110,16 @@ func (p Pin) Move(commit, ver string, ep int) error {
 	s = strings.Replace(s, old, "expected-commit: "+commit, 1)
 	s = version.ReplaceAllString(s, "  version: ${1}"+ver+"${1}")
 	s = epoch.ReplaceAllString(s, "  epoch: "+strconv.Itoa(ep))
-	return os.WriteFile(p.Recipe, []byte(s), 0o644)
+	// The recipe is replaced only once it reads at the version and epoch it moves to: one whose
+	// lines the rewrite missed (a comment after the version, no epoch line) would be left at the
+	// new commit with its old apk's name, which the builder's cache already knows.
+	tmp := p.Recipe + ".new"
+	if err := os.WriteFile(tmp, []byte(s), 0o644); err != nil {
+		return err
+	}
+	defer os.Remove(tmp)
+	if r, err := melange.Read(tmp); err != nil || r.Version != ver || r.Epoch != ep {
+		return fmt.Errorf("%s: its version and epoch lines are not ones Move rewrites to %s-r%d: write them as \"  version: %s\" and \"  epoch: %d\"", p.Recipe, ver, ep, ver, ep)
+	}
+	return os.Rename(tmp, p.Recipe)
 }
