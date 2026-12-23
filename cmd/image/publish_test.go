@@ -413,7 +413,7 @@ func TestAReleaseRefusedIsNotPublished(t *testing.T) {
 // key signed, and stable's index is the only thing that changes; the first time, only with -new.
 func TestAReleaseIsPromoted(t *testing.T) {
 	w := newReleaseWorld(t)
-	w.index(t, "updates/testing", emptySum+"  "+channelMarker+"testing\n"+releaseSums(w.version)+releaseSums("20261003.1"))
+	w.index(t, "updates/testing", update.EmptySum+"  CONSTRUCT-CHANNEL-testing\n"+releaseSums(w.version)+releaseSums("20261003.1"))
 	if err := w.release(t, "promote"); err == nil {
 		t.Error("promoted to a stable with no index, without -new")
 	}

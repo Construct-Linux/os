@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -468,15 +472,15 @@ func TestAChannelsIndexNamesItsChannel(t *testing.T) {
 		}
 	}
 	for what, sums := range map[string]string{
-		"two channels":                       emptySum + "  " + channelMarker + "testing\n" + emptySum + "  " + channelMarker + "stable\n",
-		"no such channel":                    emptySum + "  " + channelMarker + "nightly\n",
-		"a marker's digest that is a file's": strings.Repeat("a", 64) + "  " + channelMarker + "testing\n",
+		"two channels":                       update.EmptySum + "  CONSTRUCT-CHANNEL-testing\n" + update.EmptySum + "  CONSTRUCT-CHANNEL-stable\n",
+		"no such channel":                    update.EmptySum + "  CONSTRUCT-CHANNEL-nightly\n",
+		"a marker's digest that is a file's": strings.Repeat("a", 64) + "  CONSTRUCT-CHANNEL-testing\n",
 	} {
 		if _, _, err := parseIndex([]byte(releaseSums("20261004.1")+sums), channelKind); err == nil {
 			t.Errorf("an index naming %s: taken", what)
 		}
 	}
-	if _, _, err := parseIndex([]byte(stickSums("20261004.1")+emptySum+"  "+channelMarker+"testing\n"), dlKind); err == nil {
+	if _, _, err := parseIndex([]byte(stickSums("20261004.1")+update.EmptySum+"  CONSTRUCT-CHANNEL-testing\n"), dlKind); err == nil {
 		t.Error("dl's index naming a channel: taken")
 	}
 }
@@ -497,5 +501,75 @@ func TestChannelIndexNeedsAVersionAPlaceAKeyAndOneChange(t *testing.T) {
 	}
 	if _, err := indexArgs([]string{"-channel", "testing", "-version", "20261004.1", "-o", "out", "-check", "-add", "a", "-new"}); err != nil {
 		t.Errorf("-check without -key: %v", err)
+	}
+}
+
+// dirFetch reads an index channel-index wrote, as a machine fetches one from the CDN.
+func dirFetch(dir string) update.Fetch {
+	return func(_ context.Context, name string) (io.ReadCloser, int64, error) {
+		f, err := os.Open(filepath.Join(dir, name))
+		return f, -1, err
+	}
+}
+
+// What channel-index writes for a channel, a machine following it takes (update.CheckChannel) for
+// update.IndexLife and not after, and a machine following another refuses; -refresh signs it
+// again as it is, current for as long again, and refuses to make a channel's first or dl's.
+func TestAnIndexIsTakenByItsChannelsMachinesWhileCurrent(t *testing.T) {
+	dir, key := t.TempDir(), newTestRelease(t)
+	pubring, err := os.ReadFile(key.pubring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := update.ParseKeyring(pubring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel := filepath.Join(dir, "rel")
+	writeFile(t, rel, []byte(releaseSums("20261004.1")))
+	out := filepath.Join(dir, "stable")
+	if err := key.index(t, []string{"-channel", "stable", "-new", "-add", rel, "-version", "20261004.1", "-o", out}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, now := context.Background(), time.Now()
+	check := func(channel string, at time.Time) error {
+		return update.CheckChannel(ctx, dirFetch(out), keys, channel, at)
+	}
+	if err := check("stable", now); err != nil {
+		t.Errorf("stable's index, just signed: %v", err)
+	}
+	if err := check("stable", now.Add(update.IndexLife-24*time.Hour)); err != nil {
+		t.Errorf("stable's index, a day before its life ends: %v", err)
+	}
+	if err := check("stable", now.Add(update.IndexLife)); !errors.Is(err, update.ErrStale) {
+		t.Errorf("stable's index, once its life ended: %v", err)
+	}
+	if err := check("testing", now); !errors.Is(err, update.ErrOtherChannel) {
+		t.Errorf("stable's index, to a machine following testing: %v", err)
+	}
+	before, _ := os.ReadFile(filepath.Join(out, update.SumsFile))
+	current := filepath.Join(dir, "current")
+	writeFile(t, current, before)
+	if err := key.index(t, []string{"-channel", "stable", "-current", current, "-refresh", "-o", out}); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(filepath.Join(out, update.SumsFile))
+	was, _, _ := parseIndex(before, channelKind)
+	is, _, err := parseIndex(after, channelKind)
+	if err != nil || !slices.Equal(is.versions(), was.versions()) || !slices.Equal(slices.Sorted(slices.Values(is["20261004.1"])), slices.Sorted(slices.Values(was["20261004.1"]))) {
+		t.Errorf("refreshed, the index lists %v (%v), and listed %v", is.versions(), err, was.versions())
+	}
+	if err := check("stable", now); err != nil {
+		t.Errorf("stable's index, refreshed: %v", err)
+	}
+	for name, args := range map[string][]string{
+		"a channel's first": {"-channel", "stable", "-new", "-refresh"},
+		"dl's":              {"-kind", "dl", "-current", current, "-refresh"},
+		"with -version":     {"-channel", "stable", "-current", current, "-refresh", "-version", "20261004.1"},
+		"with -add":         {"-channel", "stable", "-current", current, "-refresh", "-add", rel, "-version", "20261004.1"},
+	} {
+		if _, err := indexArgs(append(args, "-o", out, "-key", key.key)); err == nil {
+			t.Errorf("-refresh for %s: taken", name)
+		}
 	}
 }

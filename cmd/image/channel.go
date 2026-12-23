@@ -49,7 +49,7 @@ type indexKind struct {
 	// owns is whether the index is the only one that names its files, so that those it no longer
 	// names can go (dropped): dl's sticks; a channel's releases are in the other channels' too.
 	owns bool
-	// bound is whether the index names its channel (channelMarker): a channel's do, since every
+	// bound is whether the index names its channel (update.Markers): a channel's do, since every
 	// channel's is signed with the one release key, and one copied to another channel's place
 	// verifies there as well; dl's is the only one of its kind.
 	bound bool
@@ -71,38 +71,27 @@ var (
 // index is a channel's SHA256SUMS: the lines of each version it lists.
 type index map[string][]string
 
-// channelMarker starts the line that names a channel's index's channel, inside what the release
-// key signs: CONSTRUCT-CHANNEL-<channel>, with the digest of an empty file, as systemd-sysupdate's
-// own BEST-BEFORE-<date> markers carry. systemd-sysupdate takes from SHA256SUMS only the names a
-// transfer's MatchPattern matches, and no transfer matches this one: a machine checks nothing of
-// it, and what refuses another channel's index as this one's is channel-index, which would
-// otherwise sign it.
-const channelMarker = "CONSTRUCT-CHANNEL-"
-
-// emptySum is the SHA-256 of nothing, the digest of a marker line.
-const emptySum = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-
 // parseIndex reads a SHA256SUMS as a machine reads a release's (update.ParseSums), by the file's
-// version, and the channel a bound kind's names. A line naming anything but a file the index's kind
-// lists or its one channel is refused, and so is a version whose files are not one of the kind's: an
-// index lists releases and nothing else. A channel's index that names no channel is testing's: every
-// one signed before indexes named their channel was, since stable never had an index then; it can
-// go once testing's index names it.
+// version, and the channel a bound kind's names (update.TakeMarkers); the day it names is no
+// concern of an index made from it, which names its own. A line naming anything but a file the
+// index's kind lists or a bound kind's markers is refused, and so is a version whose files are not
+// one of the kind's: an index lists releases and nothing else. A channel's index that names no
+// channel is testing's: every one signed before indexes named their channel was, since stable
+// never had an index then; it can go once testing's index names it.
 func parseIndex(raw []byte, kind indexKind) (index, string, error) {
 	sums, err := update.ParseSums(raw)
 	if err != nil {
 		return nil, "", err
 	}
-	channel := ""
+	var markers update.Markers
+	if kind.bound {
+		if markers, err = update.TakeMarkers(sums); err != nil {
+			return nil, "", fmt.Errorf("index: %w", err)
+		}
+	}
+	channel := markers.Channel
 	versions := map[string]map[string]string{}
 	for name, sum := range sums {
-		if ch, ok := strings.CutPrefix(name, channelMarker); ok && kind.bound {
-			if !slices.Contains(update.Channels, ch) || sum != emptySum || channel != "" {
-				return nil, "", fmt.Errorf("index: %q does not name its one channel", name)
-			}
-			channel = ch
-			continue
-		}
 		v, ok := kind.fileVersion(name)
 		if !ok {
 			return nil, "", fmt.Errorf("index: %q is not a release's file", name)
@@ -166,9 +155,9 @@ func (idx index) versions() []string {
 	return vs
 }
 
-// sums is the index as SHA256SUMS, newest version first, and after them the line naming channel,
-// when the index is a channel's.
-func (idx index) sums(channel string) string {
+// sums is the index as SHA256SUMS, newest version first, and after them, when the index is a
+// channel's, its markers (update.Markers).
+func (idx index) sums(markers update.Markers) string {
 	var b strings.Builder
 	for _, v := range idx.versions() {
 		lines := append([]string(nil), idx[v]...)
@@ -177,8 +166,8 @@ func (idx index) sums(channel string) string {
 			b.WriteString(l + "\n")
 		}
 	}
-	if channel != "" {
-		b.WriteString(emptySum + "  " + channelMarker + channel + "\n")
+	if markers.Channel != "" {
+		b.WriteString(markers.Lines())
 	}
 	return b.String()
 }
@@ -215,7 +204,8 @@ const releasePubring = "keys/release.pgp"
 
 // channelIndex writes a channel's index (-channel): the current one (-current, or -new for a channel's first)
 // with a release added (-add, a release's SHA256SUMS or another channel's index, with -version) or a
-// version withdrawn (-withdraw), and the newest indexVersions kept; each index it reads is the
+// version withdrawn (-withdraw), or as it is (-refresh), and the newest indexVersions kept, current
+// for update.IndexLife; each index it reads is the
 // release key's (releasePubring, readSignedIndex), and what it writes it signs with that key (-key)
 // beside it. -kind dl is the same for the sticks at dl.<domain>: its "dropped" lists the sticks the
 // index no longer names, kept out or withdrawn. With -bucket it changes the index the dist bucket
@@ -242,6 +232,9 @@ type indexChange struct {
 	// bucket and at are where the index is in the dist bucket, with -bucket.
 	bucket, at             string
 	withdraw, first, check bool
+	// refresh is whether the index is signed again as it is, current for another update.IndexLife:
+	// what keeps a channel no release reached for that long offered.
+	refresh bool
 	// withdrawn are the versions no index is signed with again (withdrawnVersions).
 	withdrawn map[string]bool
 }
@@ -256,13 +249,20 @@ func indexArgs(args []string) (indexChange, error) {
 	add := fl.String("add", "", "a SHA256SUMS whose -version lines to add: a release's own, or another channel's index")
 	version := fl.String("version", "", "the version -add brings, or -withdraw takes out")
 	withdraw := fl.Bool("withdraw", false, "take -version out instead of adding it")
+	refresh := fl.Bool("refresh", false, "change nothing but the day the channel's index stops being current: sign it again as it is")
 	to := fl.String("o", "", "where the new index goes (a directory: its SHA256SUMS, and SHA256SUMS.gpg)")
 	ref := fl.String("key", "", "the release key, which signs the new index: a PEM file, or kms:<key>")
 	bucket := fl.String("bucket", "", "the dist bucket whose index to change, instead of -current's")
 	check := fl.Bool("check", false, "make the index, refusing what the change would, and sign and write nothing")
 	_ = fl.Parse(args)
-	if *version == "" || *to == "" || (*ref == "" && !*check) || (*add == "") == !*withdraw {
-		return indexChange{}, errors.New("channel-index: -version, -o and -key (but with -check), and -add or -withdraw")
+	changes := 0
+	for _, asked := range []bool{*add != "", *withdraw, *refresh} {
+		if asked {
+			changes++
+		}
+	}
+	if *to == "" || (*ref == "" && !*check) || changes != 1 || (*version == "") != *refresh {
+		return indexChange{}, errors.New("channel-index: -o and -key (but with -check), and -add or -withdraw with -version, or -refresh")
 	}
 	// A channel is new only when someone says so: an index that could not be fetched, taken as
 	// empty, would be replaced by one listing a single release, and the versions machines fall
@@ -277,6 +277,9 @@ func indexArgs(args []string) (indexChange, error) {
 	if !ok {
 		return indexChange{}, fmt.Errorf("channel-index: -kind %q is neither channel nor dl", *kindName)
 	}
+	if *refresh && (*first || !kind.bound) {
+		return indexChange{}, errors.New("channel-index: -refresh signs a channel's index it reads again")
+	}
 	at := "dl"
 	if kind.bound {
 		if !slices.Contains(update.Channels, *channel) {
@@ -287,7 +290,7 @@ func indexArgs(args []string) (indexChange, error) {
 		return indexChange{}, errors.New("channel-index: -channel names a channel's index, not dl's")
 	}
 	return indexChange{kind: kind, current: *current, add: *add, version: *version, out: *to, key: *ref, channel: *channel,
-		bucket: *bucket, at: at, withdraw: *withdraw, first: *first, check: *check}, nil
+		bucket: *bucket, at: at, withdraw: *withdraw, first: *first, check: *check, refresh: *refresh}, nil
 }
 
 // writeIndex makes c's index, each index it reads held to pubring's key, and signs it with c's
@@ -315,12 +318,13 @@ func writeIndex(c indexChange, pubring string) error {
 		}
 	}
 	var dropped []string
-	if c.withdraw {
+	switch {
+	case c.withdraw:
 		if _, ok := idx[c.version]; !ok {
 			return fmt.Errorf("the index does not list %s", c.version)
 		}
 		dropped = idx.drop(c.version)
-	} else {
+	case !c.refresh:
 		from, _, err := readSignedIndex(c.add, keys, c.kind)
 		if err != nil {
 			return err
@@ -349,7 +353,7 @@ func writeIndex(c indexChange, pubring string) error {
 		return err
 	}
 	sums := filepath.Join(c.out, update.SumsFile)
-	if err := os.WriteFile(sums, []byte(idx.sums(c.channel)), 0o644); err != nil {
+	if err := os.WriteFile(sums, []byte(idx.sums(update.MarkersAt(c.channel, time.Now()))), 0o644); err != nil {
 		return err
 	}
 	if err := signSums(c.key, pubring, sums); err != nil {

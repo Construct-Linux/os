@@ -450,7 +450,7 @@ func TestAWithdrawnVersionIsInNoIndexSignedAgain(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			b := newFakeBucket(t)
 			for ch, versions := range map[string][]string{"testing": {"20261006.1", "20261005.1", "20261004.1"}, "stable": {"20261005.1", "20261004.1"}} {
-				sums := emptySum + "  " + channelMarker + ch + "\n"
+				sums := update.EmptySum + "  CONSTRUCT-CHANNEL-" + ch + "\n"
 				for _, v := range versions {
 					sums += releaseSums(v)
 				}

@@ -20,7 +20,7 @@
 //	image release-version                       the next vYYYYMMDD.N, from the remote's tags (cmd/image/calver.go)
 //	image release-log [-id i-...] [-file f]     follow a builder's log in the logs bucket (cmd/image/releaselog.go)
 //	image release-notes -version v -packages f  a release's notes (cmd/image/notes.go)
-//	image channel-index -channel c|-kind dl -key ref -version v -add|-withdraw  a channel's index with a release added or withdrawn, signed (cmd/image/channel.go)
+//	image channel-index -channel c|-kind dl -key ref -version v -add|-withdraw | -refresh  a channel's index with a release added or withdrawn, or signed again as it is (cmd/image/channel.go)
 //	image release publish|promote|withdraw -version v -bucket b -key ref  a release published, promoted or withdrawn in the dist bucket and on GitHub (cmd/image/publish.go)
 //	image packages missing|prune                the recipes packages/ lacks, a wave a line; builds no recipe makes out (cmd/image/packages.go)
 //	image packages sources                      every recipe's git-checkout branch and tag on its remote (cmd/image/sources.go)
