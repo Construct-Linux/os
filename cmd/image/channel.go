@@ -510,18 +510,14 @@ func recordedReleases() (releaseRecord, error) {
 // every index since lists a newer release. That is how testing's live index, signed before, gets
 // its first dated one; stable had none.
 func (r releaseRecord) holds(channel, adding string, idx index, markers update.Markers) error {
-	newest := ""
-	for _, v := range r.offered[channel] {
-		if !r.withdrawn[v] && v != adding && (newest == "" || update.Compare(v, newest) > 0) {
-			newest = v
-		}
-	}
-	if newest == "" {
+	given := slices.DeleteFunc(slices.Clone(r.offered[channel]), func(v string) bool { return r.withdrawn[v] || v == adding })
+	if len(given) == 0 {
 		if markers.BestBefore.IsZero() {
 			return fmt.Errorf("an index from before indexes were dated, and no release recorded given to %s", channel)
 		}
 		return nil
 	}
+	newest := slices.MaxFunc(given, update.Compare)
 	if vs := idx.versions(); len(vs) == 0 || update.Compare(vs[0], newest) < 0 {
 		return fmt.Errorf("the index lists nothing as new as %s, the newest release given to %s (%s): it is from before, put back, or the release never reached it, a change that failed (task release:withdraw VERSION=%s CHANNEL=%s records it withdrawn)",
 			newest, channel, strings.TrimPrefix(recordTag(channel, newest), "refs/tags/"), newest, channel)
