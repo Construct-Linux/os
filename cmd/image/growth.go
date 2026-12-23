@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -117,8 +118,12 @@ func declaredGrowth(dir, base string) (map[measure]int, error) {
 
 // areaOf is the area a path's lines count in, or "" for a path no area holds: each command and
 // each internal package alone, and the Taskfile, the recipes, the image's files and .github each
-// as one.
+// as one. A lock is in none: task lock writes it, a pin for each package the configuration's lines
+// name, and those lines are counted.
 func areaOf(path string) string {
+	if filepath.Base(path) == "apko.lock.yaml" {
+		return ""
+	}
 	if parts := strings.SplitN(path, "/", 3); len(parts) == 3 && (parts[0] == "cmd" || parts[0] == "internal") {
 		return parts[0] + "/" + parts[1]
 	}

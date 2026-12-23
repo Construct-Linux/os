@@ -55,6 +55,9 @@ func TestGrowthNeedsATrailerForWhatGrew(t *testing.T) {
 			"Taskfile.yml":   "version: \"3\"\n\n# The tasks.\ntasks:\n  a:\n    cmds: [true]\n",
 		}, "comments"}}, ""},
 		{"a raw string's lines, // and all, are code", []commit{{map[string]string{"cmd/image/b.go": "package main\n\nvar b = `\n// in the string\n`\n"}, "b\n\nGrows: cmd/image code 3 the reason"}}, "cmd/image code grew by 4 lines, 3 declared"},
+		{"a lock is task lock's, in no area", []commit{{map[string]string{
+			"image/apko.lock.yaml": "contents:\n  packages:\n    - a=1\n    - b=2\n", "build/tools/apko.lock.yaml": "x\n",
+		}, "lock"}}, ""},
 		{"an area that shrank needs nothing", []commit{{map[string]string{"internal/x/x.go": "package x\n\nfunc X() {}\n"}, "x"}}, ""},
 		{"lines moved grow the area they went to", []commit{{map[string]string{
 			"internal/x/x.go": "package x\n\nfunc X() {}\n",
