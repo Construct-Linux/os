@@ -668,7 +668,7 @@ tasks:
         -m "task lock {{.CLI_ARGS}} on builder $CONSTRUCT_BUILDER, which built both roots and construct-tools from these locks." -m "$(git diff --cached -U0 image/ build/tools/ | grep -E '^[-+] ')"; fi
 
   release:weekly:
-    desc: "On the builder (CONSTRUCT_BUILDER), for main's newest commit: every Wolfi pin moved (release:lock with -- -all), then release:build of the commit, which puts the locks' commit on main once the harness passed it. Nothing is built when main and its pins are a release's already. infra's release workflow runs it every week: testing gets every update without a person."
+    desc: "On the builder (CONSTRUCT_BUILDER), for main's newest commit: every channel's index signed again (release:resign), every Wolfi pin moved (release:lock with -- -all), then release:build of the commit, which puts the locks' commit on main once the harness passed it. Nothing is built when main and its pins are a release's already. infra's release workflow runs it every week: testing gets every update without a person, and no channel's index nears its best-before day."
     preconditions:
       - sh: test -n "$CONSTRUCT_BUILDER"
         msg: release:weekly runs on the builder (infra's release workflow, or task release JOB=release:weekly, launches one)
@@ -678,6 +678,10 @@ tasks:
     vars:
       HEAD_RELEASED: git describe --tags --exact-match --match 'v[0-9]*' HEAD >/dev/null 2>&1
     cmds:
+      # First, so that a week whose build fails, or has nothing new, still keeps every channel's
+      # index current: a channel no release reaches is otherwise refused by every machine once its
+      # index is past its day.
+      - task: release:resign
       - task: release:lock:commit
         vars: {CLI_ARGS: '-all'}
       - cmd: >-
@@ -756,7 +760,7 @@ tasks:
       - task: harness-qemu
 
   release:publish:
-    desc: "Publish the release task usb just built (VERSION): its files - the root, its verity tree and the kernel image - at updates.<domain>/releases/<VERSION>/; its notes, SHA256SUMS, packages.txt, the SBOM and Grype's report as GitHub Release v<VERSION>; the USB stick at dl.<domain> with the sticks' signed SHA256SUMS; the public keys at keys.<domain>; and the release in the testing channel's index at updates.<domain>, last. A VERSION whose tag exists is refused before anything is uploaded, and every signature but the indexes' is made, and each index checked as it will be changed, before anything is published (cmd/image/publish.go). On the builder; NEW=true for the first release, when dl and testing have no index yet."
+    desc: "Publish the release task usb just built (VERSION): its files - the root, its verity tree and the kernel image - at updates.<domain>/releases/<VERSION>/; its notes, SHA256SUMS, packages.txt, the SBOM and Grype's report as GitHub Release v<VERSION>; the USB stick at dl.<domain> with the sticks' signed SHA256SUMS; the public keys at keys.<domain>; and the release in the testing channel's index at updates.<domain>, last, recorded just before as the tag testing/v<VERSION>: the tag v<VERSION> reserves the version and no more. A VERSION whose tag exists is refused before anything is uploaded, and every signature but the indexes' is made, and each index checked as it will be changed, before anything is published (cmd/image/publish.go). On the builder; NEW=true for the first release, when dl and testing have no index yet."
     requires: {vars: [VERSION, CONSTRUCT_DIST_BUCKET]}
     cmds:
       # The baked root's SBOM, beside Grype's report of it (task scan), for the GitHub Release.
@@ -775,8 +779,14 @@ tasks:
         go run ./cmd/image release promote -bucket {{.CONSTRUCT_DIST_BUCKET}} -key kms:{{.CONSTRUCT_KMS_RELEASE}}
         -version {{.VERSION}}{{if .FROM}} -from {{.FROM}}{{end}}{{if .TO}} -to {{.TO}}{{end}}{{if eq .NEW "true"}} -new{{end}}
 
+  release:resign:
+    desc: "Sign every channel's index the dist bucket holds again as it is, current for 30 days more: the same releases, refused as any change is when the index lists nothing as new as the newest release the tags say the channel was given, or one withdrawn. A channel with no index is left without one. release:weekly runs it every week. Signs with the KMS release key; CONSTRUCT_DIST_BUCKET."
+    requires: {vars: [CONSTRUCT_DIST_BUCKET]}
+    cmds:
+      - go run ./cmd/image release resign -bucket {{.CONSTRUCT_DIST_BUCKET}} -key kms:{{.CONSTRUCT_KMS_RELEASE}}
+
   release:withdraw:
-    desc: "Take a release out of a channel, so machines that have not taken it never will, and its stick out of dl's index and the bucket, so no new machine installs it: task release:withdraw VERSION=20261004.1 CHANNEL=testing. CHANNEL=dl takes the stick alone. The withdrawal is recorded first, as the tag withdrawn/v<VERSION>, and no index is signed with the version again. Signs with the KMS release key; CONSTRUCT_DIST_BUCKET, and gh with a token that may push tags."
+    desc: "Take a release out of a channel, so machines that have not taken it never will, and its stick out of dl's index and the bucket, so no new machine installs it: task release:withdraw VERSION=20261004.1 CHANNEL=testing. CHANNEL=dl takes the stick alone. The withdrawal is recorded first, as the tag withdrawn/v<VERSION>, and no index is signed with the version again; a channel whose index does not list it - a publish that failed before testing's index - has it out already, and its stick goes all the same. Signs with the KMS release key; CONSTRUCT_DIST_BUCKET, and gh with a token that may push tags."
     requires: {vars: [VERSION, CHANNEL, CONSTRUCT_DIST_BUCKET]}
     cmds:
       - >-

@@ -194,7 +194,8 @@ func TestAReleasePutsItsLockCommitOnMainBeforeItIsSigned(t *testing.T) {
 }
 
 // release:weekly moves every Wolfi pin and releases the commit that moved them; when nothing
-// moved and main's commit is a release's already, it says so and builds nothing.
+// moved and main's commit is a release's already, it says so and builds nothing. Every channel's
+// index is signed again first, whatever the week builds.
 func TestTheWeeklyReleaseBuildsOnlyWhatIsNew(t *testing.T) {
 	for name, c := range map[string]struct {
 		moves, released, built bool
@@ -222,10 +223,17 @@ func TestTheWeeklyReleaseBuildsOnlyWhatIsNew(t *testing.T) {
 			if err != nil {
 				t.Fatalf("task release:weekly: %v\n%s", err, out)
 			}
-			if locked := w.first(func(r []string) bool {
+			locked := w.first(func(r []string) bool {
 				return r[0] == "go" && slices.Equal(r[1:], []string{"run", "./cmd/image", "lock", "write", "-all"})
-			}); locked < 0 {
+			})
+			if locked < 0 {
 				t.Errorf("release:weekly did not move every Wolfi pin (task lock -- -all)")
+			}
+			resigned := w.first(func(r []string) bool {
+				return r[0] == "go" && slices.Equal(r[1:], []string{"run", "./cmd/image", "release", "resign", "-bucket", "dist", "-key", "kms:alias/construct-release"})
+			})
+			if resigned < 0 || resigned > locked {
+				t.Errorf("release:weekly signed every channel's index again at %d, want it first, before the lock at %d", resigned, locked)
 			}
 			if built := w.first(signed) >= 0; built != c.built {
 				t.Errorf("release:weekly signed a release %v, want %v\n%s", built, c.built, out)

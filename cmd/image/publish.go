@@ -16,7 +16,8 @@ import (
 )
 
 // What a release's builder and a person change in the dist bucket and on GitHub: a release
-// published, promoted from one channel to the next, or withdrawn. aws and gh are the only programs
+// published, promoted from one channel to the next, or withdrawn, and every channel's index signed
+// again as it is. aws and gh are the only programs
 // they run; each index goes through channel-index, which reads it, changes it and puts it up only
 // over the index it read (putIndex).
 
@@ -31,10 +32,10 @@ type releaseChange struct {
 	token bool
 }
 
-// releaseCmd runs image release publish, promote or withdraw.
+// releaseCmd runs image release publish, promote, withdraw or resign.
 func releaseCmd(args []string) error {
 	if len(args) < 1 { //nomutant:conditionals-boundary one argument alone lacks the flags every change requires, and is refused for them
-		return errors.New("release publish|promote|withdraw")
+		return errors.New("release publish|promote|withdraw|resign")
 	}
 	fl := flag.NewFlagSet("release "+args[0], flag.ExitOnError)
 	version := fl.String("version", "", "the release's version, without the v")
@@ -45,8 +46,8 @@ func releaseCmd(args []string) error {
 	to := fl.String("to", "stable", "promote: the channel to offer it on")
 	channel := fl.String("channel", "", "withdraw: the channel to take it out of, or dl for its stick alone")
 	_ = fl.Parse(args[1:])
-	if *version == "" || *bucket == "" || *key == "" {
-		return fmt.Errorf("release %s: -version, -bucket and -key are required", args[0])
+	if (*version == "") != (args[0] == "resign") || *bucket == "" || *key == "" {
+		return fmt.Errorf("release %s: -version, -bucket and -key are required, and resign takes no -version", args[0])
 	}
 	c := releaseChange{version: *version, bucket: *bucket, key: *key, first: *first}
 	switch args[0] {
@@ -60,8 +61,10 @@ func releaseCmd(args []string) error {
 			return errors.New("release withdraw: -channel is required")
 		}
 		return c.withdraw(*channel)
+	case "resign":
+		return c.resign()
 	}
-	return fmt.Errorf("release %q is neither publish, promote nor withdraw", args[0])
+	return fmt.Errorf("release %q is neither publish, promote, withdraw nor resign", args[0])
 }
 
 // cdnFile is whether a release's file goes to the update CDN rather than its GitHub Release: what
@@ -246,6 +249,24 @@ func (c releaseChange) withdraw(channel string) error {
 		return err
 	}
 	return c.index("dl", "-key", c.key, "-withdraw")
+}
+
+// resign signs every channel's index that is in the bucket again as it is (channel-index -resign),
+// each held to the record as any change is: a channel no release reaches for update.IndexLife -
+// stable between promotions, testing when its releases stop - would be refused by every machine
+// once its index is past its day. A channel with no index is left without one.
+func (c releaseChange) resign() error {
+	var errs []error
+	for _, ch := range update.Channels {
+		err := c.index(ch, "-key", c.key, "-resign")
+		switch {
+		case errors.Is(err, errNoIndex):
+			fmt.Printf("release resign: %s has no index: nothing to sign\n", ch)
+		case err != nil:
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // record records a change to the release on GitHub, out of reach of whoever may write the bucket,

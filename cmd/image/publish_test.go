@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Construct-Linux/os/internal/update"
 )
@@ -513,12 +514,14 @@ func TestReleaseNeedsItsVersionBucketKeyAndChange(t *testing.T) {
 		args []string
 		why  string
 	}{
-		{nil, "publish|promote|withdraw"},
+		{nil, "publish|promote|withdraw|resign"},
+		{[]string{"resign", "-version", "20261004.1", "-bucket", "dist", "-key", "k"}, "resign takes no -version"},
+		{[]string{"resign", "-key", "k"}, "-version, -bucket and -key are required"},
 		{[]string{"publish", "-bucket", "dist", "-key", "k"}, "-version, -bucket and -key are required"},
 		{[]string{"publish", "-version", "20261004.1", "-key", "k"}, "-version, -bucket and -key are required"},
 		{[]string{"publish", "-version", "20261004.1", "-bucket", "dist"}, "-version, -bucket and -key are required"},
 		{[]string{"withdraw", "-version", "20261004.1", "-bucket", "dist", "-key", "k"}, "-channel is required"},
-		{[]string{"index", "-version", "20261004.1", "-bucket", "dist", "-key", "k"}, "neither publish, promote nor withdraw"},
+		{[]string{"index", "-version", "20261004.1", "-bucket", "dist", "-key", "k"}, "neither publish, promote, withdraw nor resign"},
 		{[]string{"promote", "-from", "../dl", "-version", "20261004.1", "-bucket", "dist", "-key", "k"}, `-from "../dl" is none of testing, stable`},
 	} {
 		if err := releaseCmd(c.args); !refusedFor(err, c.why) {
@@ -558,5 +561,30 @@ func TestAReleaseFailedLeavesTheNextOnePublishable(t *testing.T) {
 		if got := strings.Contains(tags, tag+"\n") || strings.HasSuffix(tags, tag); got != want {
 			t.Errorf("%s recorded: %v, want %v\n%s", tag, got, want, tags)
 		}
+	}
+}
+
+// Every channel's index the bucket holds is signed again as it is; a channel with none - stable,
+// before its first promotion - is left without one, and nothing else changes.
+func TestEveryChannelsIndexIsSignedAgain(t *testing.T) {
+	w := newReleaseWorld(t)
+	w.index(t, "updates/testing", releaseSums("20261003.1")+update.MarkersAt("testing", time.Now().Add(-2*update.IndexLife)).Lines())
+	if err := releaseCmd([]string{"resign", "-bucket", "dist", "-key", w.key.key}); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.b.versionsIn(t, w.key, "updates/testing", channelKind); got != "20261003.1" {
+		t.Errorf("testing lists %s", got)
+	}
+	if _, m, err := parseIndex(w.b.get(t, "updates/testing/SHA256SUMS"), channelKind); err != nil || !m.BestBefore.After(time.Now()) {
+		t.Errorf("testing's index is current until %s (%v)", m.BestBefore, err)
+	}
+	want := []string{"put updates/testing/SHA256SUMS", "put updates/testing/SHA256SUMS.gpg"}
+	if got := w.writes(t); !slices.Equal(got, want) {
+		t.Errorf("wrote %q, want %q", got, want)
+	}
+	// One refused is the command's failure, after every other is signed again.
+	w.index(t, "updates/stable", releaseSums("20261003.1"))
+	if err := releaseCmd([]string{"resign", "-bucket", "dist", "-key", w.key.key}); !refusedFor(err, "stable's index") {
+		t.Errorf("stable's undated index signed again: %v", err)
 	}
 }

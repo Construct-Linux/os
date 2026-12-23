@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -554,8 +555,8 @@ func TestAnIndexReadWithoutItsETagIsRefused(t *testing.T) {
 // An index put back in the bucket from before a release - signed, as every index was - is not
 // signed again: the repository's tags record what each channel was given (<channel>/v<version>,
 // published to testing or promoted to another), out of reach of whoever may write the bucket, and
-// a change of an index that lists nothing as new as the newest of them - a release added, checked
-// or promoted, a version withdrawn - is refused with nothing put up, since it would
+// a change of an index that lists nothing as new as the newest of them - a release added, checked,
+// promoted or signed again, a version withdrawn - is refused with nothing put up, since it would
 // roll machines back past that release or keep them from it. The release a change brings is
 // recorded before its index goes up, one withdrawn is no longer the channel's, and a version
 // reserved alone (v<version>), a publish that failed before testing's index, was given none.
@@ -570,6 +571,7 @@ func TestAnIndexPutBackIsNotSignedAgain(t *testing.T) {
 	}{
 		"a release added":   {"testing", published, []string{"-add", "", "-version", "20261007.1", "-key", key.key}, ""},
 		"a release checked": {"testing", published, []string{"-add", "", "-version", "20261007.1", "-check"}, ""},
+		"signed again":      {"testing", published, []string{"-resign", "-key", key.key}, ""},
 		"a version withdrawn": {"testing", append(published, "withdrawn/v20261004.1"),
 			[]string{"-withdraw", "-version", "20261004.1", "-key", key.key}, ""},
 		"a release promoted": {"stable", []string{"stable/v20261005.1", "stable/v20261006.1"},
@@ -669,6 +671,52 @@ func TestTestingsUndatedIndexIsTakenWhileItListsTheNewestRelease(t *testing.T) {
 			}
 			if m, err := update.TakeMarkers(sums); err != nil || m.Channel != "testing" || !m.BestBefore.After(time.Now()) {
 				t.Errorf("the index made from it names %q, current until %s (%v)", m.Channel, m.BestBefore, err)
+			}
+		})
+	}
+}
+
+// A channel's index is signed again as it is (-resign), the same versions and lines, naming its
+// channel and current for update.IndexLife from now: one past its day, which every machine
+// refuses, and testing's from before indexes were dated, held to the versions reserved. Each is
+// held to the record as any change is (TestAnIndexPutBackIsNotSignedAgain).
+func TestAChannelsIndexIsSignedAgainAsItIs(t *testing.T) {
+	key := newTestRelease(t)
+	lines := releaseSums("20261005.1") + releaseSums("20261004.1")
+	for name, c := range map[string]struct {
+		markers string
+		record  []string
+	}{
+		"past its day": {update.MarkersAt("testing", time.Now().Add(-2*update.IndexLife)).Lines(), []string{"testing/v20261005.1"}},
+		"undated":      {"", []string{"v20261004.1", "v20261005.1"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newFakeBucket(t)
+			index, sig := key.signedIndex(t, lines+c.markers)
+			b.put(t, "updates/testing/SHA256SUMS", index)
+			b.put(t, "updates/testing/SHA256SUMS.gpg", sig)
+			co, _ := indexCheckout(t, key, "")
+			recordIn(t, co, c.record...)
+			if said, err := b.channelIndex(t, co, "-channel", "testing", "-resign", "-key", key.key, "-o", "out"); err != nil {
+				t.Fatalf("%v: %s", err, said)
+			}
+			if got := b.versionsIn(t, key, "updates/testing", channelKind); got != "20261005.1 20261004.1" {
+				t.Errorf("testing lists %s", got)
+			}
+			sums, err := update.ParseSums(b.get(t, "updates/testing/SHA256SUMS"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, err := update.TakeMarkers(sums)
+			if err != nil || m.Channel != "testing" || !m.BestBefore.After(time.Now().Add(update.IndexLife-48*time.Hour)) {
+				t.Errorf("the index signed again names %q, current until %s (%v)", m.Channel, m.BestBefore, err)
+			}
+			was, err := update.ParseSums([]byte(lines))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(sums, was) {
+				t.Errorf("signed again with other lines:\n%s", b.get(t, "updates/testing/SHA256SUMS"))
 			}
 		})
 	}

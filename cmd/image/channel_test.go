@@ -486,7 +486,8 @@ func TestAChannelsIndexNamesItsChannel(t *testing.T) {
 }
 
 // channel-index takes a version, where its index goes, the key that signs it (none to -check),
-// and one change: a release added or a version withdrawn.
+// and one change: a release added or a version withdrawn; or, to sign a channel's index again as
+// it is, -resign and no version, of an index there is.
 func TestChannelIndexNeedsAVersionAPlaceAKeyAndOneChange(t *testing.T) {
 	for name, args := range map[string][]string{
 		"no -version":                {"-o", "out", "-key", "k", "-add", "a"},
@@ -501,6 +502,23 @@ func TestChannelIndexNeedsAVersionAPlaceAKeyAndOneChange(t *testing.T) {
 	}
 	if _, err := indexArgs([]string{"-channel", "testing", "-version", "20261004.1", "-o", "out", "-check", "-add", "a", "-new"}); err != nil {
 		t.Errorf("-check without -key: %v", err)
+	}
+	resign := []string{"-o", "out", "-key", "k", "-current", "c", "-resign"}
+	for name, args := range map[string][]string{
+		"-resign with -version":  {"-channel", "testing", "-version", "20261004.1"},
+		"-resign with -add":      {"-channel", "testing", "-add", "a"},
+		"-resign with -withdraw": {"-channel", "testing", "-withdraw"},
+		"-resign of dl's":        {"-kind", "dl"},
+	} {
+		if _, err := indexArgs(append(args, resign...)); err == nil {
+			t.Errorf("%s passed", name)
+		}
+	}
+	if _, err := indexArgs([]string{"-channel", "testing", "-o", "out", "-key", "k", "-new", "-resign"}); err == nil {
+		t.Error("-resign of a first index passed")
+	}
+	if _, err := indexArgs(append([]string{"-channel", "testing"}, resign...)); err != nil {
+		t.Errorf("-resign: %v", err)
 	}
 }
 

@@ -204,14 +204,14 @@ const releasePubring = "keys/release.pgp"
 
 // channelIndex writes a channel's index (-channel): the current one (-current, or -new for a
 // channel's first) with a release added (-add, a release's SHA256SUMS or another channel's index,
-// with -version) or a version withdrawn (-withdraw), and the newest indexVersions kept, current for
-// update.IndexLife; a version the index does not list is withdrawn already, and nothing is written.
-// Each index it reads is the release key's (releasePubring, readSignedIndex), and what it writes it
-// signs with that key (-key) beside it. -kind dl is the same for the sticks at dl.<domain>: its
-// "dropped" lists the sticks the index no longer names, kept out or withdrawn. With -bucket it
-// changes the index the dist bucket holds, at updates/<channel> or dl, as image release does
-// (putIndex); -check makes the index and signs and writes nothing, refusing what the change would
-// refuse.
+// with -version), a version withdrawn (-withdraw), or as it is (-resign), and the newest
+// indexVersions kept, current for update.IndexLife; a version the index does not list is withdrawn
+// already, and nothing is written. Each index it reads is the release key's (releasePubring,
+// readSignedIndex), and what it writes it signs with that key (-key) beside it. -kind dl is the
+// same for the sticks at dl.<domain>: its "dropped" lists the sticks the index no longer names,
+// kept out or withdrawn. With -bucket it changes the index the dist bucket holds, at
+// updates/<channel> or dl, as image release does (putIndex); -check makes the index and signs and
+// writes nothing, refusing what the change would refuse.
 func channelIndex(args []string) error {
 	c, err := indexArgs(args)
 	if err != nil {
@@ -241,8 +241,10 @@ type indexChange struct {
 	// one it makes names; none for dl's.
 	channel string
 	// bucket and at are where the index is in the dist bucket, with -bucket.
-	bucket, at             string
-	withdraw, first, check bool
+	bucket, at string
+	// resign signs the index again as it is, with a new best-before day: a channel no release or
+	// withdrawal reaches for update.IndexLife would otherwise be refused by every machine.
+	withdraw, resign, first, check bool
 	// record is what the repository's tags say each channel was given and what was withdrawn
 	// (recordedReleases); the lifecycle harness's indexes, which no tag records, have none.
 	record releaseRecord
@@ -258,13 +260,14 @@ func indexArgs(args []string) (indexChange, error) {
 	add := fl.String("add", "", "a SHA256SUMS whose -version lines to add: a release's own, or another channel's index")
 	version := fl.String("version", "", "the version -add brings, or -withdraw takes out")
 	withdraw := fl.Bool("withdraw", false, "take -version out instead of adding it")
+	resign := fl.Bool("resign", false, "sign the index again as it is, without -version, -add or -withdraw")
 	to := fl.String("o", "", "where the new index goes (a directory: its SHA256SUMS, and SHA256SUMS.gpg)")
 	ref := fl.String("key", "", "the release key, which signs the new index: a PEM file, or kms:<key>")
 	bucket := fl.String("bucket", "", "the dist bucket whose index to change, instead of -current's")
 	check := fl.Bool("check", false, "make the index, refusing what the change would, and sign and write nothing")
 	_ = fl.Parse(args)
-	if *to == "" || (*ref == "" && !*check) || *version == "" || (*add != "") == *withdraw {
-		return indexChange{}, errors.New("channel-index: -o and -key (but with -check), and -add or -withdraw with -version")
+	if *to == "" || (*ref == "" && !*check) || (*version == "") != *resign || *resign == (*add != "" || *withdraw) || *add != "" && *withdraw {
+		return indexChange{}, errors.New("channel-index: -o and -key (but with -check), and -add or -withdraw with -version, or -resign alone")
 	}
 	// A channel is new only when someone says so: an index that could not be fetched, taken as
 	// empty, would be replaced by one listing a single release, and the versions machines fall
@@ -274,6 +277,8 @@ func indexArgs(args []string) (indexChange, error) {
 		return indexChange{}, errors.New("channel-index: -bucket reads the index it changes, not -current")
 	case *bucket == "" && (*current == "") == !*first:
 		return indexChange{}, errors.New("channel-index: -current, or -new for a channel's first index")
+	case *resign && *first:
+		return indexChange{}, errors.New("channel-index: -resign signs an index there is, not a first")
 	}
 	kind, ok := indexKinds[*kindName]
 	if !ok {
@@ -287,9 +292,11 @@ func indexArgs(args []string) (indexChange, error) {
 		at = "updates/" + *channel
 	} else if *channel != "" {
 		return indexChange{}, errors.New("channel-index: -channel names a channel's index, not dl's")
+	} else if *resign {
+		return indexChange{}, errors.New("channel-index: -resign is a channel's: dl's index names no best-before day")
 	}
 	return indexChange{kind: kind, current: *current, add: *add, version: *version, out: *to, key: *ref, channel: *channel,
-		bucket: *bucket, at: at, withdraw: *withdraw, first: *first, check: *check}, nil
+		bucket: *bucket, at: at, withdraw: *withdraw, resign: *resign, first: *first, check: *check}, nil
 }
 
 // writeIndex makes c's index, each index it reads held to pubring's key, and signs it with c's
@@ -323,6 +330,7 @@ func writeIndex(c indexChange, pubring string) error {
 	}
 	var dropped []string
 	switch {
+	case c.resign:
 	case c.withdraw:
 		if _, ok := idx[c.version]; !ok {
 			return fmt.Errorf("%s: %w", c.version, errNotListed)
@@ -551,6 +559,9 @@ func (r releaseRecord) holds(channel, adding string, idx index, markers update.M
 	return nil
 }
 
+// errNoIndex is a channel with no index in the bucket.
+var errNoIndex = errors.New("no index: -new for a channel's first")
+
 // errUnsigned is an index in the bucket whose signature beside it is missing or not over it.
 var errUnsigned = errors.New("the index and its signature do not verify together")
 
@@ -563,7 +574,7 @@ func readBucketIndex(bucket, sums, sig, file string, keys openpgp.KeyRing) (stri
 		return "", err
 	}
 	if !found {
-		return "", errors.New("no index: -new for a channel's first")
+		return "", errNoIndex
 	}
 	if _, found, err := s3Get(bucket, sig, file+".gpg"); err != nil || !found {
 		return "", cmp.Or(err, fmt.Errorf("%w: no %s", errUnsigned, sig))
