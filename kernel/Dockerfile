@@ -53,11 +53,11 @@ COPY kernel/platform.config kernel/desktop.config /usr/src/fragments/
 # driver a general-purpose distribution builds, as modules. A desktop meets hardware nobody listed
 # when the image was built; a module costs nothing on a machine without its device, while a driver
 # left out is a device that does not work. Pinned by tag and content, like the tarball. A kernel
-# newer than Arch's newest tag (7.3 on the day it came out) builds over the newest tag's: every
+# newer than Arch's newest tag (7.4, over 7.3.10's) builds over the newest tag's: every
 # symbol the base does not know takes olddefconfig's default, a driver new in this kernel is not
 # built, and the log lists them (listnewconfig); Arch's tag for the kernel replaces it when it is.
-ADD --checksum=sha256:fb840cc8fc71666d5c8c65b194737d773e9b8a3667ea563ac713972c1c66205a \
-    https://gitlab.archlinux.org/archlinux/packaging/packages/linux/-/raw/7.3.9.arch1-1/config.x86_64 \
+ADD --checksum=sha256:2c2c01664b1ad474413a9c1ba1df1c27d59d099905defa31c2db4eaf215b3433 \
+    https://gitlab.archlinux.org/archlinux/packaging/packages/linux/-/raw/7.3.10.arch1-1/config.x86_64 \
     /usr/src/base.config
 
 RUN <<EOT
