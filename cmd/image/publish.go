@@ -238,7 +238,9 @@ func (c releaseChange) promote(from, to string) error {
 // stick alone.
 func (c releaseChange) withdraw(channel string) error {
 	// The withdrawal recorded first: channel-index signs no index that lists a version recorded
-	// withdrawn, so an index put back from before this one is not signed again.
+	// withdrawn, so an index put back from before this one is not signed again. Machines take one
+	// put back until its best-before day all the same: against whoever may write the bucket, the
+	// withdrawal holds only once every index signed before it is past its day (update.IndexLife).
 	if err := c.record("refs/tags/withdrawn/v" + c.version); err != nil {
 		return err
 	}

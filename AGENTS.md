@@ -264,7 +264,8 @@ initrd, whose units log to the journal.
 - **Testing gets a release a week with every update, and no person in the loop**: a machine on
   testing should never lag Wolfi's fixes by more than a week, nor its channel's index near its
   30-day BEST-BEFORE. infra's `release` workflow runs `release:weekly` every Monday for main's head:
-  `task lock -- -all` on the builder, then `release:build` of the commit that moved the pins,
+  first `release:resign`, every channel's index signed again as it is, so that a week that builds
+  nothing, or fails, leaves no channel's index nearer its day; then `task lock -- -all` on the builder, then `release:build` of the commit that moved the pins,
   which pushes it to main, without force, only after the harness passed it and before anything is
   signed; a main that moved meanwhile refuses the push and the release stops unsigned. When nothing
   moved and main's head is a release already, it builds nothing. `release:check` takes main's
@@ -277,6 +278,18 @@ initrd, whose units log to the journal.
   `task release:promote` offers it to `stable`; `task release:withdraw` takes a bad one out before
   machines take it. The criterion may be elapsed time, successful boots, a cohort, or a combination
   appropriate to the release's risk.
+- **The bucket's writer is held by the tags and by time, not by the bucket.** Every index is
+  signed with the one release key, names its channel and a best-before day 30 days on
+  (`update.IndexLife`), and machines refuse it after that day. What each channel was given and
+  what was withdrawn is in the repository's tags (`v<V>` reserves a version, `<channel>/v<V>` gives
+  it to a channel just before its index goes up, `withdrawn/v<V>`), and no index is signed again
+  that lists nothing as new as the newest given, or lists one withdrawn. So a withdrawal holds
+  against whoever may write the bucket only once every index signed before it is past its day:
+  for up to 30 days, putting one of those back offers the withdrawn release again. Deleting or
+  corrupting an index freezes machines where they are (they refuse it: fail closed); putting back
+  an older index still current holds them at its newest release until its day, and the next
+  signing of that channel refuses it, which is how it shows. `go test ./cmd/image` holds the
+  record's refusals.
 - **Issues are where problems go**, and where open work goes: the issue forms ask for
   `construct report`, the weekly `watch` workflow files security fixes, and pins and forks behind upstream,
   `release:check` files each harness check that fails on the builder and closes it once the check

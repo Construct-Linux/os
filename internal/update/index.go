@@ -32,8 +32,9 @@ const (
 )
 
 // IndexLife is how long an index stays current once signed: 30 days, so that what whoever may
-// write the bucket can put back is a month old at most, while testing, signed at each release and
-// given one every week, stays current between releases with weeks to spare. A machine offline
+// write the bucket can put back is a month old at most - which is also how long a withdrawal
+// waits before an index from before it can no longer be put back - while every channel's, signed
+// again each week (image release resign), stays current with weeks to spare. A machine offline
 // longer only finds the index current again when it is back.
 const IndexLife = 30 * 24 * time.Hour
 
