@@ -218,7 +218,7 @@ func TestTheBuilderChecksACommitBeforeItBuildsIt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
-			w.env = append(w.env, "CONSTRUCT_BUILDER=builder", "CONSTRUCT_PACKAGES_BUCKET=packages", "CONSTRUCT_DIST_BUCKET=dist")
+			w.builder()
 			w.stub("git", `[ "$1" = describe ] || exit 0
 `+c.describe)
 			// go test records the base it compares with, a call of its own named "base<".
@@ -226,10 +226,6 @@ func TestTheBuilderChecksACommitBeforeItBuildsIt(t *testing.T) {
 rec=$(printf '%s\x1f' "base<" "$CONSTRUCT_BASE_REF")
 printf '%s\x1e' "$rec" >> "$STANDIN_LOG"
 `+c.goTest)
-			for _, p := range []string{"gofmt", "install", "construct-github-token", "nproc"} {
-				w.stub(p, "")
-			}
-			w.stub("tee", "cat")
 			out, err := w.task(c.task...)
 			if (err == nil) != c.checked {
 				t.Fatalf("task %s: %v, want it to pass %v\n%s", c.task[0], err, c.checked, out)

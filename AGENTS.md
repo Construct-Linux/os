@@ -169,7 +169,8 @@ falling back from a release that does not come up.
   every recipe must be built at its current version first (`task packages`). Where that is hours of
   downloads, `release:lock` (infra's release workflow, or `task release JOB=release:lock`) runs
   it on the builder from its cache and pushes the locks' commit to `lock/<commit>`, for a person
-  to put on main, which takes no push past its checks but a person's. `task update` is the
+  to put on main past its checks; the one push to main that is not a person's is `release:weekly`'s
+  (Releases). `task update` is the
   whole move before a release: it stops at a recipe Wolfi passed (`image lock passed`), then the
   builder's cache when `CONSTRUCT_PACKAGES_BUCKET` is set, prune, `task packages`,
   `task lock -- -all`, `task check`. Then the
@@ -260,6 +261,15 @@ initrd, whose units log to the journal.
   `release:check` is the same builder's harness without the release, the way to know a commit is
   releasable without needing a person's machine: a laptop's load and disk decide whether the
   harness's machines keep their timings, and a full run can stall it.
+- **Testing gets a release a week with every update, and no person in the loop**: a machine on
+  testing should never lag Wolfi's fixes by more than a week, nor its channel's index near its
+  30-day BEST-BEFORE. infra's `release` workflow runs `release:weekly` every Monday for main's head:
+  `task lock -- -all` on the builder, then `release:build` of the commit that moved the pins,
+  which pushes it to main, without force, only after the harness passed it and before anything is
+  signed; a main that moved meanwhile refuses the push and the release stops unsigned. When nothing
+  moved and main's head is a release already, it builds nothing. `release:check` takes main's
+  commits and that one other shape, a single commit over main that changes the three locks alone.
+  `go test ./internal/taskfile` holds each of these.
 - **Versions are CalVer**, `vYYYYMMDD.N`; files carry them without the v.
 - **Machines follow channels**: a channel is a signed SHA256SUMS of its newest releases at the
   update CDN. A release goes to `testing`; promote it only after its stated soak criterion and

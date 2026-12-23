@@ -542,11 +542,12 @@ tasks:
 
   # A release. It is built on an EC2 machine that exists for this one job (infra builder.tf): the
   # keys are KMS's and never leave it, and nothing is left running after. infra's release workflow
-  # (or task release) launches it; the builder runs release:check or release:build; a person
-  # promotes what testing proved (release:promote).
+  # (or task release) launches it; the builder runs release:check, release:build, release:lock or
+  # release:weekly, the workflow's every Monday; a person promotes what testing proved
+  # (release:promote).
 
   release:
-    desc: "Launch an EC2 builder (infra) for this commit, which runs JOB - release:build by default, release:check for the harness alone, release:lock for task lock - and terminates, at 2 hours at the latest. NEW=true for the first release, which starts dl's and testing's indexes. The commit must be pushed; needs AWS credentials. infra's release workflow does the same from GitHub Actions. Follow it with task release:log."
+    desc: "Launch an EC2 builder (infra) for this commit, which runs JOB - release:build by default, release:check for the harness alone, release:lock for task lock, release:weekly for every pin moved and released - and terminates, at 2 hours at the latest. NEW=true for the first release, which starts dl's and testing's indexes. The commit must be pushed; needs AWS credentials. infra's release workflow does the same from GitHub Actions. Follow it with task release:log."
     vars:
       COMMIT:
         sh: git rev-parse HEAD
@@ -556,8 +557,8 @@ tasks:
         msg: commit first - the builder builds the commit, not this checkout
       - sh: git fetch -q origin main && git merge-base --is-ancestor {{.COMMIT}} origin/main
         msg: push to main first - the builder clones the commit from GitHub, and builds only main's
-      - sh: '[ "{{.JOB}}" = release:build ] || [ "{{.JOB}}" = release:check ] || [ "{{.JOB}}" = release:lock ]'
-        msg: JOB is release:build, release:check or release:lock
+      - sh: '[ "{{.JOB}}" = release:build ] || [ "{{.JOB}}" = release:check ] || [ "{{.JOB}}" = release:lock ] || [ "{{.JOB}}" = release:weekly ]'
+        msg: JOB is release:build, release:check, release:lock or release:weekly
     cmds:
       # What would fail melange's clone fails here, not on a builder 25 minutes in.
       - go run ./cmd/image packages sources
@@ -576,9 +577,14 @@ tasks:
     preconditions:
       - sh: test -n "$CONSTRUCT_BUILDER"
         msg: release:check runs on the builder (infra's release workflow, or task release JOB=release:check, launches one)
-      # Only main's commits are checked and released: what testing receives is what main holds.
-      - sh: git merge-base --is-ancestor HEAD origin/main
-        msg: "the builder builds main's commits only"
+      # Only main's commits are checked and released: what testing receives is what main holds. The
+      # one other is release:weekly's: a single commit over main that changes the locks and nothing
+      # else, which release:build puts on main once the harness passed it.
+      - sh: >-
+          git merge-base --is-ancestor HEAD origin/main ||
+          { ! git rev-parse -q --verify HEAD^2 >/dev/null && git merge-base --is-ancestor HEAD^ origin/main &&
+          git diff --quiet HEAD^ HEAD -- . ':!image/apko.lock.yaml' ':!image/initrd/apko.lock.yaml' ':!build/tools/apko.lock.yaml'; }
+        msg: "the builder builds main's commits only, or one over main that changes the locks alone"
     vars:
       # The base task check compares with: the newest release, which machines last updated to and
       # whose packages the cache holds. Without one - no tag, or a clone without the history -
@@ -633,6 +639,17 @@ tasks:
         sh: echo "lock/$(git rev-parse --short=12 HEAD)"
     cmds:
       - echo "lock of $(git rev-parse --short HEAD)"
+      - task: release:lock:commit
+        vars: {CLI_ARGS: '{{.CLI_ARGS}}'}
+      # A person puts the branch on main: it is the builder's, and a run again replaces it.
+      - >-
+        if git merge-base --is-ancestor HEAD origin/main; then :;
+        else git push -q origin "+HEAD:refs/heads/{{.BRANCH}}" && echo "release:lock: pushed {{.BRANCH}}"; fi
+
+  release:lock:commit:
+    desc: "task lock (its CLI_ARGS) from the builder's cache and the recipes it lacks, and the locks it moved committed here, by the builder: release:lock's and release:weekly's."
+    internal: true
+    cmds:
       - defer: >-
           {{if .EXIT_CODE}}for r in $(sort -u .cache/failed 2>/dev/null); do
           echo "FAILED: recipe $r (recipes/$r.log)"; tail -30 .cache/logs/$r.log | sed 's/^/  /';
@@ -643,15 +660,31 @@ tasks:
       - task: packages
       - task: lock
         vars: {CLI_ARGS: '{{.CLI_ARGS}}'}
-      # main takes no push but a person's, past its required checks: the branch is the builder's,
-      # and a run again replaces it.
       - >-
-        if git diff --quiet image/ build/tools/; then echo "release:lock: the locks already pin what the recipes build";
+        if git diff --quiet image/ build/tools/; then echo "release:lock:commit: the locks already pin what the recipes build";
         else git add image/apko.lock.yaml image/initrd/apko.lock.yaml build/tools/apko.lock.yaml &&
         git -c user.name="construct builder" -c user.email="construct-builder@users.noreply.github.com"
         commit -q -m "image: lock what the recipes build at $(git rev-parse --short HEAD)"
-        -m "task lock {{.CLI_ARGS}} on builder $CONSTRUCT_BUILDER, which built both roots and construct-tools from these locks." -m "$(git diff --cached -U0 image/ build/tools/ | grep -E '^[-+] ')" &&
-        git push -q origin "+HEAD:refs/heads/{{.BRANCH}}" && echo "release:lock: pushed {{.BRANCH}}"; fi
+        -m "task lock {{.CLI_ARGS}} on builder $CONSTRUCT_BUILDER, which built both roots and construct-tools from these locks." -m "$(git diff --cached -U0 image/ build/tools/ | grep -E '^[-+] ')"; fi
+
+  release:weekly:
+    desc: "On the builder (CONSTRUCT_BUILDER), for main's newest commit: every Wolfi pin moved (release:lock with -- -all), then release:build of the commit, which puts the locks' commit on main once the harness passed it. Nothing is built when main and its pins are a release's already. infra's release workflow runs it every week: testing gets every update without a person."
+    preconditions:
+      - sh: test -n "$CONSTRUCT_BUILDER"
+        msg: release:weekly runs on the builder (infra's release workflow, or task release JOB=release:weekly, launches one)
+      # The locks' commit goes on main by a push that is no force: over main's head, or not at all.
+      - sh: '[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]'
+        msg: "release:weekly releases main's head only"
+    vars:
+      HEAD_RELEASED: git describe --tags --exact-match --match 'v[0-9]*' HEAD >/dev/null 2>&1
+    cmds:
+      - task: release:lock:commit
+        vars: {CLI_ARGS: '-all'}
+      - cmd: >-
+          echo "release:weekly: nothing new since $(git describe --tags --exact-match --match 'v[0-9]*' HEAD), released from this commit"
+        if: '{{.HEAD_RELEASED}}'
+      - task: release:build
+        if: '! {{.HEAD_RELEASED}}'
 
   release:build:
     desc: "On the builder (CONSTRUCT_BUILDER): release:check, then the release - built with the next vYYYYMMDD.N, signed with KMS - scanned, published and offered to testing."
@@ -663,6 +696,11 @@ tasks:
       - echo "release {{.VERSION}} of $(git rev-parse --short HEAD)"
       # A release whose checks fail is not built, and its stick is made from the roots they tested.
       - task: release:check
+      # release:weekly's commit of the locks goes on main before anything is signed: a release is
+      # of main's commits. No force: a main that moved meanwhile refuses it, and the release stops.
+      - >-
+        if git merge-base --is-ancestor HEAD origin/main; then :;
+        else git push -q origin HEAD:refs/heads/main && echo "release:build: put $(git rev-parse --short HEAD) on main"; fi
       - task: usb
         vars: {CLI_ARGS: '-version {{.VERSION}}', KMS: 'true'}
       - task: scan
