@@ -47,14 +47,14 @@ func TestChannel(t *testing.T) {
 	}
 }
 
-// defaultComponent is the default component's transfers as systemd-sysupdate finds them
-// (sysupdate.d(5)), each by its source's URL: in /etc, /run, /usr/local/lib and /usr/lib's
-// sysupdate.d, a name in an earlier one hides the later ones', and a link to /dev/null masks it.
-func defaultComponent(t *testing.T, root string) map[string]string {
+// component is component dir's transfers as systemd-sysupdate finds them (sysupdate.d(5)), each by
+// its source's URL: in /etc, /run, /usr/local/lib and /usr/lib's dir, a name in an earlier one
+// hides the later ones', a link to /dev/null masks it, and one it cannot read reads nothing.
+func component(t *testing.T, root, dir string) map[string]string {
 	t.Helper()
 	got, seen := map[string]string{}, map[string]bool{}
-	for _, dir := range []string{"etc", "run", "usr/local/lib", "usr/lib"} {
-		files, _ := filepath.Glob(filepath.Join(root, dir, "sysupdate.d", "*.transfer"))
+	for _, at := range []string{"etc", "run", "usr/local/lib", "usr/lib"} {
+		files, _ := filepath.Glob(filepath.Join(root, at, dir, "*.transfer"))
 		for _, f := range files {
 			name := filepath.Base(f)
 			if seen[name] {
@@ -69,10 +69,14 @@ func defaultComponent(t *testing.T, root string) map[string]string {
 			}
 			b, err := os.ReadFile(f)
 			if err != nil {
-				t.Fatal(err)
+				continue
 			}
+			section := ""
 			for _, line := range strings.Split(string(b), "\n") {
-				if url, ok := strings.CutPrefix(line, "Path="); ok {
+				if strings.HasPrefix(line, "[") {
+					section = line
+				}
+				if url, ok := strings.CutPrefix(line, "Path="); ok && section == "[Source]" {
 					got[name] = url
 				}
 			}
@@ -86,34 +90,25 @@ func defaultComponent(t *testing.T, root string) map[string]string {
 // channel's transfers, a person's override of one included, and none of another channel's - also
 // once a boot has emptied /run, from each start of systemd-sysupdated (construct channel --link).
 func TestChannelLeadsTheDefaultComponent(t *testing.T) {
-	root := t.TempDir()
+	c := newIndexCDN(t)
+	root := c.root
 	transfer := func(dir, name, url string) {
-		p := filepath.Join(root, dir, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte("[Source]\nType=url-file\nPath="+url+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeFile(t, filepath.Join(root, dir, name), []byte("[Source]\nType=url-file\nPath="+url+"\n"))
 	}
 	names := []string{"10-root-verity.transfer", "20-root.transfer", "90-uki.transfer"}
-	for _, n := range names {
-		transfer("usr/lib/sysupdate.d", n, "https://u.example/testing")
-		transfer("usr/lib/sysupdate.testing.d", n, "https://u.example/testing")
-		transfer("usr/lib/sysupdate.stable.d", n, "https://u.example/stable")
-	}
 	// One of the default's that no channel has, and a person's own source for stable's root.
-	transfer("usr/lib/sysupdate.d", "30-old.transfer", "https://u.example/testing")
-	transfer("etc/sysupdate.stable.d", "20-root.transfer", "https://mirror.example/stable")
+	transfer("usr/lib/sysupdate.d", "30-old.transfer", c.srv.URL+"/testing")
+	transfer("etc/sysupdate.stable.d", "20-root.transfer", c.srv.URL+"/mirror")
+	c.serve(t, "mirror", "CONSTRUCT-CHANNEL-stable", bestBefore(30))
 	of := func(urls ...string) map[string]string {
 		m := map[string]string{}
 		for i, n := range names {
-			m[n] = urls[i]
+			m[n] = c.srv.URL + "/" + urls[i]
 		}
 		return m
 	}
-	onStable := of("https://u.example/stable", "https://mirror.example/stable", "https://u.example/stable")
-	onTesting := of("https://u.example/testing", "https://u.example/testing", "https://u.example/testing")
+	onStable := of("stable", "mirror", "stable")
+	onTesting := of("testing", "testing", "testing")
 	for _, step := range []struct {
 		args []string
 		want map[string]string
@@ -125,7 +120,7 @@ func TestChannelLeadsTheDefaultComponent(t *testing.T) {
 		if err := channelCmd(step.args, io.Discard, root); err != nil {
 			t.Fatal(err)
 		}
-		if got := defaultComponent(t, root); !maps.Equal(got, step.want) {
+		if got := component(t, root, "sysupdate.d"); !maps.Equal(got, step.want) {
 			t.Errorf("following %s, the default component reads %v", step.args[0], got)
 		}
 	}
@@ -136,26 +131,9 @@ func TestChannelLeadsTheDefaultComponent(t *testing.T) {
 	if err := channelCmd([]string{"--link"}, io.Discard, root); err != nil {
 		t.Fatal(err)
 	}
-	if got := defaultComponent(t, root); !maps.Equal(got, onStable) {
+	if got := component(t, root, "sysupdate.d"); !maps.Equal(got, onStable) {
 		t.Errorf("after a boot, following stable, the default component reads %v", got)
 	}
-}
-
-// laidRoot is a root with the transfers cmd/image lays: the default component and each channel's
-// own, every transfer reading its channel's index.
-func laidRoot(t *testing.T) string {
-	t.Helper()
-	root := t.TempDir()
-	for dir, url := range map[string]string{
-		"usr/lib/sysupdate.d":         "https://u.example/testing",
-		"usr/lib/sysupdate.testing.d": "https://u.example/testing",
-		"usr/lib/sysupdate.stable.d":  "https://u.example/stable",
-	} {
-		for _, n := range []string{"10-root-verity.transfer", "20-root.transfer", "90-uki.transfer"} {
-			writeFile(t, filepath.Join(root, dir, n), []byte("[Source]\nType=url-file\nPath="+url+"\n"))
-		}
-	}
-	return root
 }
 
 // The channel file is construct channel's, and only construct channel reads it: what it did not
@@ -171,18 +149,19 @@ func TestAChannelFileConstructChannelDidNotWriteIsRefused(t *testing.T) {
 		"none":           "# stable\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			root := laidRoot(t)
+			c := newIndexCDN(t)
+			root := c.root
 			writeFile(t, filepath.Join(root, channelFile), []byte(body))
 			if err := channelCmd(nil, io.Discard, root); err == nil {
 				t.Error("construct channel read it")
 			}
 			if err := channelCmd([]string{"--link"}, io.Discard, root); err == nil {
-				t.Errorf("--link read it, and linked the default component to %v", defaultComponent(t, root))
+				t.Errorf("--link read it, and linked the default component to %v", component(t, root, "sysupdate.d"))
 			}
 			if err := channelCmd([]string{"stable"}, io.Discard, root); err != nil {
 				t.Fatal(err)
 			}
-			if got := defaultComponent(t, root)["20-root.transfer"]; got != "https://u.example/stable" {
+			if got := component(t, root, "sysupdate.d")["20-root.transfer"]; got != c.srv.URL+"/stable" {
 				t.Errorf("following stable again, the default component's root reads %s", got)
 			}
 		})
@@ -193,7 +172,8 @@ func TestAChannelFileConstructChannelDidNotWriteIsRefused(t *testing.T) {
 // (construct channel --link), and may at the same moment: each makes every link, and neither
 // fails on the other's half-made one.
 func TestLinksMadeAtOnceAreEachMade(t *testing.T) {
-	root := laidRoot(t)
+	c := newIndexCDN(t)
+	root := c.root
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
 	for range 2 {
@@ -211,7 +191,7 @@ func TestLinksMadeAtOnceAreEachMade(t *testing.T) {
 	for err := range errs {
 		t.Error(err)
 	}
-	if got := defaultComponent(t, root); len(got) != 3 || got["20-root.transfer"] != "https://u.example/testing" {
+	if got := component(t, root, "sysupdate.d"); len(got) != 3 || got["20-root.transfer"] != c.srv.URL+"/testing" {
 		t.Errorf("the default component reads %v", got)
 	}
 }
@@ -222,14 +202,15 @@ func TestLinksMadeAtOnceAreEachMade(t *testing.T) {
 // systemd-sysupdate takes unchecked.
 func TestTheChannelFileNamesAChannelReleasesAreOfferedOn(t *testing.T) {
 	for _, ch := range []string{"/../../var/tmp/evil", "beta", `"stable"`} {
-		root := laidRoot(t)
+		c := newIndexCDN(t)
+		root := c.root
 		writeFile(t, filepath.Join(root, "var/tmp/evil.d/20-root.transfer"), []byte("[Source]\nType=regular-file\nPath=/var/tmp\n"))
 		writeFile(t, filepath.Join(root, channelFile), []byte(channelLine+ch+"\n"))
 		if err := channelCmd(nil, io.Discard, root); err == nil {
 			t.Errorf("%s: construct channel read it", ch)
 		}
 		if err := channelCmd([]string{"--link"}, io.Discard, root); err == nil {
-			t.Errorf("%s: --link read it, and linked the default component to %v", ch, defaultComponent(t, root))
+			t.Errorf("%s: --link read it, and linked the default component to %v", ch, component(t, root, "sysupdate.d"))
 		}
 	}
 }
@@ -238,7 +219,8 @@ func TestTheChannelFileNamesAChannelReleasesAreOfferedOn(t *testing.T) {
 // channel no longer has goes, every one of them, and a link a cut-off --link left half-made is
 // replaced by the whole one.
 func TestLinkingTakesOutWhatTheChannelHasNot(t *testing.T) {
-	root := laidRoot(t)
+	c := newIndexCDN(t)
+	root := c.root
 	at := filepath.Join(root, linkedDefault)
 	for _, name := range []string{"30-old.transfer", "40-older.transfer", ".20-root.transfer.new"} {
 		if err := os.MkdirAll(at, 0o755); err != nil {
@@ -262,7 +244,7 @@ func TestLinkingTakesOutWhatTheChannelHasNot(t *testing.T) {
 	if strings.Join(names, " ") != "10-root-verity.transfer 20-root.transfer 90-uki.transfer" {
 		t.Errorf("the default component holds %v", names)
 	}
-	if got := defaultComponent(t, root)["20-root.transfer"]; got != "https://u.example/testing" {
+	if got := component(t, root, "sysupdate.d")["20-root.transfer"]; got != c.srv.URL+"/testing" {
 		t.Errorf("the default component's root reads %s", got)
 	}
 }
@@ -275,7 +257,7 @@ func TestRootFollowsTheMachinesChannel(t *testing.T) {
 	}
 	usr, etc, run := over(t, "/usr/lib"), over(t, "/etc"), over(t, "/run")
 	for _, dir := range []string{"sysupdate.d", "sysupdate.stable.d", "sysupdate.testing.d"} {
-		writeFile(t, filepath.Join(usr, dir, "20-root.transfer"), []byte("[Source]\nType=url-file\nPath=https://u.example/"+dir+"\n"))
+		writeFile(t, filepath.Join(usr, dir, "20-root.transfer"), []byte("[Source]\nType=regular-file\nPath=/var/updates/"+dir+"\n"))
 	}
 	var out strings.Builder
 	if err := channelCmd([]string{"stable"}, &out, "/"); err != nil {

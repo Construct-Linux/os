@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,8 +31,8 @@ type indexCDN struct {
 	at   map[string][2][]byte
 }
 
-// newIndexCDN is a CDN and a root with the transfers cmd/image lays, reading it, and its release
-// key's public half.
+// newIndexCDN is a CDN serving each channel's own index, current, and a root with the transfers
+// cmd/image lays, reading it, and its release key's public half.
 func newIndexCDN(t *testing.T) *indexCDN {
 	t.Helper()
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -67,6 +68,7 @@ func newIndexCDN(t *testing.T) *indexCDN {
 		for _, n := range []string{"10-root-verity.transfer", "20-root.transfer", "90-uki.transfer"} {
 			writeFile(t, filepath.Join(c.root, "usr/lib", dir, n), []byte("[Source]\nType=url-file\nPath="+c.srv.URL+"/"+ch+"\nMatchPattern=x\n\n[Target]\nType=partition\nPath=auto\n"))
 		}
+		c.serve(t, ch, "CONSTRUCT-CHANNEL-"+ch, bestBefore(30))
 	}
 	return c
 }
@@ -90,14 +92,18 @@ func (c *indexCDN) serve(t *testing.T, at string, markers ...string) {
 	c.at[at] = [2][]byte{[]byte(sums), sig}
 }
 
+// gone takes the index at the channel's place away.
+func (c *indexCDN) gone(at string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.at, at)
+}
+
 // follow makes the machine follow ch, and answers whether the check before an update takes the
 // index at its place.
 func (c *indexCDN) follow(t *testing.T, ch string) error {
 	t.Helper()
-	if err := channelCmd([]string{ch}, io.Discard, c.root); err != nil {
-		t.Fatal(err)
-	}
-	return channelCmd([]string{"--check"}, io.Discard, c.root)
+	return channelCmd([]string{ch}, io.Discard, c.root)
 }
 
 // bestBefore is systemd-sysupdate's freshness marker for the day d days from today.
@@ -110,7 +116,6 @@ func bestBefore(d int) string {
 // no person promoted. A machine takes only an index that names the channel it follows.
 func TestAMachineRefusesAnotherChannelsIndex(t *testing.T) {
 	c := newIndexCDN(t)
-	c.serve(t, "stable", "CONSTRUCT-CHANNEL-stable", bestBefore(30))
 	if err := c.follow(t, "stable"); err != nil {
 		t.Fatalf("stable's own index, current: refused: %v", err)
 	}
@@ -118,7 +123,7 @@ func TestAMachineRefusesAnotherChannelsIndex(t *testing.T) {
 	if err := c.follow(t, "stable"); !errors.Is(err, update.ErrOtherChannel) {
 		t.Errorf("following stable, testing's index at stable's place: %v", err)
 	}
-	if got := defaultComponent(t, c.root); len(got) != 0 {
+	if got := component(t, c.root, "sysupdate.d"); len(got) != 0 {
 		t.Errorf("refused, the default component still reads %v", got)
 	}
 	c.serve(t, "stable", bestBefore(30))
@@ -144,7 +149,7 @@ func TestAMachineRefusesAnIndexPastItsDay(t *testing.T) {
 	if err := c.follow(t, "testing"); !errors.Is(err, update.ErrStale) {
 		t.Errorf("an index past its day: %v", err)
 	}
-	if got := defaultComponent(t, c.root); len(got) != 0 {
+	if got := component(t, c.root, "sysupdate.d"); len(got) != 0 {
 		t.Errorf("refused, the default component still reads %v", got)
 	}
 	c.serve(t, "testing", "CONSTRUCT-CHANNEL-testing")
@@ -158,34 +163,138 @@ func TestAMachineRefusesAnIndexPastItsDay(t *testing.T) {
 // /dev/null or of a local source reads no index, and a link is followed inside the root.
 func TestTheCheckReadsTheIndexesSysupdateReads(t *testing.T) {
 	c := newIndexCDN(t)
-	c.serve(t, "testing", "CONSTRUCT-CHANNEL-testing", bestBefore(30))
-	if err := c.follow(t, "testing"); err != nil {
+	link := func() error { return channelCmd([]string{"--link"}, io.Discard, c.root) }
+	if err := link(); err != nil {
 		t.Fatalf("testing's own index: %v", err)
 	}
 	transfer := func(path, typ, url string) {
 		writeFile(t, filepath.Join(c.root, path), []byte("[Source]\nType="+typ+"\nPath="+url+"\n\n[Target]\nType=partition\nPath=auto\n"))
 	}
 	transfer("etc/sysupdate.d/90-uki.transfer", "url-file", c.srv.URL+"/mirror")
-	if err := channelCmd([]string{"--check"}, io.Discard, c.root); err == nil {
+	if err := link(); err == nil {
 		t.Error("a person's source with no index: taken")
 	}
 	c.serve(t, "mirror", "CONSTRUCT-CHANNEL-stable", bestBefore(30))
-	if err := channelCmd([]string{"--check"}, io.Discard, c.root); !errors.Is(err, update.ErrOtherChannel) {
+	if err := link(); !errors.Is(err, update.ErrOtherChannel) {
 		t.Errorf("a person's source, with stable's index, on testing: %v", err)
 	}
 	c.serve(t, "mirror", "CONSTRUCT-CHANNEL-testing", bestBefore(30))
-	if err := channelCmd([]string{"--check"}, io.Discard, c.root); err != nil {
+	if err := link(); err != nil {
 		t.Errorf("a person's source, with testing's index: %v", err)
 	}
 	transfer("usr/lib/sysupdate.testing.d/30-masked.transfer", "url-file", c.srv.URL+"/nowhere")
 	transfer("etc/sysupdate.d/40-local.transfer", "regular-file", c.srv.URL+"/nowhere")
-	if err := os.Symlink("/dev/null", filepath.Join(c.root, "etc/sysupdate.d/30-masked.transfer")); err != nil {
-		t.Fatal(err)
+	for _, dir := range []string{"etc/sysupdate.d", "etc/sysupdate.testing.d"} {
+		if err := os.MkdirAll(filepath.Join(c.root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/dev/null", filepath.Join(c.root, dir, "30-masked.transfer")); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := channelCmd([]string{"--link"}, io.Discard, c.root); err != nil {
-		t.Fatal(err)
-	}
-	if err := channelCmd([]string{"--check"}, io.Discard, c.root); err != nil {
+	if err := link(); err != nil {
 		t.Errorf("with a masked transfer and a local source: %v", err)
 	}
+}
+
+// What systemd runs of each updater before its systemd-sysupdate reads a component - the daily
+// construct-update.service, and systemd-sysupdated, GNOME Software's, which offers the default
+// component and each channel's own - leaves no component reading an index it did not take as its
+// channel's and current, after a start that took them all: one refused, out of reach, or not read
+// for an error of the machine's own leaves its component, or every one, reading nothing, and an
+// updater stops only while the default component would read nothing. A component whose index is
+// taken reads it, the default the followed channel's, also while another's is refused.
+func TestTheUpdatersReadOnlyACheckedIndex(t *testing.T) {
+	units := []string{
+		"../../image/rootfs/usr/lib/systemd/system/construct-update.service",
+		"../../image/rootfs/usr/lib/systemd/system/systemd-sysupdated.service.d/10-construct.conf",
+	}
+	none := map[string]string{"sysupdate.d": "", "sysupdate.testing.d": "", "sysupdate.stable.d": ""}
+	for name, s := range map[string]struct {
+		change func(t *testing.T, c *indexCDN)
+		// reads is each component's transfers' source, "testing" or "stable" at the CDN, or none.
+		reads map[string]string
+	}{
+		"every index current": {func(*testing.T, *indexCDN) {}, map[string]string{"sysupdate.d": "testing", "sysupdate.testing.d": "testing", "sysupdate.stable.d": "stable"}},
+		"testing's past its day": {func(t *testing.T, c *indexCDN) { c.serve(t, "testing", "CONSTRUCT-CHANNEL-testing", bestBefore(-1)) },
+			map[string]string{"sysupdate.d": "", "sysupdate.testing.d": "", "sysupdate.stable.d": "stable"}},
+		"testing's out of reach": {func(_ *testing.T, c *indexCDN) { c.gone("testing") },
+			map[string]string{"sysupdate.d": "", "sysupdate.testing.d": "", "sysupdate.stable.d": "stable"}},
+		"stable's another channel's": {func(t *testing.T, c *indexCDN) { c.serve(t, "stable", "CONSTRUCT-CHANNEL-testing", bestBefore(30)) },
+			map[string]string{"sysupdate.d": "testing", "sysupdate.testing.d": "testing", "sysupdate.stable.d": ""}},
+		"stable with no index yet": {func(_ *testing.T, c *indexCDN) { c.gone("stable") },
+			map[string]string{"sysupdate.d": "testing", "sysupdate.testing.d": "testing", "sysupdate.stable.d": ""}},
+		"the keyring unreadable": {func(t *testing.T, c *indexCDN) {
+			if err := os.Remove(filepath.Join(c.root, update.KeyringPath)); err != nil {
+				t.Fatal(err)
+			}
+		}, none},
+		"a transfer unreadable": {func(t *testing.T, c *indexCDN) {
+			if err := os.MkdirAll(filepath.Join(c.root, "etc/sysupdate.d/20-root.transfer"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, none},
+		"a channel file construct did not write": {func(t *testing.T, c *indexCDN) {
+			writeFile(t, filepath.Join(c.root, channelFile), []byte("SYSUPDATE_COMPONENT=\"--component=stable\"\n"))
+		}, none},
+		"/run that cannot be written": {func(t *testing.T, c *indexCDN) {
+			if err := os.RemoveAll(filepath.Join(c.root, "run")); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(c.root, "run"), nil)
+		}, nil},
+	} {
+		for _, unit := range units {
+			t.Run(name+"/"+filepath.Base(unit), func(t *testing.T) {
+				c := newIndexCDN(t)
+				if !startUnit(t, c.root, unit) {
+					t.Fatal("with every index current, it did not start")
+				}
+				s.change(t, c)
+				started := startUnit(t, c.root, unit)
+				got := map[string]string{}
+				for dir := range none {
+					got[dir] = ""
+					for _, url := range component(t, c.root, dir) {
+						got[dir] = strings.TrimPrefix(url, c.srv.URL+"/")
+					}
+				}
+				if started && !maps.Equal(got, s.reads) || !started && s.reads["sysupdate.d"] != "" {
+					t.Errorf("started %v, and systemd-sysupdate reads %v, want %v", started, got, s.reads)
+				}
+			})
+		}
+	}
+}
+
+// startUnit runs what systemd runs of unit before its systemd-sysupdate reads a component: each
+// construct channel line in order, on root, stopping at one that fails unless the line takes its
+// failure (-), and answers whether the unit got to systemd-sysupdate.
+func startUnit(t *testing.T, root, unit string) bool {
+	t.Helper()
+	b, err := os.ReadFile(unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	section := ""
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(line, "[") {
+			section = line
+		}
+		key, cmd, _ := strings.Cut(line, "=")
+		if section != "[Service]" || key != "ExecStartPre" && key != "ExecStart" {
+			continue
+		}
+		args := strings.Fields(strings.TrimLeft(cmd, "-@:+!|"))
+		if filepath.Base(args[0]) != "construct" {
+			return true
+		}
+		if args[1] != "channel" {
+			t.Fatalf("%s runs %s, of which this test cannot say what systemd-sysupdate reads", unit, cmd)
+		}
+		if err := channelCmd(args[2:], io.Discard, root); err != nil && !strings.HasPrefix(cmd, "-") {
+			return false
+		}
+	}
+	return true
 }

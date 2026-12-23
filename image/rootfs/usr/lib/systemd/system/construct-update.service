@@ -14,12 +14,11 @@ ConditionPathExists=/dev/mapper/var
 Type=oneshot
 # The default component, made the followed channel's as before systemd-sysupdated starts
 # (systemd-sysupdated.service.d): GNOME Software's updates and these follow the one channel
-# construct reads, and a channel file it did not write stops both.
+# construct reads. It is linked only once the channel's index names the channel and its
+# best-before day has not come - whoever may write the bucket could otherwise copy testing's signed
+# index to stable's place, or put back an old one, and both verify - and stays masked otherwise,
+# which stops this.
 ExecStartPre=/usr/bin/construct channel --link
-# The channel's index is refused unless it names the channel and its best-before day has not come:
-# whoever may write the bucket could otherwise copy testing's signed index to stable's place, or
-# put back an old one, and both verify.
-ExecStartPre=/usr/bin/construct channel --check
 # An update that stopped half way - a refused kernel image after its slot was written, a lost
 # network - is never booted (it has no kernel image), but systemd-sysupdate will not write that
 # version again until it is vacuumed.
