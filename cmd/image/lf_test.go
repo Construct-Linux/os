@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -556,6 +557,69 @@ func lastResult(t *testing.T, r *report) result {
 		t.Fatal("no check recorded")
 	}
 	return r.results[len(r.results)-1]
+}
+
+// The overview: its ground is the boot's black, and its card draws the wallpaper small, its mark
+// where the guest's wallpaper puts it, half way down this one, within lfCardMarkTol, in the
+// screenshot's pixels at 2x; the card's edge, where the next workspace's shows, is not the mark.
+// No card, no mark in it, or a guest without the wallpaper fails the check, saying which.
+func TestOverviewMark(t *testing.T) {
+	wall := solid(40, 100, tBlack)
+	fill(wall, pixels.Rect{X: 10, Y: 45, W: 20, H: 10}, tAccent)
+	enc := ""
+	if p := filepath.Join(t.TempDir(), "wall.png"); pixels.WritePNG(p, wall) == nil {
+		b, _ := os.ReadFile(p)
+		enc = base64.StdEncoding.EncodeToString(b)
+	}
+	has := true
+	newFakeVM(t, func(script string) (string, int) {
+		if has && strings.Contains(script, brandWallpaper) {
+			return enc, 0
+		}
+		return "", 1
+	})
+	// The card is 100,100 200x200 on the stage, 200,200 400x400 in the screenshot: its middle row
+	// is 400, and the mark is looked for 16 px inside it.
+	card := &lfLook{X: 100, Y: 100, W: 200, H: 200}
+	for _, c := range []struct {
+		card   *lfLook
+		markY  int
+		has    bool
+		ok     bool
+		detail string
+	}{
+		{card, 400, true, true, "centred at (400, 400), want y 400±12"},
+		{card, 412, true, true, "centred at (400, 412)"},
+		{card, 413, true, false, "centred at (400, 413)"},
+		{card, 0, true, false, "no mark in the card 400x400+200+200"},
+		{card, 400, false, false, brandWallpaper},
+		{nil, 400, true, false, "no workspace card"},
+		{&lfLook{X: 100, Y: 100, H: 200}, 400, true, false, "no workspace card"},
+	} {
+		has = c.has
+		l := testLF(t, 2)
+		l.g = &guest{cid: 3}
+		img := solid(1280, 800, tBlack)
+		if c.markY > 0 {
+			fill(img, pixels.Rect{X: 390, Y: c.markY - 5, W: 20, H: 10}, tAccent)
+		}
+		img.SetNRGBA(212, 300, tAccent)
+		img.SetNRGBA(300, 212, tAccent)
+		l.overview(img, overviewSeen{Card: c.card})
+		if res := resultNamed(t, l.r, "lf: mark overview card"); res.ok != c.ok || !strings.Contains(res.detail, c.detail) {
+			t.Errorf("mark at y %d, wallpaper %v: %+v, want ok %v, %q", c.markY, c.has, res, c.ok, c.detail)
+		}
+		if c.ok && (l.cardMark == nil || *l.cardMark != [2]float64{400, float64(c.markY)}) {
+			t.Errorf("the card's mark for the boot's: %v", l.cardMark)
+		}
+	}
+	for bg, ok := range map[string]bool{"#000000FF": true, "#172028FF": false} {
+		l := testLF(t, 2)
+		l.overview(solid(1280, 800, tBlack), overviewSeen{Group: &lfLook{BG: bg}})
+		if res := resultNamed(t, l.r, "lf: ground overviewGroup"); res.ok != ok {
+			t.Errorf("overviewGroup %s: %+v", bg, res)
+		}
+	}
 }
 
 // A check counts on the view being measured, a failure by its name; a check on the guest counts on

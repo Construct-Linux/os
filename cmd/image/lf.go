@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -97,10 +98,9 @@ const (
 	// Sans regular ~0.12, bold ~0.19).
 	lfClockStemRatio = 0.15
 	// The overview's workspace card is the wallpaper drawn small: its mark sits at the share of
-	// the card's height the wallpaper puts it at (wallpaper.py, W1), within lfCardMarkTol stage
-	// pixels. The card's place on the screen changes with the screen's size; this does not.
-	lfCardMarkShare = 0.4222
-	lfCardMarkTol   = 6
+	// the card's height the guest's wallpaper puts it at (markCenter, as Plymouth reads it),
+	// within this many stage pixels.
+	lfCardMarkTol = 6
 	// Plymouth's mark against the card's: across, within lfCardMarkTol; down, within this, a
 	// looser bound not yet measured.
 	lfBootMarkDownTol = 12
@@ -1179,9 +1179,27 @@ func (l *lf) overview(img image.Image, s overviewSeen) {
 	}
 	cx, cy := float64(box.X)+float64(box.W)/2, float64(box.Y)+float64(box.H)/2
 	l.cardMark = &[2]float64{cx, cy}
-	want, tol := float64(card.Y)+lfCardMarkShare*float64(card.H), float64(lfCardMarkTol*l.k)
+	share, err := l.wallpaperMark()
+	if err != nil {
+		l.check("mark", "overview card", false, "/"+brandWallpaper+": "+err.Error())
+		return
+	}
+	want, tol := float64(card.Y)+share*float64(card.H), float64(lfCardMarkTol*l.k)
 	l.check("mark", "overview card", math.Abs(cy-want) <= tol,
 		fmt.Sprintf("centred at (%.0f, %.0f), want y %.0f±%.0f", cx, cy, want, tol))
+}
+
+// wallpaperMark is where the guest's dark wallpaper centres its mark, as a share of its height.
+func (l *lf) wallpaperMark() (float64, error) {
+	raw, err := l.g.run("base64 -w0 /"+brandWallpaper, "")
+	if err != nil {
+		return 0, err
+	}
+	b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(raw))
+	if err != nil {
+		return 0, err
+	}
+	return markCenter(b)
 }
 
 // lfCardLight is the least lightness of the light wallpaper's ground, drawn small in the card: the
