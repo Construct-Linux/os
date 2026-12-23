@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -10,6 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/image/font/gofont/goregular"
+
+	"github.com/Construct-Linux/os/internal/pixels"
 )
 
 func encodePNG(t *testing.T, img image.Image) []byte {
@@ -215,5 +220,94 @@ func TestReadBrandFiles(t *testing.T) {
 		if _, err := read(write(files...)); err == nil || !strings.Contains(err.Error(), missing) {
 			t.Errorf("without %s: %v", missing, err)
 		}
+	}
+}
+
+// The theme from a root: the frames the sequence plays at the brand's path and no other, the
+// script in English and in each language the font draws, with the mark where the wallpaper has it
+// and the prompt under the outro's last opaque row, the entry and its dots, and plymouthd's
+// configuration; what an earlier build left is gone.
+func TestPlymouthTheme(t *testing.T) {
+	t.Chdir(t.TempDir())
+	wall := image.NewNRGBA(image.Rect(0, 0, 8, 100))
+	for y := 20; y < 30; y++ {
+		wall.Set(3, y, color.NRGBA{0xe6, 0xed, 0xf2, 0xff})
+	}
+	logo := image.NewNRGBA(image.Rect(0, 0, 10, 20))
+	logo.Set(5, 14, color.NRGBA{0, 0xe5, 0xff, 0xff})
+	palette := strings.Replace(tPalette, `"dark-text":"#E6EDF2",`, `"dark-text":"#E6EDF2","dark-warning":"#FFB000","dark-error":"#FF5A5F",`, 1)
+	files := map[string][]byte{
+		brandPalette:                    []byte(palette),
+		brandWallpaper:                  encodePNG(t, wall),
+		brandFrames + "/sequence.json":  []byte(`{"intro":[1],"loop":[2,1],"outro":[2,3],"mark_center":0.4329}`),
+		brandFrames + "/frame-0001.png": []byte("1"), brandFrames + "/frame-0002.png": []byte("2"),
+		brandFrames + "/frame-0003.png": encodePNG(t, logo), brandFrames + "/frame-0004.png": []byte("unplayed"),
+		promptFont: goregular.TTF,
+		"usr/share/locale/es/LC_MESSAGES/gnome-shell.mo": mo(map[string]string{englishPrompt.Password: "Contraseña"}),
+	}
+	if err := os.MkdirAll(filepath.Join(themeDir, "stale"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(out, "rootfs.tar"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw := tar.NewWriter(f)
+	for name, body := range files {
+		if err := tw.WriteHeader(&tar.Header{Name: "./" + name, Mode: 0o644, Size: int64(len(body))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(tw.Close(), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if err := plymouthTheme(); err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(themeDir, name))
+		if err != nil {
+			t.Error(err)
+		}
+		return string(b)
+	}
+	for n, want := range map[int]string{1: "1", 2: "2", 4: ""} {
+		if got, err := os.ReadFile(filepath.Join(themeDir, brandFrames, frameName(n))); string(got) != want || (want == "") != os.IsNotExist(err) {
+			t.Errorf("%s: %q, %v; want %q", frameName(n), got, err, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(themeDir, "stale")); !os.IsNotExist(err) {
+		t.Errorf("an earlier build's file: %v", err)
+	}
+	themes := "usr/share/plymouth/themes/"
+	script := read(themes + "construct/construct.script")
+	for _, want := range []string{
+		`password_text = "Password";`, "screen_h * 0.2500 - size * 0.4329", "logo_bottom = frame_y + size * 0.750", `Image("../../../construct/plymouth/" + name)`,
+		`outro[0] = "frame-0002.png"; outro[1] = "frame-0003.png"; outro_frames = 2;`, "SetBackgroundTopColor(0.000, 0.000, 0.000)", "Image.Text(caps_text, 1.000, 0.690, 0.000",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("construct.script has no %q", want)
+		}
+	}
+	if es := read(themes + "construct/lang/es.script"); !strings.Contains(es, `password_text = "Contraseña";`) || !strings.Contains(es, "screen_h * 0.2500") {
+		t.Errorf("es.script:\n%s", es)
+	}
+	for name, script := range map[string]string{"construct": "construct.script", "construct-es": "lang/es.script"} {
+		if conf := read(themes + name + "/" + name + ".plymouth"); !strings.Contains(conf, "ScriptFile=/usr/share/plymouth/themes/construct/"+script+"\n") {
+			t.Errorf("%s.plymouth:\n%s", name, conf)
+		}
+	}
+	for name, size := range map[string]image.Point{"entry.png": {entryW, entryH}, "bullet.png": {10, 10}} {
+		img, err := pixels.ReadPNG(filepath.Join(themeDir, themes, "construct", name))
+		if err != nil || img.Bounds().Size() != size {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if conf := read("etc/plymouth/plymouthd.conf"); !strings.Contains(conf, "Theme=construct\n") {
+		t.Errorf("plymouthd.conf:\n%s", conf)
 	}
 }

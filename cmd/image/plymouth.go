@@ -167,7 +167,7 @@ func plymouthTheme() error {
 	// The field is the shell's unlock entry: a pill on g, the bars' surface, ringed in the accent
 	// as a focused entry is, with the dots in the text's color.
 	for name, img := range map[string]image.Image{
-		"entry.png":  pill(320, 36, 2, colors["neutral-g"], colors["dark-accent"]),
+		"entry.png":  pill(entryW, entryH, entryRing, colors["neutral-g"], colors["dark-accent"]),
 		"bullet.png": pill(10, 10, 0, colors["dark-text"], colors["dark-text"]),
 	} {
 		if err := pixels.WritePNG(filepath.Join(dir, name), img); err != nil {
@@ -327,6 +327,9 @@ func scriptQuoted(w promptWords) promptWords {
 	q := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace
 	return promptWords{Lang: q(w.Lang), Password: q(w.Password), Caps: q(w.Caps), Retry: q(w.Retry), KeyPIN: q(w.KeyPIN), Touch: q(w.Touch)}
 }
+
+// The entry is a 320x36 pill in a 2 px ring, in Plymouth's pixels, as the shell's unlock entry.
+const entryW, entryH, entryRing = 320, 36, 2
 
 // pill is a w by h pill, its ends half circles, filled with fill inside a ringWidth px ring of ring,
 // transparent around it. Its edges are anti-aliased by each pixel's distance from them, as the

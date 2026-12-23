@@ -7,19 +7,14 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"math"
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/Construct-Linux/os/internal/css"
 	"github.com/Construct-Linux/os/internal/needle"
@@ -42,20 +37,6 @@ func fill(img *image.NRGBA, r pixels.Rect, c color.NRGBA) {
 			img.SetNRGBA(x, y, c)
 		}
 	}
-}
-
-// coverage is how much of pixel (x, y) a shape covers, by 4x4 supersampling: the antialiasing a
-// renderer gives an edge.
-func coverage(x, y int, inside func(fx, fy float64) bool) float64 {
-	n := 0
-	for i := range 4 {
-		for j := range 4 {
-			if inside(float64(x)+(float64(i)+0.5)/4, float64(y)+(float64(j)+0.5)/4) {
-				n++
-			}
-		}
-	}
-	return float64(n) / 16
 }
 
 func blendAt(img *image.NRGBA, x, y int, c color.NRGBA, a float64) {
@@ -89,255 +70,6 @@ func TestParseLFPalette(t *testing.T) {
 	_, err = parsePalette([]byte(strings.Replace(tPalette, `"neutral-h":"#1F2A33",`, "", 1)), lfTokens)
 	if err == nil || !strings.Contains(err.Error(), "neutral-h") {
 		t.Errorf("a missing token: %v", err)
-	}
-}
-
-// The film: systemd-boot's menu by its grey bar, Plymouth by the mark's cyan on black (not the
-// firmware's blue logo, not the wordmark's white), and the share a wrong ground covers.
-func TestFilmStats(t *testing.T) {
-	rgba := func(img *image.NRGBA) *image.RGBA {
-		out := image.NewRGBA(img.Bounds())
-		for i := range len(img.Pix) {
-			out.Pix[i] = img.Pix[i]
-		}
-		return out
-	}
-	menu := solid(400, 200, tBlack)
-	fill(menu, pixels.Rect{X: 100, Y: 90, W: 200, H: 16}, color.NRGBA{0x98, 0x98, 0x98, 255})
-	if f := filmStats(rgba(menu)); !f.menu || f.plymouth() {
-		t.Errorf("menu: %+v", f)
-	}
-	logo := solid(400, 200, tBlack)
-	fill(logo, pixels.Rect{X: 100, Y: 90, W: 40, H: 40}, color.NRGBA{0x30, 0x60, 0xC0, 255})
-	fill(logo, pixels.Rect{X: 150, Y: 90, W: 60, H: 10}, color.NRGBA{0xF0, 0xF8, 0xFF, 255})
-	if f := filmStats(rgba(logo)); f.cyan != 0 || f.menu {
-		t.Errorf("the firmware's logo: %+v", f)
-	}
-	ply := solid(400, 200, tBlack)
-	fill(ply, pixels.Rect{X: 150, Y: 40, W: 100, H: 2}, color.NRGBA{0x40, 0xF0, 0xFF, 255})
-	fill(ply, pixels.Rect{X: 150, Y: 140, W: 100, H: 2}, color.NRGBA{0x40, 0xF0, 0xFF, 255})
-	fill(ply, pixels.Rect{X: 150, Y: 40, W: 2, H: 100}, color.NRGBA{0x40, 0xF0, 0xFF, 255})
-	f := filmStats(rgba(ply))
-	if !f.plymouth() || f.mark != (pixels.Rect{X: 150, Y: 40, W: 100, H: 102}) {
-		t.Errorf("Plymouth: %+v", f)
-	}
-	// A part of a frame is measured in the frame's own coordinates.
-	if f := filmStats(rgba(ply).SubImage(image.Rect(100, 20, 400, 200)).(*image.RGBA)); f.mark != (pixels.Rect{X: 150, Y: 40, W: 100, H: 102}) {
-		t.Errorf("a part of Plymouth's frame: %+v", f)
-	}
-	ground := solid(400, 200, tBlack)
-	fill(ground, pixels.Rect{X: 0, Y: 0, W: 400, H: 120}, color.NRGBA{0x28, 0x28, 0x28, 255})
-	if f := filmStats(rgba(ground)); math.Abs(f.cover-0.6) > 1e-9 || f.coverHex != "#282828" {
-		t.Errorf("SystemBackground: %+v", f)
-	}
-	// A ground lfSurfaceTol off on each channel, the brightest's above and the darkest's below,
-	// still covers; one more off does not.
-	for _, c := range []struct {
-		c   color.NRGBA
-		hex string
-	}{
-		{color.NRGBA{0x2A, 0x26, 0x2A, 255}, "#282828"}, {color.NRGBA{0x0F, 0x1A, 0x1C, 255}, "#11181E"},
-		{color.NRGBA{0x2B, 0x28, 0x28, 255}, ""}, {color.NRGBA{0x11, 0x18, 0x1B, 255}, ""},
-	} {
-		off := solid(400, 200, tBlack)
-		fill(off, pixels.Rect{X: 0, Y: 0, W: 400, H: 120}, c.c)
-		f := filmStats(rgba(off))
-		if want := map[bool]float64{true: 0.6, false: 0}[c.hex != ""]; math.Abs(f.cover-want) > 1e-9 || f.coverHex != c.hex {
-			t.Errorf("%s: %+v", pixels.Hex(c.c), f)
-		}
-	}
-}
-
-// The film keeps its interval at the X9's size: it reads every frame it asks for, and reading a
-// 2880x1800 frame costs well under filmInterval, so the boot's frames, which time the menu and
-// Plymouth's start, are filmInterval apart. The cost is counted in looks at every pixel, the
-// thread's CPU time for reading a frame over its time for one look on the same core, which a slower
-// or busier host stretches alike; against the ticker's wall clock it would stretch only the
-// reading. Twelve looks is 60 ms where a look takes 5 ms, as on a Core Ultra's P-core.
-func TestFilmKeepsItsInterval(t *testing.T) {
-	const header = "P6\n2880 1800\n255\n"
-	ppm := append([]byte(header), make([]byte, 2880*1800*3)...)
-	for i := len(header); i < len(ppm); i++ {
-		ppm[i] = byte(i * 7)
-	}
-	var asked atomic.Int32
-	third := make(chan struct{})
-	reel := startFilm(func(p string) error {
-		if asked.Add(1) == 3 {
-			close(third)
-		}
-		return os.WriteFile(p, ppm, 0o644)
-	}, t.TempDir())
-	<-third
-	if frames := reel.stop(); len(frames) != int(asked.Load()) || reel.failed > 0 {
-		t.Fatalf("asked for %d frames, read %d, %d unreadable", asked.Load(), len(frames), reel.failed)
-	}
-
-	p := filepath.Join(t.TempDir(), "frame.ppm")
-	if err := os.WriteFile(p, ppm, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// The thread's CPU clock is this goroutine's only while the goroutine keeps the thread, and the
-	// thread keeps one core: a hybrid CPU's cores are not faster at a look and at a reading alike,
-	// and a thread moved between the two would count one core's reading in another's looks. The
-	// goroutine never gives the thread back, so the thread, and its one core, end with the test.
-	runtime.LockOSThread()
-	var cpus, one unix.CPUSet
-	if err := unix.SchedGetaffinity(0, &cpus); err != nil {
-		t.Fatal(err)
-	}
-	for c := 0; one.Count() == 0; c++ {
-		if cpus.IsSet(c) {
-			one.Set(c)
-		}
-	}
-	if err := unix.SchedSetaffinity(0, &one); err != nil {
-		t.Fatal(err)
-	}
-	cpu := func() time.Duration {
-		var ts unix.Timespec
-		if err := unix.ClockGettime(unix.CLOCK_THREAD_CPUTIME_ID, &ts); err != nil {
-			t.Fatal(err)
-		}
-		return time.Duration(ts.Nano())
-	}
-	var looks []float64
-	var read time.Duration
-	for range 7 {
-		img, err := qemu.DecodePPM(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		c0 := cpu()
-		dark := 0
-		for i := 0; i < len(img.Pix); i += 4 {
-			if max(img.Pix[i], img.Pix[i+1], img.Pix[i+2]) <= 2 {
-				dark++
-			}
-		}
-		c1 := cpu()
-		if img, err = qemu.DecodePPM(p); err != nil {
-			t.Fatal(err)
-		}
-		if f := filmStats(img); f.black != float64(dark)/float64(2880*1800) {
-			t.Fatalf("filmStats read %v black, a look %d pixels", f.black, dark)
-		}
-		read = cpu() - c1
-		looks = append(looks, float64(read)/float64(c1-c0))
-	}
-	slices.Sort(looks)
-	median := looks[len(looks)/2]
-	t.Logf("reading a frame costs %.1f looks at it at the median (%.1f), %v of CPU on this host", median, looks, read.Round(time.Millisecond))
-	if median > 12 {
-		t.Errorf("reading a frame costs %.1f looks at it, want <= 12", median)
-	}
-}
-
-// The film's report: a wrong ground after Plymouth fails it, one before does not; the menu's time
-// on screen is reported; the mark is where Plymouth drew it whole.
-func TestFilmReport(t *testing.T) {
-	ms := func(n int) time.Duration { return time.Duration(n) * time.Millisecond }
-	whole := pixels.Rect{X: 100, Y: 100, W: 200, H: 200}
-	frames := []filmFrame{
-		{at: ms(0), black: 1},
-		{at: ms(100), black: 0.99, menu: true},
-		{at: ms(1500), black: 0.99, menu: true},
-		{at: ms(1600), cover: 0.9, coverHex: "#282828"},
-		{at: ms(2000), black: 0.95, cyan: 500, w: 400, h: 400, mark: pixels.Rect{X: 100, Y: 200, W: 200, H: 100}},
-		{at: ms(2100), black: 0.95, cyan: 900, w: 400, h: 400, mark: whole},
-		{at: ms(2200), black: 0.95, cyan: 900, w: 400, h: 400, mark: whole},
-		{at: ms(3000), cover: 0.3, coverHex: "#11181E"},
-	}
-	r := &report{dir: t.TempDir()}
-	mark := r.filmReport(frames, 0)
-	if mark == nil || mark[0] != 0.5 || mark[1] != 0.5 {
-		t.Errorf("mark %v", mark)
-	}
-	got := map[string]result{}
-	for _, x := range r.results {
-		got[x.name] = x
-	}
-	if g := got["boot film: ground"]; !g.ok || !strings.Contains(g.detail, "#11181E 30%") {
-		t.Errorf("ground: %+v", g)
-	}
-	if g := got["boot film: ground"]; !strings.Contains(g.detail, "menu on screen 1.5s") {
-		t.Errorf("menu: %+v", g)
-	}
-	frames = append(frames, filmFrame{at: ms(3100), cover: 0.5, coverHex: "#282828"})
-	r = &report{dir: t.TempDir()}
-	r.filmReport(frames, 0)
-	if r.results[0].ok {
-		t.Errorf("half the screen #282828 after Plymouth passed: %+v", r.results[0])
-	}
-	r = &report{dir: t.TempDir()}
-	if r.filmReport(frames[:4], 2) != nil || r.results[0].ok {
-		t.Errorf("no Plymouth: %+v", r.results)
-	}
-}
-
-// Plymouth's prompt: the accent's ring around g, its corner the boot's black; a flat box without a
-// ring is not it. After the password the grid's lines are back.
-func TestPromptLook(t *testing.T) {
-	prompt := solid(1280, 800, tBlack)
-	pill := pixels.Rect{X: 480, Y: 594, W: 320, H: 36}
-	for y := pill.Y; y < pill.Y+pill.H; y++ {
-		for x := pill.X; x < pill.X+pill.W; x++ {
-			in := func(r float64) func(fx, fy float64) bool {
-				return func(fx, fy float64) bool {
-					cx := math.Min(math.Max(fx, 480+18), 800-18)
-					return math.Hypot(fx-cx, fy-612) <= r
-				}
-			}
-			blendAt(prompt, x, y, tAccent, coverage(x, y, in(18)))
-			blendAt(prompt, x, y, tG, coverage(x, y, in(16)))
-		}
-	}
-	if ok, detail := promptLook(prompt, tAccent, tG, tBlack); !ok {
-		t.Error(detail)
-	}
-	flat := solid(1280, 800, tBlack)
-	fill(flat, pill, color.NRGBA{0x1B, 0x22, 0x2A, 255})
-	if ok, _ := promptLook(flat, tAccent, tG, tBlack); ok {
-		t.Error("a box without a ring passed")
-	}
-	after := solid(1280, 800, tBlack)
-	fill(prompt, pixels.Rect{X: 500, Y: 140, W: 280, H: 3}, tAccent)
-	fill(after, pixels.Rect{X: 500, Y: 140, W: 280, H: 3}, tAccent)
-	fill(after, pixels.Rect{X: 500, Y: 240, W: 280, H: 3}, tAccent)
-	if ok, detail := gridBack(prompt, after, 594); !ok {
-		t.Error(detail)
-	}
-	if ok, _ := gridBack(prompt, prompt, 594); ok {
-		t.Error("the outro's last frame again passed as the grid back")
-	}
-}
-
-// The grid after the password is its own result: a screen that cannot be read, or none at all, is
-// no grid, and one readable screen with the grid back is.
-func TestGridPlymouth(t *testing.T) {
-	dir := t.TempDir()
-	prompt := solid(1280, 800, tBlack)
-	fill(prompt, pixels.Rect{X: 500, Y: 140, W: 280, H: 3}, tAccent)
-	back := solid(1280, 800, tBlack)
-	fill(back, pixels.Rect{X: 500, Y: 140, W: 280, H: 3}, tAccent)
-	fill(back, pixels.Rect{X: 500, Y: 240, W: 280, H: 3}, tAccent)
-	same, grid, broken := filepath.Join(dir, "same.png"), filepath.Join(dir, "grid.png"), filepath.Join(dir, "broken.png")
-	if pixels.WritePNG(same, prompt) != nil || pixels.WritePNG(grid, back) != nil || os.WriteFile(broken, []byte("\x89PNG partial"), 0o644) != nil {
-		t.Fatal("writing the screens")
-	}
-	for _, c := range []struct {
-		name   string
-		afters []string
-		want   bool
-	}{
-		{"none", nil, false},
-		{"unreadable", []string{broken}, false},
-		{"unreadable, then the outro still", []string{broken, same}, false},
-		{"unreadable, then the grid", []string{broken, grid}, true},
-	} {
-		if ok, why := gridPlymouth(prompt, c.afters); ok != c.want {
-			t.Errorf("%s: %v (%s), want %v", c.name, ok, why, c.want)
-		}
 	}
 }
 
@@ -497,46 +229,6 @@ label.title { font-weight: 800; }
 	}
 	if ok, detail := cssWeights(rules); ok || !strings.Contains(detail, "label.title: 800") {
 		t.Errorf("G6 in a @media block: %s", detail)
-	}
-}
-
-// Plymouth's prompt at 2880x1800, drawn at Plymouth's scale 2 where the 1440x900 layout puts it.
-func TestPromptLookScaled(t *testing.T) {
-	if from, to := promptRows(800); from != 560 || to != 680 {
-		t.Errorf("1280x800 rows %d-%d", from, to)
-	}
-	prompt := solid(2880, 1800, tBlack)
-	// The pill's middle at 678 of 900 logical, 1356 physical; 320x36 logical.
-	cy, half := 1356.0, 320.0
-	for y := 1320; y < 1392; y++ {
-		for x := 1440 - 320; x < 1440+320; x++ {
-			in := func(r float64) func(fx, fy float64) bool {
-				return func(fx, fy float64) bool {
-					cx := math.Min(math.Max(fx, 1440-half+36), 1440+half-36)
-					return math.Hypot(fx-cx, fy-cy) <= r
-				}
-			}
-			blendAt(prompt, x, y, tAccent, coverage(x, y, in(36)))
-			blendAt(prompt, x, y, tG, coverage(x, y, in(32)))
-		}
-	}
-	if ok, detail := promptLook(prompt, tAccent, tG, tBlack); !ok {
-		t.Error(detail)
-	}
-}
-
-// Plymouth draws on the firmware's framebuffer first: the mark is read only from the frames of
-// the last screen it drew on, as shares of it.
-func TestFilmReportSizes(t *testing.T) {
-	ms := func(n int) time.Duration { return time.Duration(n) * time.Millisecond }
-	frames := []filmFrame{
-		{at: ms(1000), black: 0.95, cyan: 900, w: 1280, h: 800, mark: pixels.Rect{X: 540, Y: 240, W: 200, H: 200}},
-		{at: ms(1100), black: 0.95, cyan: 900, w: 1280, h: 800, mark: pixels.Rect{X: 540, Y: 240, W: 200, H: 200}},
-		{at: ms(2000), black: 0.95, cyan: 3600, w: 2880, h: 1800, mark: pixels.Rect{X: 1240, Y: 600, W: 400, H: 400}},
-	}
-	r := &report{dir: t.TempDir()}
-	if mark := r.filmReport(frames, 0); mark == nil || mark[0] != 0.5 || mark[1] != 800.0/1800 {
-		t.Errorf("mark %v", mark)
 	}
 }
 

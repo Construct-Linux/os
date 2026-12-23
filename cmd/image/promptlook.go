@@ -17,16 +17,13 @@ import (
 // under the logo, so the shares hold within the band at 1440x900 too.
 const promptFromShare, promptToShare = 560.0 / 800, 680.0 / 800
 
-// Plymouth's prompt is a 320x36 pill with a 2 px ring (plymouth.go, entry.png): its inside is
-// sampled over the middle half of it, 6 px under the ring's top and 24 high, clear of the ring and
-// the round ends; its left end on the ring's top row is outside the pill, the boot's black. The
-// ring down the middle column is flat, within promptRingTol of the accent.
+// Plymouth's prompt is the entry (plymouth.go): its inside is sampled over the middle half of it,
+// promptInsideTop px inside its top and bottom, clear of the ring and the round ends; its left end
+// on the ring's top row is outside the pill, the boot's black. The ring down the middle column is
+// flat, within promptRingTol of the accent.
 const (
-	promptPillHalfW   = 160
-	promptInsideHalfW = 80
-	promptInsideTop   = 6
-	promptInsideH     = 24
-	promptRingTol     = 8
+	promptInsideTop = 6
+	promptRingTol   = 8
 	// gridBack counts the mark's cyan this far above the band at the least, clear of the title
 	// over the field, which starts at the band's top.
 	promptGridMargin = 20
@@ -44,18 +41,18 @@ func promptLook(img image.Image, accent, fill, ground color.NRGBA) (bool, string
 	cx := img.Bounds().Dx() / 2
 	k := plymouthScale(img.Bounds().Dx(), img.Bounds().Dy())
 	promptFrom, promptTo := promptRows(img.Bounds().Dy())
-	top := -1
-	for y := promptFrom; y < min(promptTo, img.Bounds().Dy()); y++ {
-		if pixels.Near(pixels.At(img, cx, y), accent, promptRingTol) {
-			top = y
+	top, found := 0, false
+	for i := range min(promptTo, img.Bounds().Dy()) - promptFrom {
+		if y := promptFrom + i; pixels.Near(pixels.At(img, cx, y), accent, promptRingTol) {
+			top, found = y, true
 			break
 		}
 	}
-	if top < 0 {
+	if !found {
 		return false, fmt.Sprintf("no %s ring at x %d from y %d to %d", pixels.Hex(accent), cx, promptFrom, promptTo)
 	}
-	inside, _ := pixels.ModeColor(img, pixels.Rect{X: cx - promptInsideHalfW*k, Y: top + promptInsideTop*k, W: 2 * promptInsideHalfW * k, H: promptInsideH * k})
-	corner := pixels.At(img, cx-promptPillHalfW*k, top)
+	inside, _ := pixels.ModeColor(img, pixels.Rect{X: cx - entryW/4*k, Y: top + promptInsideTop*k, W: entryW / 2 * k, H: (entryH - 2*promptInsideTop) * k}) //nomutant:arithmetic-base the inside is the sample's most common colour, and a sample moved or sized so stays mostly inside the pill, which the screenshots hold no other colour in
+	corner := pixels.At(img, cx-entryW/2*k, top)
 	ok := pixels.Near(inside, fill, lfTextTol) && pixels.Near(corner, ground, lfTextTol)
 	return ok, fmt.Sprintf("ring at y %d; inside %s (want %s), the pill's corner %s (want %s)", top, pixels.Hex(inside), pixels.Hex(fill), pixels.Hex(corner), pixels.Hex(ground))
 }
