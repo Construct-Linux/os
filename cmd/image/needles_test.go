@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image"
-	"image/color"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -16,38 +14,14 @@ import (
 	"testing"
 
 	"github.com/Construct-Linux/os/internal/needle"
+	"github.com/Construct-Linux/os/internal/needle/needletest"
 	"github.com/Construct-Linux/os/internal/pixels"
 )
 
-func solid(w, h int, c color.NRGBA) *image.NRGBA {
-	img := image.NewNRGBA(image.Rect(0, 0, w, h))
-	for y := range h {
-		for x := range w {
-			img.SetNRGBA(x, y, c)
-		}
-	}
-	return img
-}
-
-// tScreen is a 100x100 test view's screen.
-var tScreen = needle.Screen{W: 100, H: 100, Scale: 1, StageW: 100, StageH: 100}
-
-// tSpec is a whole spec for a test view; a needle's is approved.
-func tSpec(approved bool, ignore, actors []needle.Rect) needle.Spec {
-	s := needle.Spec{Group: needle.GroupShell, About: "a test view", Rules: []string{"S1"}, Scheme: "dark", Screen: tScreen, Ignore: ignore, Actors: actors}
-	if approved {
-		share := 0.01
-		s.Approved = &needle.Approval{Build: "20261004.1", OS: "abc", Share: &share}
-	}
-	return s
-}
-
-func writeSpec(t *testing.T, p string, s needle.Spec) {
-	t.Helper()
-	if err := s.Write(p); err != nil {
-		t.Fatal(err)
-	}
-}
+var (
+	tScreen          = needletest.Screen
+	tSpec, writeSpec = needletest.Spec, needletest.WriteSpec
+)
 
 // Every view the harness shoots says what it validates, by rules of THEMING.md's ids' shape.
 func TestViewMetas(t *testing.T) {
@@ -109,7 +83,11 @@ func TestProposeNeedle(t *testing.T) {
 	if err := writeTolerance(needles); err != nil {
 		t.Fatal(err)
 	}
-	if raw, _ := os.ReadFile(filepath.Join(needles, toleranceFile)); !strings.Contains(string(raw), `"channel": 24`) || !strings.Contains(string(raw), `"share": 0.002`) {
+	var tol struct {
+		Channel int     `json:"channel"`
+		Share   float64 `json:"share"`
+	}
+	if raw, _ := os.ReadFile(filepath.Join(needles, toleranceFile)); json.Unmarshal(raw, &tol) != nil || tol.Channel != needle.ChannelTolerance || tol.Share != needle.MaxShare {
 		t.Errorf("tolerance: %s", raw)
 	}
 }

@@ -2,8 +2,6 @@ package main
 
 import (
 	"testing"
-
-	"github.com/Construct-Linux/os/internal/needle"
 )
 
 // The X9-15's panel at 200% is 1440x900 logical.
@@ -56,19 +54,6 @@ func TestPlymouthScale(t *testing.T) {
 		if got := plymouthScale(c.w, c.h); got != c.want {
 			t.Errorf("%dx%d: %d, want %d", c.w, c.h, got, c.want)
 		}
-	}
-}
-
-// The bar's fallback is where it was at 1280x800, and the same stage rectangle at 2x.
-func TestNeedleBarFallback(t *testing.T) {
-	if r := needle.BarFallback(1280, 1); r.X != 640 || r.Y != 8 || r.W != 634 || r.H != 32 {
-		t.Errorf("1x %+v", r)
-	}
-	if r := needle.BarFallback(2880, 2); r.X != 1440 || r.Y != 16 || r.W != 1428 || r.H != 64 {
-		t.Errorf("2x %+v", r)
-	}
-	if r := needle.BarFallback(1280, 0); r.X != 640 {
-		t.Errorf("no scale is 1: %+v", r)
 	}
 }
 

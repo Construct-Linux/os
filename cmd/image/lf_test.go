@@ -19,8 +19,12 @@ import (
 	"github.com/Construct-Linux/os/internal/css"
 	"github.com/Construct-Linux/os/internal/needle"
 	"github.com/Construct-Linux/os/internal/pixels"
+	"github.com/Construct-Linux/os/internal/pixels/pixelstest"
 	"github.com/Construct-Linux/os/internal/qemu"
 )
+
+// The pictures the checks' tests measure are pixelstest's.
+var solid, fill, blendAt = pixelstest.Solid, pixelstest.Fill, pixelstest.BlendAt
 
 var (
 	tInk    = color.NRGBA{0x0B, 0x11, 0x16, 255}
@@ -30,21 +34,6 @@ var (
 	tAccent = color.NRGBA{0x00, 0xE5, 0xFF, 255}
 	tBlack  = color.NRGBA{0, 0, 0, 255}
 )
-
-func fill(img *image.NRGBA, r pixels.Rect, c color.NRGBA) {
-	for y := r.Y; y < r.Y+r.H; y++ {
-		for x := r.X; x < r.X+r.W; x++ {
-			img.SetNRGBA(x, y, c)
-		}
-	}
-}
-
-func blendAt(img *image.NRGBA, x, y int, c color.NRGBA, a float64) {
-	if a <= 0 {
-		return
-	}
-	img.SetNRGBA(x, y, pixels.Tint(c, pixels.At(img, x, y), a))
-}
 
 const tPalette = `{"brand-boot":"#000000","neutral-e":"#0B1116","neutral-f":"#11181E","neutral-g":"#172028",
 "neutral-h":"#1F2A33","dark-border":"#2A3843","dark-accent":"#00E5FF","dark-accent-text":"#00E5FF",

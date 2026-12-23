@@ -1,4 +1,4 @@
-package needle
+package needle_test
 
 import (
 	"image"
@@ -9,7 +9,16 @@ import (
 	"strings"
 	"testing"
 
+	. "github.com/Construct-Linux/os/internal/needle"
+	"github.com/Construct-Linux/os/internal/needle/needletest"
 	"github.com/Construct-Linux/os/internal/pixels"
+	"github.com/Construct-Linux/os/internal/pixels/pixelstest"
+)
+
+var (
+	solid, fill      = pixelstest.Solid, pixelstest.Fill
+	tScreen          = needletest.Screen
+	tSpec, writeSpec = needletest.Spec, needletest.WriteSpec
 )
 
 var (
@@ -19,44 +28,6 @@ var (
 	// tPalette has g twice, as a palette does under two tokens.
 	tPalette = []color.NRGBA{tG, tG, tRing, tAccent, {0x0B, 0x11, 0x16, 255}}
 )
-
-func solid(w, h int, c color.NRGBA) *image.NRGBA {
-	img := image.NewNRGBA(image.Rect(0, 0, w, h))
-	for y := range h {
-		for x := range w {
-			img.SetNRGBA(x, y, c)
-		}
-	}
-	return img
-}
-
-func fill(img *image.NRGBA, r pixels.Rect, c color.NRGBA) {
-	for y := r.Y; y < r.Y+r.H; y++ {
-		for x := r.X; x < r.X+r.W; x++ {
-			img.SetNRGBA(x, y, c)
-		}
-	}
-}
-
-// tScreen is a 100x100 test view's screen.
-var tScreen = Screen{W: 100, H: 100, Scale: 1, StageW: 100, StageH: 100}
-
-// tSpec is a whole spec for a test view; a needle's is approved.
-func tSpec(approved bool, ignore, actors []Rect) Spec {
-	s := Spec{Group: GroupShell, About: "a test view", Rules: []string{"S1"}, Scheme: "dark", Screen: tScreen, Ignore: ignore, Actors: actors}
-	if approved {
-		share := 0.01
-		s.Approved = &Approval{Build: "20261004.1", OS: "abc", Share: &share}
-	}
-	return s
-}
-
-func writeSpec(t *testing.T, p string, s Spec) {
-	t.Helper()
-	if err := s.Write(p); err != nil {
-		t.Fatal(err)
-	}
-}
 
 // Noise is the share of pixels on an edge and the palette colours that cover a surface, each
 // within the tolerance; a colour the palette has twice counts once, a speck of one not at all.
@@ -356,5 +327,18 @@ func BenchmarkNoiseOf(b *testing.B) {
 	}
 	for b.Loop() {
 		NoiseOf(img, tPalette, 2)
+	}
+}
+
+// The bar's fallback is where it was at 1280x800, and the same stage rectangle at 2x.
+func TestBarFallback(t *testing.T) {
+	if r := BarFallback(1280, 1); r.X != 640 || r.Y != 8 || r.W != 634 || r.H != 32 {
+		t.Errorf("1x %+v", r)
+	}
+	if r := BarFallback(2880, 2); r.X != 1440 || r.Y != 16 || r.W != 1428 || r.H != 64 {
+		t.Errorf("2x %+v", r)
+	}
+	if r := BarFallback(1280, 0); r.X != 640 {
+		t.Errorf("no scale is 1: %+v", r)
 	}
 }

@@ -1,4 +1,4 @@
-package pixels
+package pixels_test
 
 import (
 	"image"
@@ -6,6 +6,9 @@ import (
 	"math"
 	"testing"
 	"time"
+
+	. "github.com/Construct-Linux/os/internal/pixels"
+	"github.com/Construct-Linux/os/internal/pixels/pixelstest"
 )
 
 var (
@@ -17,8 +20,11 @@ var (
 	tBlack  = color.NRGBA{0, 0, 0, 255}
 )
 
-// The values the harness's look checks measure with (cmd/image lf.go), so these tests hold the
-// measurements where they are used.
+// The pictures these tests measure are pixelstest's.
+var solid, fill, coverage, blendAt = pixelstest.Solid, pixelstest.Fill, pixelstest.Coverage, pixelstest.BlendAt
+
+// The parameters these tests measure with, of the sizes a look check passes: the checks' own
+// values are cmd/image's (lf.go), which move without these.
 const (
 	tReach         = 2
 	tRadiusTol     = 1
@@ -29,45 +35,6 @@ const (
 	tMarkDisc      = 24
 	tRingAccentTol = 40
 )
-
-func solid(w, h int, c color.NRGBA) *image.NRGBA {
-	img := image.NewNRGBA(image.Rect(0, 0, w, h))
-	for y := range h {
-		for x := range w {
-			img.SetNRGBA(x, y, c)
-		}
-	}
-	return img
-}
-
-func fill(img *image.NRGBA, r Rect, c color.NRGBA) {
-	for y := r.Y; y < r.Y+r.H; y++ {
-		for x := r.X; x < r.X+r.W; x++ {
-			img.SetNRGBA(x, y, c)
-		}
-	}
-}
-
-// coverage is how much of pixel (x, y) a shape covers, by 4x4 supersampling: the antialiasing a
-// renderer gives an edge.
-func coverage(x, y int, inside func(fx, fy float64) bool) float64 {
-	n := 0
-	for i := range 4 {
-		for j := range 4 {
-			if inside(float64(x)+(float64(i)+0.5)/4, float64(y)+(float64(j)+0.5)/4) {
-				n++
-			}
-		}
-	}
-	return float64(n) / 16
-}
-
-func blendAt(img *image.NRGBA, x, y int, c color.NRGBA, a float64) {
-	if a <= 0 {
-		return
-	}
-	img.SetNRGBA(x, y, Tint(c, At(img, x, y), a))
-}
 
 // NRGBA is every pixel as At reads it, whatever the image's type: an RGBA one opaque or
 // translucent, gray, paletted, or a part of a larger image. An NRGBA one is not copied.
