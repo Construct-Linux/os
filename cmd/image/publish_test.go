@@ -489,7 +489,7 @@ func TestAReleaseIsWithdrawn(t *testing.T) {
 }
 
 // image release asks for the version, the bucket and the key, and a withdrawal for its channel,
-// and runs only its three changes; a promotion, from a channel that has an index.
+// and runs only its three changes; a promotion, from a channel, one that has an index.
 func TestReleaseNeedsItsVersionBucketKeyAndChange(t *testing.T) {
 	newReleaseWorld(t)
 	for _, c := range []struct {
@@ -502,6 +502,7 @@ func TestReleaseNeedsItsVersionBucketKeyAndChange(t *testing.T) {
 		{[]string{"publish", "-version", "20261004.1", "-bucket", "dist"}, "-version, -bucket and -key are required"},
 		{[]string{"withdraw", "-version", "20261004.1", "-bucket", "dist", "-key", "k"}, "-channel is required"},
 		{[]string{"index", "-version", "20261004.1", "-bucket", "dist", "-key", "k"}, "neither publish, promote nor withdraw"},
+		{[]string{"promote", "-from", "../dl", "-version", "20261004.1", "-bucket", "dist", "-key", "k"}, `-from "../dl" is none of testing, stable`},
 	} {
 		if err := releaseCmd(c.args); !refusedFor(err, c.why) {
 			t.Errorf("release %q: %v, want it refused for %q", c.args, err, c.why)

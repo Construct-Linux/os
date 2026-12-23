@@ -203,6 +203,11 @@ func (c releaseChange) assets(rel string) (assets, cdn []string, err error) {
 // promote offers the release on channel to as channel from offers it: from's lines of it, which
 // the release key signed.
 func (c releaseChange) promote(from, to string) error {
+	// from names a key in the bucket and a file here: a name no channel has, ../dl, would read
+	// another index as a channel's and write outside _output/channel.
+	if !slices.Contains(update.Channels, from) {
+		return fmt.Errorf("release promote: -from %q is none of %s", from, strings.Join(update.Channels, ", "))
+	}
 	at := filepath.Join(out, "channel", from+".from")
 	if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
 		return err
