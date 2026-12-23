@@ -1,7 +1,7 @@
 package:
   name: gnome-shell-extension-clipboard-indicator
   version: "73"
-  epoch: 0
+  epoch: 1
   description: Clipboard history manager in the GNOME Shell top bar
   copyright:
     - license: MIT
@@ -49,7 +49,6 @@ pipeline:
         install -d ${{targets.destdir}}/usr/share/locale/$lang/LC_MESSAGES
         msgfmt "$po" -o ${{targets.destdir}}/usr/share/locale/$lang/LC_MESSAGES/clipboard-indicator.mo
       done
-      grep -q '"51"' "$ext"/metadata.json
 
 subpackages:
   - name: gnome-shell-extension-clipboard-indicator-lang

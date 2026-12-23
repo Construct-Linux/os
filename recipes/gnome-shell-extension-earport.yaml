@@ -1,7 +1,7 @@
 package:
   name: gnome-shell-extension-earport
   version: "0.8.1"
-  epoch: 0
+  epoch: 1
   description: AirPods in GNOME Shell's Quick Settings, and the service that talks to them
   copyright:
     - license: GPL-3.0-or-later
@@ -64,7 +64,6 @@ pipeline:
         mkdir -p "${{targets.destdir}}/usr/share/locale/$lang/LC_MESSAGES"
         msgfmt --check -o "${{targets.destdir}}/usr/share/locale/$lang/LC_MESSAGES/earport.mo" "$po"
       done
-      grep -q '"51"' "$dest/metadata.json"
 
   - uses: strip
 

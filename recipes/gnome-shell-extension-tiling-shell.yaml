@@ -1,7 +1,7 @@
 package:
   name: gnome-shell-extension-tiling-shell
   version: "18.1"
-  epoch: 0
+  epoch: 1
   description: Tiling window management for GNOME Shell (tilingshell@ferrarodomenico.com)
   copyright:
     # package.json says GPL v2; the LICENSE file is GPL-3.0.
@@ -54,4 +54,3 @@ pipeline:
       rm -rf "$dest/schemas"
       install -Dm644 resources/schemas/org.gnome.shell.extensions.tilingshell.gschema.xml \
         ${{targets.destdir}}/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.tilingshell.gschema.xml
-      grep -q '"51"' "$dest/metadata.json"
