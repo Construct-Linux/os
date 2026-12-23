@@ -47,7 +47,7 @@ app.register(None)
 w = m.Installer(app)
 # A VM with the stick alone has no disk to install on: one stands in, as construct disks lists them.
 if w.disk is None:
-    w.disk = {"path": "/dev/nvme0n1", "model": "Test disk", "size": 64 << 30, "size_text": "64.0 GiB", "serial": "",
+    w.disk = {"path": "/dev/nvme0n1", "model": "Test disk", "size": 64 << 30, "size_text": "64.0 GiB",
               "removable": False, "usb": False, "refused": "", "default": True}
     w.disks = [w.disk]
 w.nav.push(w.disk_page())
@@ -138,9 +138,9 @@ def disk_page_of(listed):
         del m.Installer.read_disks
 
 
-small = {"path": "/dev/mmcblk0", "model": "", "size": 1 << 30, "size_text": "1.0 GiB", "serial": "", "removable": False,
+small = {"path": "/dev/mmcblk0", "model": "", "size": 1 << 30, "size_text": "1.0 GiB", "removable": False,
          "usb": False, "refused": "the disk is 1.0 GiB, and the desktop needs 25.3 GiB at least", "default": False}
-usb = {"path": "/dev/sda", "model": "USB disk", "size": 500107862016, "size_text": "465.8 GiB", "serial": "",
+usb = {"path": "/dev/sda", "model": "USB disk", "size": 500107862016, "size_text": "465.8 GiB",
        "removable": True, "usb": True, "refused": "", "default": False}
 probe = disk_page_of([small, usb])
 assert probe.disk is None, "chosen for the person: %r" % probe.disk
