@@ -1,0 +1,61 @@
+From: Construct <release@constructlinux.org>
+Subject: calendar: Dispose the event source's proxy once its init returns
+
+DateMenu remakes its event source at every session mode change - each
+lock and each unlock - and destroys the one before with run_dispose(),
+however far that one's CalendarServer proxy got. When the proxy is
+still initializing, the init_async callback gjs's _promisify gives it
+reads the disposed proxy, and _initProxy() goes on connecting signals
+and calling SetTimeRange on it:
+
+  Object Gio.DBusProxy (0x...), has been already disposed - impossible
+    to access it.
+  #0 resource:///org/gnome/gjs/modules/core/overrides/Gio.js:492
+
+eight times for each source (task test:usb's shell log, on the release
+builder's slow VM, where a lock can come before the calendar server has
+answered the unlock's new proxy).
+
+The init is given a cancellable, destroy() cancels it, a cancelled
+init returns before touching the proxy, and the proxy is disposed once
+the init has returned.
+
+--- a/js/ui/calendar.js
++++ b/js/ui/calendar.js
+@@ -212,17 +212,22 @@ class DBusEventSource extends EventSourceBase {
+         this._isLoading = false;
+ 
+         this._initialized = false;
++        this._cancellable = new Gio.Cancellable();
+         this._dbusProxy = new CalendarServer();
+-        this._initProxy();
++        this._proxyInit = this._initProxy().catch(logError);
+     }
+ 
+     async _initProxy() {
+         let loaded = false;
+ 
+         try {
+-            await this._dbusProxy.init_async(GLib.PRIORITY_DEFAULT, null);
++            await this._dbusProxy.init_async(GLib.PRIORITY_DEFAULT, this._cancellable);
+             loaded = true;
+         } catch (e) {
++            // Destroyed while initializing: nothing is left to load for.
++            if (e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
++                return;
++
+             // Ignore timeouts and install signals as normal, because with high
+             // probability the service will appear later on, and we will get a
+             // NameOwnerChanged which will finish loading
+@@ -262,7 +267,10 @@ class DBusEventSource extends EventSourceBase {
+     }
+ 
+     destroy() {
+-        this._dbusProxy.run_dispose();
++        // The initialization's callback reads the proxy, and a disposed one cannot be read: it is
++        // cancelled, and the proxy disposed once it has returned.
++        this._cancellable.cancel();
++        this._proxyInit.then(() => this._dbusProxy.run_dispose());
+     }
+ 
+     get hasCalendars() {

@@ -1,7 +1,7 @@
 package:
   name: gnome-shell
   version: "51.1"
-  epoch: 1
+  epoch: 2
   description: GNOME Shell, the core user interface of the GNOME desktop
   copyright:
     - license: GPL-2.0-or-later
@@ -102,6 +102,10 @@ pipeline:
   # The focus-app handler stayed connected with remember-app-usage off, so usage was still counted
   # and saved: a person's setting ignored, and the harness's search order following which of Firefox
   # and Chrome drew faster. The handler returns while monitoring is off.
+  # The date menu destroys its calendar event source at every lock and unlock with run_dispose(),
+  # also while its D-Bus proxy still initializes, whose callback then reads the disposed proxy:
+  # 8 "already disposed" in the shell's log for each (task test:usb, "shell log"). The init is
+  # cancelled with the source and the proxy disposed once it has returned.
   - uses: patch
     with:
       patches: |
@@ -109,6 +113,7 @@ pipeline:
         gnome-shell/authprompt-cancel-on-finish.patch
         gnome-shell/search-order-equal-apps-by-id.patch
         gnome-shell/app-usage-honor-remember-app-usage.patch
+        gnome-shell/calendar-dispose-proxy-after-init.patch
 
   # portal_helper off: the captive-portal login window is a WebKitGTK browser, not shipped
   - uses: meson/configure
