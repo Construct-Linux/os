@@ -45,7 +45,7 @@ func TestFakeTPM(t *testing.T) {
 			if _, err := net.Listen("unix", path); err != nil {
 				os.Exit(1)
 			}
-			select {}
+			time.Sleep(time.Hour)
 		}
 	}
 	os.Exit(1)

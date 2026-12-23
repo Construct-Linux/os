@@ -3,6 +3,7 @@ package qemu
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -66,6 +67,7 @@ func fakeSwtpmMain(makes string) {
 	case "file":
 		_ = os.WriteFile(path, nil, 0o600)
 	}
+	fmt.Fprint(os.Stderr, "swtpm: one line\nswtpm: Could not open TPM state\n\n")
 	os.Exit(3)
 }
 
@@ -86,7 +88,7 @@ func gone(t *testing.T, pidFile string) {
 }
 
 // A swtpm whose QEMU never comes is stopped, not left running until the harness exits; one that
-// ends before it makes its socket is refused as it ends, with how it ended, and so is one that
+// ends before it makes its socket is refused as it ends, with how it ended and what it said last, and so is one that
 // leaves a file that is no socket where its socket goes.
 func TestAnSwtpmNoQEMUUsesIsStopped(t *testing.T) {
 	pidFile := fakeSwtpm(t, "socket")
@@ -100,8 +102,13 @@ func TestAnSwtpmNoQEMUUsesIsStopped(t *testing.T) {
 	for _, makes := range []string{"nothing", "file"} {
 		pidFile = fakeSwtpm(t, makes)
 		var ended *exec.ExitError
-		if _, _, err := startTPM(t.TempDir()); !errors.As(err, &ended) || ended.ExitCode() != 3 {
+		_, _, err := startTPM(t.TempDir())
+		if !errors.As(err, &ended) || ended.ExitCode() != 3 {
 			t.Errorf("an swtpm that made %s and ended: %v", makes, err)
+		}
+		// What it said last, which says why.
+		if makes == "nothing" && (err == nil || !strings.HasSuffix(err.Error(), ": swtpm: Could not open TPM state")) {
+			t.Errorf("an swtpm that said why it ended: %v", err)
 		}
 		gone(t, pidFile)
 	}

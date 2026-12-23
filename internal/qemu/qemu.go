@@ -6,6 +6,7 @@
 package qemu
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -21,6 +23,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -302,7 +305,9 @@ func startTPM(dir string) (sock string, stop func(), err error) {
 	_ = os.Remove(sock)
 	cmd := exec.Command("swtpm", "socket", "--tpm2", "--tpmstate", "dir="+dir,
 		"--ctrl", "type=unixio,path="+sock, "--terminate")
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	// What it says on its way out is why it ended: kept to name in the error, and still shown.
+	var said lastLine
+	cmd.Stdout, cmd.Stderr = os.Stdout, io.MultiWriter(os.Stderr, &said)
 	cmd.SysProcAttr = endsWithHarness()
 	if err := cmd.Start(); err != nil {
 		return "", nil, fmt.Errorf("swtpm: %w", err)
@@ -324,6 +329,9 @@ func startTPM(dir string) (sock string, stop func(), err error) {
 		case <-done:
 			if ended == nil {
 				ended = errors.New("exit status 0")
+			}
+			if l := said.String(); l != "" {
+				return "", nil, fmt.Errorf("swtpm ended with no socket at %s: %w: %s", sock, ended, l)
 			}
 			return "", nil, fmt.Errorf("swtpm ended with no socket at %s: %w", sock, ended)
 		case <-time.After(50 * time.Millisecond):
@@ -632,4 +640,35 @@ func qmp(sock string, command map[string]any) error {
 		}
 	}
 	return nil
+}
+
+// lastLine keeps the last line a process wrote that has anything on it.
+type lastLine struct {
+	mu        sync.Mutex
+	line, cur []byte
+}
+
+func (l *lastLine) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, c := range p {
+		if c != '\n' {
+			l.cur = append(l.cur, c)
+			continue
+		}
+		if len(bytes.TrimSpace(l.cur)) > 0 {
+			l.line = append(l.line[:0], l.cur...)
+		}
+		l.cur = l.cur[:0]
+	}
+	return len(p), nil
+}
+
+func (l *lastLine) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(bytes.TrimSpace(l.cur)) > 0 {
+		return string(bytes.TrimSpace(l.cur))
+	}
+	return string(bytes.TrimSpace(l.line))
 }
