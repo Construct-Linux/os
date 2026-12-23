@@ -274,12 +274,13 @@ func maskChannels(root string) error {
 			dirs[filepath.Base(d)] = true
 		}
 	}
+	// The default component's own names masked, and every other link of /run's taken away: one to a
+	// channel's transfer whose name the default has not reads nothing once it is gone.
 	masks := map[string]links{"sysupdate.d": {}}
 	for dir := range dirs {
 		masks[dir] = links{}
 		for _, name := range transferNames(root, imageDirs, dir) {
-			// The default component takes any channel's transfers: each of their names masked too.
-			masks[dir][name], masks["sysupdate.d"][name] = "/dev/null", "/dev/null"
+			masks[dir][name] = "/dev/null"
 		}
 	}
 	for _, dir := range slices.Sorted(maps.Keys(masks)) {
@@ -339,7 +340,8 @@ func setLinks(root, dir string, want links) error {
 
 // componentSources are the url-file sources' Path= of component dir's transfers as
 // systemd-sysupdate will read them once /run holds run (sysupdate.d(5)): by name, the first of
-// sysupdateDirs that has it, a link followed inside root and one to /dev/null a mask.
+// sysupdateDirs that has it, then its drop-ins (dropIns), each a link followed inside root and one
+// to /dev/null a mask.
 func componentSources(root, dir string, run links) ([]string, error) {
 	seen, urls := map[string]bool{}, map[string]bool{}
 	for _, at := range sysupdateDirs {
@@ -348,10 +350,7 @@ func componentSources(root, dir string, run links) ([]string, error) {
 		if at != "run" {
 			found = links{}
 			for _, name := range transferNames(root, []string{at}, dir) {
-				found[name] = "/" + filepath.Join(at, dir, name)
-				if target, err := os.Readlink(filepath.Join(root, at, dir, name)); err == nil && filepath.IsAbs(target) {
-					found[name] = target
-				}
+				found[name] = inRoot(root, "/"+filepath.Join(at, dir, name))
 			}
 		}
 		for name, f := range found {
@@ -362,11 +361,23 @@ func componentSources(root, dir string, run links) ([]string, error) {
 			if f == "/dev/null" {
 				continue
 			}
-			b, err := os.ReadFile(filepath.Join(root, f))
+			files, err := dropIns(root, dir, name)
 			if err != nil {
 				return nil, err
 			}
-			if url := urlSource(string(b)); url != "" {
+			var texts []string
+			for _, f := range append([]string{f}, files...) {
+				b, err := os.ReadFile(filepath.Join(root, f))
+				if err != nil {
+					return nil, err
+				}
+				texts = append(texts, string(b))
+			}
+			url, err := urlSource(texts...)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", f, err)
+			}
+			if url != "" {
 				urls[url] = true
 			}
 		}
@@ -374,22 +385,66 @@ func componentSources(root, dir string, run links) ([]string, error) {
 	return slices.Sorted(maps.Keys(urls)), nil
 }
 
-// urlSource is a transfer's [Source] Path= when its Type= is url-file, "" otherwise.
-func urlSource(transfer string) string {
-	section, typ, path := "", "", ""
-	for _, line := range strings.Split(transfer, "\n") {
-		line = strings.TrimSpace(line)
-		switch k, v, _ := strings.Cut(line, "="); {
-		case strings.HasPrefix(line, "["):
-			section = line
-		case section == "[Source]" && k == "Type":
-			typ = v
-		case section == "[Source]" && k == "Path":
-			path = v
+// inRoot is the file systemd-sysupdate reads for f, a path inside root: the target of an
+// absolute link, /dev/null for a mask, or f itself, whose relative link the read follows.
+func inRoot(root, f string) string {
+	if target, err := os.Readlink(filepath.Join(root, f)); err == nil && filepath.IsAbs(target) {
+		return target
+	}
+	return f
+}
+
+// dropIns are the drop-ins systemd-sysupdate reads after transfer name of component dir, in its
+// order (sysupdate-transfer.c's config_parse_many_full): each <name>.d/*.conf of the component's
+// sysupdateDirs, by file name, the first of the directories that has it, one masked to /dev/null
+// left out.
+func dropIns(root, dir, name string) ([]string, error) {
+	first := map[string]string{}
+	for _, at := range sysupdateDirs {
+		files, err := filepath.Glob(filepath.Join(root, at, dir, name+".d", "*.conf"))
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range files {
+			if _, ok := first[filepath.Base(f)]; !ok {
+				first[filepath.Base(f)] = inRoot(root, "/"+filepath.Join(at, dir, name+".d", filepath.Base(f)))
+			}
+		}
+	}
+	var files []string
+	for _, base := range slices.Sorted(maps.Keys(first)) {
+		if first[base] != "/dev/null" {
+			files = append(files, first[base])
+		}
+	}
+	return files, nil
+}
+
+// urlSource is the [Source] Path= that the transfer and its drop-ins, read in order, leave when
+// their Type= is url-file, "" otherwise. A line continued on the next, which systemd joins, is
+// refused rather than read otherwise than it does.
+func urlSource(files ...string) (string, error) {
+	typ, path := "", ""
+	for _, file := range files {
+		section := ""
+		for _, line := range strings.Split(file, "\n") {
+			line = strings.TrimSpace(line)
+			if strings.HasSuffix(line, "\\") {
+				return "", fmt.Errorf("a line continued: %q", line)
+			}
+			k, v, _ := strings.Cut(line, "=")
+			switch k, v = strings.TrimSpace(k), strings.TrimSpace(v); {
+			case strings.HasPrefix(line, "["):
+				section = line
+			case section == "[Source]" && k == "Type":
+				typ = v
+			case section == "[Source]" && k == "Path":
+				path = v
+			}
 		}
 	}
 	if typ != "url-file" {
-		return ""
+		return "", nil
 	}
-	return path
+	return path, nil
 }

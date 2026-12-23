@@ -314,3 +314,71 @@ func startUnit(t *testing.T, root, unit string) bool {
 	}
 	return true
 }
+
+// systemd-sysupdate reads a transfer's drop-ins after it - <name>.transfer.d/*.conf in each of the
+// component's directories, the first of a file name read and one masked to /dev/null left out -
+// and spaces around a line's = as none: the check reads the source those leave, which a drop-in
+// or a spaced Path= turns to another channel's index. A drop-in it cannot read keeps every
+// component masked.
+func TestTheCheckReadsATransfersDropInsAndSpacedLines(t *testing.T) {
+	for name, c := range map[string]struct {
+		files map[string]string // a file at each path, "->target" a link
+		want  error             // the check's refusal; nil for the index taken
+	}{
+		"a spaced Path=": {map[string]string{"etc/sysupdate.d/90-uki.transfer": "[Source]\nType = url-file\nPath = MIRROR\n"}, update.ErrOtherChannel},
+		"a drop-in of the image's": {map[string]string{
+			"usr/lib/sysupdate.d/20-root.transfer.d/50-mirror.conf": "[Source]\nPath=MIRROR\n"}, update.ErrOtherChannel},
+		"a drop-in of a person's": {map[string]string{
+			"etc/sysupdate.d/20-root.transfer.d/50-mirror.conf": "[Source]\nPath=MIRROR\n"}, update.ErrOtherChannel},
+		"a drop-in masked": {map[string]string{
+			"usr/lib/sysupdate.d/20-root.transfer.d/50-mirror.conf": "[Source]\nPath=MIRROR\n",
+			"etc/sysupdate.d/20-root.transfer.d/50-mirror.conf":     "->/dev/null"}, nil},
+		"a drop-in read after it": {map[string]string{
+			"usr/lib/sysupdate.d/20-root.transfer.d/50-mirror.conf": "[Source]\nPath=MIRROR\n",
+			"usr/lib/sysupdate.d/20-root.transfer.d/60-back.conf":   "[Source]\nPath=TESTING\n"}, nil},
+		"a drop-in in another section": {map[string]string{
+			"usr/lib/sysupdate.d/20-root.transfer.d/50-mirror.conf": "[Target]\nPath=MIRROR\n"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			idx := newIndexCDN(t)
+			idx.serve(t, "mirror", "CONSTRUCT-CHANNEL-stable", bestBefore(30))
+			for path, body := range c.files {
+				body = strings.NewReplacer("MIRROR", idx.srv.URL+"/mirror", "TESTING", idx.srv.URL+"/testing").Replace(body)
+				if target, ok := strings.CutPrefix(body, "->"); ok {
+					if err := os.MkdirAll(filepath.Dir(filepath.Join(idx.root, path)), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(target, filepath.Join(idx.root, path)); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				writeFile(t, filepath.Join(idx.root, path), []byte(body))
+			}
+			if err := channelCmd([]string{"--link"}, io.Discard, idx.root); !errors.Is(err, c.want) {
+				t.Errorf("--link: %v, want %v", err, c.want)
+			}
+		})
+	}
+	for name, lay := range map[string]func(root string) error{
+		"a drop-in that is no file": func(root string) error {
+			return os.MkdirAll(filepath.Join(root, "etc/sysupdate.d/20-root.transfer.d/50-unreadable.conf"), 0o755)
+		},
+		"a line continued": func(root string) error {
+			return os.WriteFile(filepath.Join(root, "usr/lib/sysupdate.testing.d/20-root.transfer"), []byte("[Source]\nType=url-file\nPath=https://a\\\n/b\n"), 0o644)
+		},
+	} {
+		idx := newIndexCDN(t)
+		if err := lay(idx.root); err != nil {
+			t.Fatal(err)
+		}
+		if err := channelCmd([]string{"--link"}, io.Discard, idx.root); err == nil {
+			t.Errorf("with %s: taken", name)
+		}
+		for _, dir := range []string{"sysupdate.d", "sysupdate.testing.d", "sysupdate.stable.d"} {
+			if got := component(t, idx.root, dir); len(got) != 0 {
+				t.Errorf("with %s, %s reads %v", name, dir, got)
+			}
+		}
+	}
+}
