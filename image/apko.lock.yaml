@@ -115,7 +115,7 @@ contents:
     - gnome-session=51.0-r0 # gnome-session
     - gnome-session-lang=51.0-r0 # gnome-session
     - gnome-settings-daemon=51.1-r0 # gnome-settings-daemon
-    - gnome-shell=51.1-r1 # gnome-shell
+    - gnome-shell=51.1-r2 # gnome-shell
     - gnome-shell-extension-appindicator=66-r6 # gnome-shell-extension-appindicator
     - gnome-shell-extension-appindicator-lang=66-r6 # gnome-shell-extension-appindicator
     - gnome-shell-extension-caffeine=61-r1 # gnome-shell-extension-caffeine
@@ -136,7 +136,7 @@ contents:
     - gnome-shell-extension-vitals=86.0.0-r0 # gnome-shell-extension-vitals
     - gnome-shell-extension-workspace-indicator=51.0-r0 # gnome-shell-extensions
     - gnome-shell-extensions=51.0-r0 # gnome-shell-extensions
-    - gnome-shell-lang=51.1-r1 # gnome-shell
+    - gnome-shell-lang=51.1-r2 # gnome-shell
     - gnome-software=51.1-r0 # gnome-software
     - gnome-software-lang=51.1-r0 # gnome-software
     - gnome-system-monitor=51.1-r0 # gnome-system-monitor
