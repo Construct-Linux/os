@@ -60,17 +60,13 @@ ADD --checksum=sha256:fb840cc8fc71666d5c8c65b194737d773e9b8a3667ea563ac713972c1c
     https://gitlab.archlinux.org/archlinux/packaging/packages/linux/-/raw/7.3.9.arch1-1/config.x86_64 \
     /usr/src/base.config
 
-# Which kernel this is: the fragments merged over the base, in order, a later one's line for a
-# symbol replacing an earlier one's.
-ARG KERNEL_FRAGMENTS="platform.config desktop.config"
-
 RUN <<EOT
     set -eu
     cd /usr/src/linux
-    # What the fragments promise, merged by the kernel's own tool, so a line desktop.config
+    # What the fragments promise, merged in order by the kernel's own tool, so a line desktop.config
     # overrides is the one asserted instead of platform.config's.
     # realpath -e because merge_config.sh makes an empty base of a file that is not there.
-    fragments=$(cd /usr/src/fragments && realpath -e ${KERNEL_FRAGMENTS:?})
+    fragments=$(cd /usr/src/fragments && realpath -e platform.config desktop.config)
     mkdir /usr/src/promised
     scripts/kconfig/merge_config.sh -m -O /usr/src/promised $fragments
     promised=/usr/src/promised/.config
@@ -87,10 +83,10 @@ RUN <<EOT
     while IFS= read -r line; do
         case "$line" in
         CONFIG_*=*)
-            grep -qxF "$line" .config || { echo "${KERNEL_FRAGMENTS}: $line did not survive olddefconfig: $(grep "^${line%%=*}=" .config || echo unset)"; fail=1; } ;;
+            grep -qxF "$line" .config || { echo "$line did not survive olddefconfig: $(grep "^${line%%=*}=" .config || echo unset)"; fail=1; } ;;
         "# CONFIG_"*" is not set")
             sym=${line#\# }; sym=${sym%% *}
-            ! grep -q "^${sym}=" .config || { echo "${KERNEL_FRAGMENTS}: $sym is set: $(grep "^${sym}=" .config)"; fail=1; } ;;
+            ! grep -q "^${sym}=" .config || { echo "$sym is set: $(grep "^${sym}=" .config)"; fail=1; } ;;
         esac
     done < "$promised"
     exit $fail
@@ -98,7 +94,7 @@ EOT
 
 FROM build-base AS build
 
-ARG KERNEL_NPROC=16
+ARG KERNEL_NPROC
 # The build's date (task kernel passes the last commit's), user and host go into the banner
 # (uname -v) unless told otherwise.
 ARG KBUILD_BUILD_TIMESTAMP
@@ -114,7 +110,7 @@ COPY kernel/profiles/ /usr/src/profiles/
 # everything construct builds targets.
 RUN cd linux && \
     profile=""; [ ! -f /usr/src/profiles/autofdo.afdo ] || profile="CLANG_AUTOFDO_PROFILE=/usr/src/profiles/autofdo.afdo"; \
-    make -j${KERNEL_NPROC} $profile \
+    make -j${KERNEL_NPROC:?} $profile \
         KBUILD_BUILD_TIMESTAMP="${KBUILD_BUILD_TIMESTAMP:?}" \
         KBUILD_BUILD_USER=construct KBUILD_BUILD_HOST=build \
         KCFLAGS="-march=x86-64-v3" \
