@@ -88,7 +88,12 @@ tasks:
     cmds:
       - test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - go vet ./...
-      - go test ./internal/... ./cmd/...
+      # The builder's log ends with what failed: a failing package prints every test's output, and
+      # a tail of it is all a release's job shows.
+      - mkdir -p _output
+      - >-
+        go test ./internal/... ./cmd/... > _output/check-test.log 2>&1 && cat _output/check-test.log ||
+        { rc=$?; cat _output/check-test.log; echo "check: what failed"; grep -E -A12 -- '^(--- FAIL|panic:)' _output/check-test.log | grep -vE '^(PASS|FAIL|ok) ' | tail -60; exit $rc; }
       - go run ./cmd/image growth
       # A fork's branch merged and deleted fails a release minutes in; here it fails the next PR.
       - go run ./cmd/image packages sources
