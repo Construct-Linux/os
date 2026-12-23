@@ -63,7 +63,7 @@ tasks:
       - docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.WOLFI_BASE_IMAGE}} rm -rf .cache/out/{{.NAME}}/x86_64
       - mkdir -p packages/x86_64 .cache/apk .cache/logs .cache/out/{{.NAME}}
       # Each build writes its own out-dir, so builds run side by side; only the merge into
-      # packages/ takes the lock.
+      # packages/ takes the lock (packages:index).
       - >-
         docker run --rm --privileged -v {{.ROOT_DIR}}:/work -w /work {{.MELANGE_IMAGE}}
         build recipes/{{.NAME}}.yaml --arch x86_64 --runner bubblewrap
@@ -71,13 +71,26 @@ tasks:
         --out-dir .cache/out/{{.NAME}} --apk-cache-dir .cache/apk
         > .cache/logs/{{.NAME}}.log 2>&1
         || { echo {{.NAME}} >> .cache/failed; tail -40 .cache/logs/{{.NAME}}.log; exit 1; }
-      # The new index is the person's before it replaces the old one, so the move is theirs.
+      - task: packages:index
+        vars: {ADD: '.cache/out/{{.NAME}}'}
+
+  packages:index:
+    desc: "Sign packages/' index again over every apk in it, once the apks of ADD, a melange out-dir, are copied in: what task build and task packages:prune end with."
+    deps: [keygen]
+    cmds:
+      - mkdir -p packages/x86_64 .cache
+      # One lock for every change to packages/, so builds side by side each add their apks and
+      # index all that is there. The new index is the person's before it replaces the old one
+      # whole, so the move is theirs and an index interrupted leaves the old one. No apk left, no
+      # index, as before the first build: melange, given no apk, writes none.
       - >-
         flock .cache/packages.lock sh -c '
-        cp .cache/out/{{.NAME}}/x86_64/*.apk packages/x86_64/
-        && docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.MELANGE_IMAGE}}
-        index --signing-key melange.rsa -o packages/x86_64/APKINDEX.new.tar.gz packages/x86_64/*.apk
-        && {{.HANDBACK}} packages .cache/out/{{.NAME}} .cache/logs
+        {{if .ADD}}cp {{.ADD}}/x86_64/*.apk packages/x86_64/ || exit 1;{{end}}
+        set -- packages/x86_64/*.apk;
+        if [ ! -e "$1" ]; then rm -f packages/x86_64/APKINDEX.tar.gz; exit; fi;
+        docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.MELANGE_IMAGE}}
+        index --signing-key melange.rsa -o packages/x86_64/APKINDEX.new.tar.gz "$@"
+        && {{.HANDBACK}} packages {{.ADD}}
         && mv packages/x86_64/APKINDEX.new.tar.gz packages/x86_64/APKINDEX.tar.gz'
 
   check:
@@ -661,15 +674,11 @@ tasks:
 
   packages:prune:
     desc: "Remove every apk in packages/ that no recipe makes now, and index again: old versions, and a build of a recipe never committed, which apko would take over the recipe's own."
-    deps: [keygen]
     # A checkout that has built nothing yet has nothing to prune.
     status: [test ! -d packages/x86_64]
     cmds:
       - go run ./cmd/image packages prune
-      - >-
-        docker run --rm -v {{.ROOT_DIR}}:/work -w /work {{.MELANGE_IMAGE}}
-        index --signing-key melange.rsa -o packages/x86_64/APKINDEX.tar.gz packages/x86_64/*.apk
-      - '{{.HANDBACK}} packages/x86_64/APKINDEX.tar.gz'
+      - task: packages:index
 
   release:inputs:
     desc: "What the cache lacked, side by side: the packages, the kernel, the firmware and the harness's QEMU, none of which needs another. On the builder, after cache pull."

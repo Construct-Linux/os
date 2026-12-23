@@ -114,7 +114,7 @@ func TestWhatAContainerWroteIsGivenBack(t *testing.T) {
 		roots []string // still root's
 		gone  []string // no longer there
 	}{
-		{"build", []string{"build", "--", "foo"}, "", "", []string{"packages/x86_64/foo-1-r0.apk", "packages/x86_64/APKINDEX.tar.gz", ".cache/out/foo/x86_64/foo-1-r0.apk", ".cache/logs/foo.log"}, nil, []string{"packages/x86_64/APKINDEX.new.tar.gz"}},
+		{"build", []string{"build", "--", "foo"}, "", "", []string{"packages/x86_64/foo-1-r0.apk", "packages/x86_64/APKINDEX.tar.gz", ".cache/out/foo/x86_64/foo-1-r0.apk"}, nil, []string{"packages/x86_64/APKINDEX.new.tar.gz"}},
 		// lock builds both roots, so rootfs and initrd are checked here.
 		{"lock", []string{"lock"}, "", "", []string{"_output/lock/rootfs.newest.json", "_output/rootfs.tar", "_output/initrd.tar"}, nil, nil},
 		{"packages:prune", []string{"packages:prune"}, "", "", []string{"packages/x86_64/APKINDEX.tar.gz"}, nil, nil},
@@ -135,8 +135,9 @@ func TestWhatAContainerWroteIsGivenBack(t *testing.T) {
 			// stand-in, does not.
 			w.file("_output/lifecycle/v2.raw", "")
 			w.file("_output/lifecycle/v3.release/SHA256SUMS", "")
-			// What apko and melange's index, recorded and not run, would have written.
-			for _, f := range []string{"packages/x86_64/APKINDEX.new.tar.gz", "packages/x86_64/APKINDEX.tar.gz", "_output/rootfs.tar", "_output/initrd.tar", "_output/lock/rootfs.newest.json"} {
+			// What apko and melange's index, recorded and not run, would have written, and an
+			// apk prune keeps, for it to index.
+			for _, f := range []string{"packages/x86_64/bar-1-r0.apk", "packages/x86_64/APKINDEX.new.tar.gz", "packages/x86_64/APKINDEX.tar.gz", "_output/rootfs.tar", "_output/initrd.tar", "_output/lock/rootfs.newest.json"} {
 				w.file(f, "")
 			}
 			w.env = append(w.env, "IMAGE_FAIL="+c.fail)
@@ -177,6 +178,23 @@ func TestWhatAContainerWroteIsGivenBack(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A prune that takes every apk out of packages/ leaves no index, as a checkout has before its
+// first build, and not the old one, which names the apks it took out: melange, given no apk,
+// writes no index.
+func TestAPruneThatLeavesNoApkLeavesNoIndex(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.file("melange.rsa", "")
+	w.file("melange.rsa.pub", "")
+	w.file("packages/x86_64/APKINDEX.tar.gz", "the index of the apks prune took out")
+	if out, err := w.task("packages:prune"); err != nil {
+		t.Fatalf("task packages:prune: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(w.dir, "packages/x86_64/APKINDEX.tar.gz")); !os.IsNotExist(err) {
+		t.Errorf("packages/ holds no apk and still an index (%v)", err)
 	}
 }
 
