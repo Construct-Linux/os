@@ -19,13 +19,15 @@ import (
 // '*' over an object - fails as S3's does (412 PreconditionFailed), and nothing is written. A
 // hook, run once at its point of a call, is another writer between this one's steps. With
 // FAKE_S3_NO_ETAG set, a get answers no ETag. aws s3 cp puts a file at a key, and aws s3 sync a
-// directory's files under one. Every call is logged, in order, to <dir>/calls.
+// directory's files under one. Every call is logged, in order, to <dir>/calls, and a call its log
+// line FAKE_FAIL matches, a shell pattern, fails as one S3 or the network refused, changing nothing.
 type fakeBucket struct{ dir, bin string }
 
 const fakeAWS = `#!/bin/bash
 set -u
 store=$FAKE_S3/dist
 printf '%s\n' "$*" >> "$FAKE_S3/calls"
+[ -n "${FAKE_FAIL:-}" ] && case "$*" in $FAKE_FAIL) echo "aws: $1 $2: connection reset" >&2; exit 255 ;; esac
 etag() { printf '"%s"' "$(md5sum < "$1" | cut -d' ' -f1)"; }
 hook() {
   local h=$FAKE_S3/hooks/$1-${key//\//_}

@@ -18,12 +18,15 @@ import (
 // fakeGH is GitHub as gh sees it, in a directory: each ref a file at <dir>/<ref> holding its
 // commit, each release's files under <dir>/releases/<tag>, and the newest release's tag in
 // <dir>/latest. Creating a ref that is there fails as GitHub's 422 does, and so does every ref's
-// creation with FAKE_GH_REFUSE set; a call with another GH_TOKEN than FAKE_GH_TOKEN fails. Every
-// call is logged, "gh" first, to the fake bucket's calls, so that the two are in one order.
+// creation with FAKE_GH_REFUSE set; a call with another GH_TOKEN than FAKE_GH_TOKEN fails, and so
+// does a release created without --verify-tag, which would make a tag gh found missing. Every call
+// is logged, "gh" first, to the fake bucket's calls, so that the two are in one order, and fails
+// when FAKE_FAIL matches its log line, as the bucket's do.
 const fakeGH = `#!/bin/bash
 set -u
 gh=$FAKE_GH
 printf 'gh %s\n' "$*" >> "$FAKE_S3/calls"
+[ -n "${FAKE_FAIL:-}" ] && case "gh $*" in $FAKE_FAIL) echo "gh: HTTP 502" >&2; exit 1 ;; esac
 [ "${GH_TOKEN:-}" = "${FAKE_GH_TOKEN:-}" ] || { echo "gh: GH_TOKEN ${GH_TOKEN:-unset}" >&2; exit 4; }
 case "$1 $2" in
 "release list") cat "$gh/latest" 2>/dev/null; exit 0 ;;
@@ -35,6 +38,7 @@ case "$1 $2" in
 "release create")
   tag=$3
   shift 3
+  case " $* " in *" --verify-tag "*) ;; *) echo "release create without --verify-tag" >&2; exit 1 ;; esac
   [ -f "$gh/refs/tags/$tag" ] || { echo "tag $tag does not exist" >&2; exit 1; }
   d=$gh/releases/$tag
   mkdir -p "$d/assets"
@@ -82,6 +86,13 @@ type releaseWorld struct {
 
 const builderToken = "the builder's token"
 
+// fakeToken is construct-github-token, which answers the builder's token, or fails when FAKE_FAIL
+// matches its name.
+const fakeToken = `#!/bin/sh
+[ -n "${FAKE_FAIL:-}" ] && case construct-github-token in $FAKE_FAIL) echo "no installation token" >&2; exit 1 ;; esac
+echo "` + builderToken + `"
+`
+
 func newReleaseWorld(t *testing.T) releaseWorld {
 	t.Helper()
 	w := releaseWorld{b: newFakeBucket(t), gh: t.TempDir(), key: newTestRelease(t), version: "20261004.1"}
@@ -95,7 +106,7 @@ func newReleaseWorld(t *testing.T) releaseWorld {
 	gitIn(t, w.co, "clone", "-q", "--bare", w.co, origin)
 	gitIn(t, w.co, "remote", "add", "origin", origin)
 	writeFile(t, filepath.Join(w.b.bin, "gh"), []byte(fakeGH))
-	writeFile(t, filepath.Join(w.b.bin, "construct-github-token"), []byte("#!/bin/sh\necho \""+builderToken+"\"\n"))
+	writeFile(t, filepath.Join(w.b.bin, "construct-github-token"), []byte(fakeToken))
 	must(t, os.Chmod(filepath.Join(w.b.bin, "gh"), 0o755))
 	must(t, os.Chmod(filepath.Join(w.b.bin, "construct-github-token"), 0o755))
 	t.Setenv("FAKE_GH", w.gh)
@@ -185,15 +196,10 @@ func TestAReleaseIsPublished(t *testing.T) {
 			wantDL, wantTesting := w.version, w.version
 			if !first {
 				args = args[:1]
-				w.index(t, "dl", stickSums("20261003.1", "20261002.1", "20261001.1"))
-				for _, v := range []string{"20261003.1", "20261002.1", "20261001.1"} {
-					w.b.put(t, "dl/"+stickName(v), []byte("stick "+v))
-				}
-				w.index(t, "updates/testing", releaseSums("20261003.1"))
-				writeFile(t, filepath.Join(w.gh, "latest"), []byte("v20261003.1\n"))
-				writeFile(t, filepath.Join(w.gh, "releases", "v20261003.1", "packages.txt"), []byte("glibc 2.41-r0\n"))
+				w.earlier(t)
 				wantDL, wantTesting = w.version+" 20261003.1 20261002.1", w.version+" 20261003.1"
 			}
+			want := w.publishWrites(t, first)
 			if err := w.release(t, args...); err != nil {
 				t.Fatal(err)
 			}
@@ -203,22 +209,14 @@ func TestAReleaseIsPublished(t *testing.T) {
 				t.Fatal(err)
 			}
 			head := gitIn(t, w.co, "rev-parse", "HEAD")
-			want := []string{"tag refs/tags/v" + w.version}
 			var cdn, onGitHub []string
 			for _, f := range files {
 				if cdnFile(f.Name()) {
 					cdn = append(cdn, f.Name())
-					want = append(want, "cp updates/releases/"+w.version+"/"+f.Name())
 				} else {
 					onGitHub = append(onGitHub, f.Name())
 				}
 			}
-			want = append(want, "release v"+w.version, "cp dl/"+stickName(w.version), "sync keys/",
-				"put dl/SHA256SUMS", "put dl/SHA256SUMS.gpg")
-			if !first {
-				want = append(want, "delete dl/"+stickName("20261001.1"))
-			}
-			want = append(want, "put updates/testing/SHA256SUMS", "put updates/testing/SHA256SUMS.gpg")
 			if got := w.writes(t); !slices.Equal(got, want) {
 				t.Errorf("wrote\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 			}
@@ -270,6 +268,97 @@ func TestAReleaseIsPublished(t *testing.T) {
 			}
 			if pubring, _ := os.ReadFile(releasePubring); !bytes.Equal(w.b.get(t, "keys/release.pgp"), pubring) {
 				t.Error("keys/ at the bucket is not the repository's")
+			}
+		})
+	}
+}
+
+// earlier lays the releases before this one: three sticks at dl, testing offering 20261003.1, and
+// GitHub's newest release, its packages.
+func (w releaseWorld) earlier(t *testing.T) {
+	t.Helper()
+	w.index(t, "dl", stickSums("20261003.1", "20261002.1", "20261001.1"))
+	for _, v := range []string{"20261003.1", "20261002.1", "20261001.1"} {
+		w.b.put(t, "dl/"+stickName(v), []byte("stick "+v))
+	}
+	w.index(t, "updates/testing", releaseSums("20261003.1"))
+	writeFile(t, filepath.Join(w.gh, "latest"), []byte("v20261003.1\n"))
+	writeFile(t, filepath.Join(w.gh, "releases", "v20261003.1", "packages.txt"), []byte("glibc 2.41-r0\n"))
+}
+
+// publishWrites are the writes of the staged release's publishing, in order: into the first
+// indexes, or after earlier's releases.
+func (w releaseWorld) publishWrites(t *testing.T, first bool) []string {
+	t.Helper()
+	files, err := os.ReadDir(releaseDir(w.version))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"tag refs/tags/v" + w.version}
+	for _, f := range files {
+		if cdnFile(f.Name()) {
+			want = append(want, "cp updates/releases/"+w.version+"/"+f.Name())
+		}
+	}
+	want = append(want, "release v"+w.version, "cp dl/"+stickName(w.version), "sync keys/",
+		"put dl/SHA256SUMS", "put dl/SHA256SUMS.gpg")
+	if !first {
+		want = append(want, "delete dl/"+stickName("20261001.1"))
+	}
+	return append(want, "put updates/testing/SHA256SUMS", "put updates/testing/SHA256SUMS.gpg")
+}
+
+// A publish whose step fails - an upload, GitHub, the builder's token, the stick's compression -
+// fails, and nothing goes after the step: no index lists what is not all up, and testing, last,
+// does not offer a release whose stick dl's index does not list.
+func TestAReleaseFailingAStepGoesNoFurther(t *testing.T) {
+	for name, c := range map[string]struct {
+		fail string // the shell pattern FAKE_FAIL fails calls by
+		set  func(t *testing.T, w releaseWorld)
+		upTo string // the prefix of the last write made, the failing one when it is a write; "" for none
+	}{
+		"the builder's token": {fail: "construct-github-token", set: func(t *testing.T, w releaseWorld) {
+			// gh would take a call with no token at all: only the token's failure stops it.
+			t.Setenv("FAKE_GH_TOKEN", "")
+		}},
+		"the newest release listed": {fail: "gh release list *", upTo: "tag "},
+		"the newest release's packages": {fail: "gh release download *", set: func(t *testing.T, w releaseWorld) {
+			// An earlier publish's, which the notes must not compare with.
+			writeFile(t, filepath.Join(out, "prev", "packages.txt"), []byte("glibc 2.40-r0\n"))
+		}, upTo: "tag "},
+		"the stick compressed": {set: func(t *testing.T, w releaseWorld) {
+			// usb-xz compresses the stick, then cannot record it in built.json.
+			xz, err := exec.LookPath("xz")
+			if err != nil {
+				t.Fatal(err)
+			}
+			built := filepath.Join(w.co, out, "usb", builtFile)
+			writeFile(t, filepath.Join(w.b.bin, "xz"), []byte("#!/bin/sh\nrm "+built+" && mkdir "+built+" && exec "+xz+" \"$@\"\n"))
+			must(t, os.Chmod(filepath.Join(w.b.bin, "xz"), 0o755))
+		}, upTo: "tag "},
+		"a file on the CDN":  {fail: "s3 cp * s3://dist/updates/releases/*", upTo: "cp updates/releases/"},
+		"the GitHub Release": {fail: "gh release create *", upTo: "release "},
+		"the stick at dl":    {fail: "s3 cp * s3://dist/dl/*", upTo: "cp dl/"},
+		"the public keys":    {fail: "s3 sync *", upTo: "sync keys/"},
+		"dl's index":         {fail: "s3api put-object *--key dl/SHA256SUMS *", upTo: "put dl/SHA256SUMS"},
+		"testing's index":    {fail: "s3api put-object *--key updates/testing/SHA256SUMS *", upTo: "put updates/testing/SHA256SUMS"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newReleaseWorld(t)
+			w.stage(t)
+			w.earlier(t)
+			t.Setenv("FAKE_GH_TOKEN", builderToken)
+			want := w.publishWrites(t, false)
+			want = want[:slices.IndexFunc(want, func(write string) bool { return c.upTo != "" && strings.HasPrefix(write, c.upTo) })+1]
+			if c.set != nil {
+				c.set(t, w)
+			}
+			t.Setenv("FAKE_FAIL", c.fail)
+			if err := w.release(t, "publish"); err == nil {
+				t.Error("published")
+			}
+			if got := w.writes(t); !slices.Equal(got, want) {
+				t.Errorf("wrote\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 			}
 		})
 	}
