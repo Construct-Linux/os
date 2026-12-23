@@ -54,8 +54,9 @@ const tPalette = `{"brand-boot":"#000000","neutral-e":"#0B1116","neutral-f":"#11
 "tint-dark-rest":0.16,"tint-dark-hover":0.23,"tint-dark-active":0.28,"tint-dark-on":0.36,"tint-dark-on-hover":0.4,"shape-inset":6,"shape-radius-control":9,"shape-radius-surface":15,"shape-radius-sheet":24,
 "shape-space":[3,6,12,18,24],"type-ui":"Adwaita Sans","type-mono":"Adwaita Mono"}`
 
-// palette.json is flat and mixed - colours, numbers, families, a list - and a token a check needs
-// that it lacks is named, never read as black.
+// palette.json is flat and mixed - colours, numbers, families, a list - and a token a reader needs
+// that it lacks, or has as another kind, is named, never read as black: the harness's checks and
+// Plymouth's prompt read it alike.
 func TestParseLFPalette(t *testing.T) {
 	p, err := parsePalette([]byte(tPalette), lfTokens)
 	if err != nil {
@@ -67,9 +68,15 @@ func TestParseLFPalette(t *testing.T) {
 	if !p.has(color.NRGBA{0x2A, 0x38, 0x43, 0x40}) || p.has(color.NRGBA{0x28, 0x28, 0x28, 255}) {
 		t.Error("has: a palette colour at an alpha is the palette's, a grey is not")
 	}
-	_, err = parsePalette([]byte(strings.Replace(tPalette, `"neutral-h":"#1F2A33",`, "", 1)), lfTokens)
-	if err == nil || !strings.Contains(err.Error(), "neutral-h") {
-		t.Errorf("a missing token: %v", err)
+	lacking := []byte(strings.Replace(tPalette, `"neutral-h":"#1F2A33",`, `"hexless":"172028",`, 1))
+	for _, need := range []paletteTokens{
+		{colors: []string{"neutral-h"}}, {colors: []string{"shape-inset"}}, {colors: []string{"type-ui"}}, {colors: []string{"hexless"}},
+		{nums: []string{"neutral-g"}}, {strs: []string{"shape-inset"}},
+	} {
+		token := slices.Concat(need.colors, need.nums, need.strs)[0]
+		if _, err := parsePalette(lacking, need); err == nil || !strings.Contains(err.Error(), token) {
+			t.Errorf("%+v: %v", need, err)
+		}
 	}
 }
 

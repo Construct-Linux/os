@@ -109,24 +109,10 @@ func TestMarkCenter(t *testing.T) {
 	}
 }
 
-// The prompt's colors are read by name, flat and #RRGGBB; one the palette has not got, or not a
-// color, is an error, never a black prompt.
-func TestPaletteColors(t *testing.T) {
-	palette := []byte(`{"neutral-g":"#172028","dark-accent":"#00E5FF","shape-inset":6,"tint":"0.16"}`)
-	p, err := parsePalette(palette, paletteTokens{colors: []string{"neutral-g", "dark-accent"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p.colors["neutral-g"] != (color.NRGBA{0x17, 0x20, 0x28, 0xff}) || p.colors["dark-accent"] != (color.NRGBA{0x00, 0xe5, 0xff, 0xff}) {
-		t.Errorf("colors = %v", p.colors)
-	}
-	if s := scriptColor(p.colors["dark-accent"]); s != "0.000, 0.898, 1.000" {
+// The prompt's colors are a Plymouth script's red, green and blue, each from 0 to 1.
+func TestScriptColor(t *testing.T) {
+	if s := scriptColor(color.NRGBA{0x00, 0xe5, 0xff, 0xff}); s != "0.000, 0.898, 1.000" {
 		t.Errorf("scriptColor = %q", s)
-	}
-	for _, key := range []string{"dark-text", "shape-inset", "tint"} {
-		if _, err := parsePalette(palette, paletteTokens{colors: []string{key}}); err == nil {
-			t.Errorf("%s: no error", key)
-		}
 	}
 }
 
