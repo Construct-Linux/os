@@ -187,8 +187,8 @@ func indexCheckout(t *testing.T, r testRelease, sums string) (co, add string) {
 	return co, add
 }
 
-// recordIn records tags in co's origin as image release does: v<version> published,
-// <channel>/v<version> promoted, withdrawn/v<version> withdrawn.
+// recordIn records tags in co's origin as image release does: v<version> reserved,
+// <channel>/v<version> given to channel, withdrawn/v<version> withdrawn.
 func recordIn(t *testing.T, co string, tags ...string) {
 	t.Helper()
 	for _, tag := range tags {
@@ -495,9 +495,8 @@ func TestAWithdrawnVersionIsInNoIndexSignedAgain(t *testing.T) {
 	}
 }
 
-// A change channel-index cannot make is refused with nothing put up: a withdrawal of a version the
-// index does not list - mistyped, or out already - and a file that is not a stick given to dl's
-// index, which lists sticks alone: a release's kernel image beside its stick.
+// A change channel-index cannot make is refused with nothing put up: a file that is not a stick
+// given to dl's index, which lists sticks alone: a release's kernel image beside its stick.
 func TestAnIndexChangeThatCannotBeMadeIsRefused(t *testing.T) {
 	key := newTestRelease(t)
 	for name, c := range map[string]struct {
@@ -505,7 +504,6 @@ func TestAnIndexChangeThatCannotBeMadeIsRefused(t *testing.T) {
 		args []string
 		why  string
 	}{
-		"a version not listed withdrawn": {"", []string{"-channel", "testing", "-withdraw", "-version", "20261009.1"}, "does not list 20261009.1"},
 		"a kernel image at dl": {stickSums("20261007.1") + strings.Repeat("a", 64) + "  construct_20261007.1.efi\n",
 			[]string{"-kind", "dl", "-add", "", "-version", "20261007.1"}, `"construct_20261007.1.efi" is not a release's file`},
 	} {
@@ -554,15 +552,16 @@ func TestAnIndexReadWithoutItsETagIsRefused(t *testing.T) {
 }
 
 // An index put back in the bucket from before a release - signed, as every index was - is not
-// signed again: the repository's tags record what each channel was given (v<version> published to
-// testing, <channel>/v<version> promoted to another), out of reach of whoever may write the
-// bucket, and a change of an index that lists nothing as new as the newest of them - a release
-// added, checked or promoted, a version withdrawn - is refused with nothing put up, since it would
+// signed again: the repository's tags record what each channel was given (<channel>/v<version>,
+// published to testing or promoted to another), out of reach of whoever may write the bucket, and
+// a change of an index that lists nothing as new as the newest of them - a release added, checked
+// or promoted, a version withdrawn - is refused with nothing put up, since it would
 // roll machines back past that release or keep them from it. The release a change brings is
-// recorded before its index goes up, and one withdrawn is no longer the channel's.
+// recorded before its index goes up, one withdrawn is no longer the channel's, and a version
+// reserved alone (v<version>), a publish that failed before testing's index, was given none.
 func TestAnIndexPutBackIsNotSignedAgain(t *testing.T) {
 	key := newTestRelease(t)
-	published := []string{"v20261004.1", "v20261005.1", "v20261006.1"}
+	published := []string{"testing/v20261004.1", "testing/v20261005.1", "testing/v20261006.1"}
 	for name, c := range map[string]struct {
 		channel string
 		record  []string
@@ -575,7 +574,9 @@ func TestAnIndexPutBackIsNotSignedAgain(t *testing.T) {
 			[]string{"-withdraw", "-version", "20261004.1", "-key", key.key}, ""},
 		"a release promoted": {"stable", []string{"stable/v20261005.1", "stable/v20261006.1"},
 			[]string{"-add", "", "-version", "20261007.1", "-key", key.key}, ""},
-		"the release the change brings": {"testing", append(published[:2:2], "v20261007.1"),
+		"the release the change brings": {"testing", append(published[:2:2], "testing/v20261007.1"),
+			[]string{"-add", "", "-version", "20261007.1", "-key", key.key}, "20261007.1 20261005.1 20261004.1"},
+		"a version reserved alone": {"testing", append(published[:2:2], "v20261004.1", "v20261005.1", "v20261006.1"),
 			[]string{"-add", "", "-version", "20261007.1", "-key", key.key}, "20261007.1 20261005.1 20261004.1"},
 		"the newest withdrawn": {"testing", append(published, "withdrawn/v20261006.1"),
 			[]string{"-add", "", "-version", "20261007.1", "-key", key.key}, "20261007.1 20261005.1 20261004.1"},
@@ -668,6 +669,32 @@ func TestTestingsUndatedIndexIsTakenWhileItListsTheNewestRelease(t *testing.T) {
 			}
 			if m, err := update.TakeMarkers(sums); err != nil || m.Channel != "testing" || !m.BestBefore.After(time.Now()) {
 				t.Errorf("the index made from it names %q, current until %s (%v)", m.Channel, m.BestBefore, err)
+			}
+		})
+	}
+}
+
+// A withdrawal of a version the index does not list - one a publish that failed never put in it,
+// or one out already - is done already: it passes, and puts nothing up.
+func TestAWithdrawalOfAVersionNotListedPutsNothingUp(t *testing.T) {
+	key := newTestRelease(t)
+	for name, args := range map[string][]string{"testing": {"-channel", "testing"}, "dl": {"-kind", "dl"}} {
+		t.Run(name, func(t *testing.T) {
+			b := newFakeBucket(t)
+			for at, sums := range map[string]string{"updates/testing": releaseSums("20261005.1") + releaseSums("20261004.1") + dated("testing"), "dl": stickSums("20261005.1", "20261004.1")} {
+				index, sig := key.signedIndex(t, sums)
+				b.put(t, at+"/SHA256SUMS", index)
+				b.put(t, at+"/SHA256SUMS.gpg", sig)
+			}
+			co, _ := indexCheckout(t, key, "")
+			recordIn(t, co, "withdrawn/v20261006.1")
+			if said, err := b.channelIndex(t, co, append(args, "-withdraw", "-version", "20261006.1", "-key", key.key, "-o", "out")...); err != nil {
+				t.Fatalf("%v: %s", err, said)
+			}
+			for _, call := range b.calls(t) {
+				if !strings.HasPrefix(call, "s3api get-object ") {
+					t.Errorf("ran aws %s", call)
+				}
 			}
 		})
 	}

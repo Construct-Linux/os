@@ -78,7 +78,8 @@ func (c releaseChange) publish() error {
 	// The version's tag first, before anything is uploaded: GitHub refuses a ref that exists, so a
 	// second builder that took the same version - release-version reads the tags hours before this
 	// - stops here instead of overwriting the files the first one's signed index names. The version
-	// is spent even if a later step fails: some of its files may be up.
+	// is spent even if a later step fails: some of its files may be up. It reserves the version and
+	// no more: testing is given it by its own tag, before its index (releaseRecord).
 	head, err := output(exec.Command("git", "rev-parse", "HEAD"))
 	if err != nil {
 		return err
@@ -132,6 +133,9 @@ func (c releaseChange) publish() error {
 	// index read before the uploads would undo a withdrawal put up during them. dl's first, and the
 	// channel machines follow last.
 	if err := c.index("dl", "-key", c.key, "-add", stickSums); err != nil {
+		return err
+	}
+	if err := c.record(recordTag(update.DefaultChannel, c.version)); err != nil {
 		return err
 	}
 	return c.index(update.DefaultChannel, "-key", c.key, "-add", relSums)

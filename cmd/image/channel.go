@@ -202,25 +202,36 @@ func (idx index) keep(n int) (dropped []string) {
 // caller names, since what it signs with the release key is then whatever that keyring signed.
 const releasePubring = "keys/release.pgp"
 
-// channelIndex writes a channel's index (-channel): the current one (-current, or -new for a channel's first)
-// with a release added (-add, a release's SHA256SUMS or another channel's index, with -version) or a
-// version withdrawn (-withdraw), and the newest indexVersions kept, current for update.IndexLife;
-// each index it reads is the
-// release key's (releasePubring, readSignedIndex), and what it writes it signs with that key (-key)
-// beside it. -kind dl is the same for the sticks at dl.<domain>: its "dropped" lists the sticks the
-// index no longer names, kept out or withdrawn. With -bucket it changes the index the dist bucket
-// holds, at updates/<channel> or dl, as image release does (putIndex); -check makes the index and signs and writes
-// nothing, refusing what the change would refuse.
+// channelIndex writes a channel's index (-channel): the current one (-current, or -new for a
+// channel's first) with a release added (-add, a release's SHA256SUMS or another channel's index,
+// with -version) or a version withdrawn (-withdraw), and the newest indexVersions kept, current for
+// update.IndexLife; a version the index does not list is withdrawn already, and nothing is written.
+// Each index it reads is the release key's (releasePubring, readSignedIndex), and what it writes it
+// signs with that key (-key) beside it. -kind dl is the same for the sticks at dl.<domain>: its
+// "dropped" lists the sticks the index no longer names, kept out or withdrawn. With -bucket it
+// changes the index the dist bucket holds, at updates/<channel> or dl, as image release does
+// (putIndex); -check makes the index and signs and writes nothing, refusing what the change would
+// refuse.
 func channelIndex(args []string) error {
 	c, err := indexArgs(args)
 	if err != nil {
 		return err
 	}
 	if c.bucket != "" {
-		return putIndex(c, releasePubring)
+		err = putIndex(c, releasePubring)
+	} else {
+		err = writeIndex(c, releasePubring)
 	}
-	return writeIndex(c, releasePubring)
+	if errors.Is(err, errNotListed) {
+		fmt.Printf("channel-index: %v: nothing to take out\n", err)
+		return nil
+	}
+	return err
 }
+
+// errNotListed is a withdrawal of a version the index does not list: one that never reached it, a
+// publish that failed after its record, or one taken out before.
+var errNotListed = errors.New("the index does not list it")
 
 // indexChange is a change to a channel's index, as channel-index's flags say it.
 type indexChange struct {
@@ -311,12 +322,13 @@ func writeIndex(c indexChange, pubring string) error {
 		}
 	}
 	var dropped []string
-	if c.withdraw {
+	switch {
+	case c.withdraw:
 		if _, ok := idx[c.version]; !ok {
-			return fmt.Errorf("the index does not list %s", c.version)
+			return fmt.Errorf("%s: %w", c.version, errNotListed)
 		}
 		dropped = idx.drop(c.version)
-	} else {
+	default:
 		from, _, err := readSignedIndex(c.add, keys, c.kind)
 		if err != nil {
 			return err
@@ -460,21 +472,20 @@ func putIndex(c indexChange, pubring string) error {
 // write the bucket: an index is signed, and so is every one from before, which they can put back,
 // and a builder keeps nothing of what it last signed.
 type releaseRecord struct {
-	// offered are the versions each channel was given: testing every release published (its tag,
-	// v<version>), another channel each release promoted to it (<channel>/v<version>, promote's).
+	// offered are the versions each channel was given, each recorded as <channel>/v<version> just
+	// before its index went up: testing's by publish, another's by promote.
 	offered map[string][]string
+	// reserved are the versions publish took (v<version>), recorded before anything is uploaded,
+	// so a publish that fails after it leaves a version no index lists: a reservation is not a
+	// release given. It is the record of an index from before indexes were dated (holds).
+	reserved []string
 	// withdrawn are the versions release:withdraw took out (withdrawn/v<version>), which no index
 	// is signed with again.
 	withdrawn map[string]bool
 }
 
 // recordTag is the tag that records version given to channel (releaseRecord).
-func recordTag(channel, version string) string {
-	if channel == update.DefaultChannel {
-		return "refs/tags/v" + version
-	}
-	return "refs/tags/" + channel + "/v" + version
-}
+func recordTag(channel, version string) string { return "refs/tags/" + channel + "/v" + version }
 
 // recordedReleases is the record origin's tags hold. With no answer, no index is made.
 func recordedReleases() (releaseRecord, error) {
@@ -492,6 +503,10 @@ func recordedReleases() (releaseRecord, error) {
 			r.withdrawn[v] = true
 			continue
 		}
+		if v, ok := strings.CutPrefix(f[1], "refs/tags/v"); ok {
+			r.reserved = append(r.reserved, v)
+			continue
+		}
 		for _, ch := range update.Channels {
 			if v, ok := strings.CutPrefix(f[1], recordTag(ch, "")); ok {
 				r.offered[ch] = append(r.offered[ch], v)
@@ -505,12 +520,23 @@ func recordedReleases() (releaseRecord, error) {
 // says channel was given, not withdrawn and other than adding, the version a change brings: an
 // index put back from before that release does not, and a change made from it would sign it again
 // as current, rolling machines back past it or, every release since added to it, keeping them from
-// it. An index from before indexes were dated (no best-before day) is taken on the same terms, and
-// only for a channel with a release recorded: it is then the last index signed undated, since
-// every index since lists a newer release. That is how testing's live index, signed before, gets
-// its first dated one; stable had none.
+// it. A version is recorded given just before its index goes up, so that a change that fails
+// earlier leaves none: only a failed put of the index itself leaves a record the index lacks, which
+// release:withdraw of the version clears.
+//
+// An index from before indexes were dated (no best-before day) is testing's, signed when every
+// version reserved went into it, so it is held to the reservations instead, and taken only with
+// one: it is then the last index signed undated, since every index since lists a newer release.
+// That is how testing's live index, signed before, gets its first dated one; stable had none.
 func (r releaseRecord) holds(channel, adding string, idx index, markers update.Markers) error {
-	given := slices.DeleteFunc(slices.Clone(r.offered[channel]), func(v string) bool { return r.withdrawn[v] || v == adding })
+	record, recorded := r.offered[channel], recordTag(channel, "")
+	if markers.BestBefore.IsZero() {
+		if channel != update.DefaultChannel {
+			return fmt.Errorf("an index from before indexes were dated at %s's place, which never had one", channel)
+		}
+		record, recorded = r.reserved, "refs/tags/v"
+	}
+	given := slices.DeleteFunc(slices.Clone(record), func(v string) bool { return r.withdrawn[v] || v == adding })
 	if len(given) == 0 {
 		if markers.BestBefore.IsZero() {
 			return fmt.Errorf("an index from before indexes were dated, and no release recorded given to %s", channel)
@@ -520,7 +546,7 @@ func (r releaseRecord) holds(channel, adding string, idx index, markers update.M
 	newest := slices.MaxFunc(given, update.Compare)
 	if vs := idx.versions(); len(vs) == 0 || update.Compare(vs[0], newest) < 0 {
 		return fmt.Errorf("the index lists nothing as new as %s, the newest release given to %s (%s): it is from before, put back, or the release never reached it, a change that failed (task release:withdraw VERSION=%s CHANNEL=%s records it withdrawn)",
-			newest, channel, strings.TrimPrefix(recordTag(channel, newest), "refs/tags/"), newest, channel)
+			newest, channel, strings.TrimPrefix(recorded+newest, "refs/tags/"), newest, channel)
 	}
 	return nil
 }

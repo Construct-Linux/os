@@ -21,7 +21,8 @@ import (
 // creation with FAKE_GH_REFUSE set; a call with another GH_TOKEN than FAKE_GH_TOKEN fails, and so
 // does a release created without --verify-tag, which would make a tag gh found missing. Every call
 // is logged, "gh" first, to the fake bucket's calls, so that the two are in one order, and fails
-// when FAKE_FAIL matches its log line, as the bucket's do.
+// when FAKE_FAIL matches its log line, as the bucket's do. A ref made is pushed to the origin of
+// the checkout FAKE_GH_CHECKOUT names, when set, as GitHub's are the origin's tags.
 const fakeGH = `#!/bin/bash
 set -u
 gh=$FAKE_GH
@@ -66,6 +67,7 @@ api*)
     [ "$p" = 'repos/{owner}/{repo}/git/refs' ] || exit 1
     if [ -e "$gh/$ref" ] || [ -n "${FAKE_GH_REFUSE:-}" ]; then echo 'Reference already exists (HTTP 422)' >&2; exit 1; fi
     mkdir -p "$(dirname "$gh/$ref")" && echo "$sha" > "$gh/$ref"
+    if [ -n "${FAKE_GH_CHECKOUT:-}" ]; then git -C "$FAKE_GH_CHECKOUT" push -q origin "$sha:$ref" || exit 1; fi
     exit 0
   fi
   f=$gh/refs/${p#'repos/{owner}/{repo}/git/ref/'}
@@ -305,7 +307,7 @@ func (w releaseWorld) publishWrites(t *testing.T, first bool) []string {
 	if !first {
 		want = append(want, "delete dl/"+stickName("20261001.1"))
 	}
-	return append(want, "put updates/testing/SHA256SUMS", "put updates/testing/SHA256SUMS.gpg")
+	return append(want, "tag refs/tags/testing/v"+w.version, "put updates/testing/SHA256SUMS", "put updates/testing/SHA256SUMS.gpg")
 }
 
 // A publish whose step fails - an upload, GitHub, the builder's token, the stick's compression -
@@ -341,6 +343,7 @@ func TestAReleaseFailingAStepGoesNoFurther(t *testing.T) {
 		"the stick at dl":    {fail: "s3 cp * s3://dist/dl/*", upTo: "cp dl/"},
 		"the public keys":    {fail: "s3 sync *", upTo: "sync keys/"},
 		"dl's index":         {fail: "s3api put-object *--key dl/SHA256SUMS *", upTo: "put dl/SHA256SUMS"},
+		"testing's record":   {fail: "gh api *ref=refs/tags/testing/*", upTo: "tag refs/tags/testing/"},
 		"testing's index":    {fail: "s3api put-object *--key updates/testing/SHA256SUMS *", upTo: "put updates/testing/SHA256SUMS"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -442,26 +445,34 @@ func TestAReleaseIsPromoted(t *testing.T) {
 // before any index changes: channel-index signs no index that lists a version recorded so. A
 // record there already - a withdrawal tried before - is taken; with none there and none made, no
 // index changes. The channel's index goes up before dl's, which then takes the stick away; with
-// channel dl, the stick alone.
+// channel dl, the stick alone. A version the channel's index never listed - a publish that failed
+// after its reservation - is out of it already, and its stick goes all the same.
 func TestAReleaseIsWithdrawn(t *testing.T) {
 	const commit = "0123456789abcdef0123456789abcdef01234567"
 	for name, c := range map[string]struct {
 		channel     string
 		made, there bool
 		want        []string
+		unlisted    bool
 	}{
+		"never in testing's index": {"testing", true, false, []string{"tag refs/tags/withdrawn/v20261004.1",
+			"put dl/SHA256SUMS", "put dl/SHA256SUMS.gpg", "delete dl/" + stickName("20261004.1")}, true},
 		"recorded": {"testing", true, false, []string{"tag refs/tags/withdrawn/v20261004.1",
 			"put updates/testing/SHA256SUMS", "put updates/testing/SHA256SUMS.gpg",
-			"put dl/SHA256SUMS", "put dl/SHA256SUMS.gpg", "delete dl/" + stickName("20261004.1")}},
+			"put dl/SHA256SUMS", "put dl/SHA256SUMS.gpg", "delete dl/" + stickName("20261004.1")}, false},
 		"recorded before": {"testing", false, true, []string{"tag refs/tags/withdrawn/v20261004.1", "put updates/testing/SHA256SUMS", "put updates/testing/SHA256SUMS.gpg",
-			"put dl/SHA256SUMS", "put dl/SHA256SUMS.gpg", "delete dl/" + stickName("20261004.1")}},
-		"not recorded": {"testing", false, false, []string{"tag refs/tags/withdrawn/v20261004.1"}},
+			"put dl/SHA256SUMS", "put dl/SHA256SUMS.gpg", "delete dl/" + stickName("20261004.1")}, false},
+		"not recorded": {"testing", false, false, []string{"tag refs/tags/withdrawn/v20261004.1"}, false},
 		"the stick alone": {"dl", true, false, []string{"tag refs/tags/withdrawn/v20261004.1",
-			"put dl/SHA256SUMS", "put dl/SHA256SUMS.gpg", "delete dl/" + stickName("20261004.1")}},
+			"put dl/SHA256SUMS", "put dl/SHA256SUMS.gpg", "delete dl/" + stickName("20261004.1")}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newReleaseWorld(t)
-			w.index(t, "updates/testing", releaseSums(w.version)+releaseSums("20261003.1")+dated("testing"))
+			testing := releaseSums(w.version) + releaseSums("20261003.1") + dated("testing")
+			if c.unlisted {
+				testing = releaseSums("20261003.1") + dated("testing")
+			}
+			w.index(t, "updates/testing", testing)
 			w.index(t, "dl", stickSums(w.version, "20261003.1"))
 			w.b.put(t, "dl/"+stickName(w.version), []byte("the stick"))
 			writeFile(t, filepath.Join(w.gh, "refs", "tags", "v"+w.version), []byte(commit+"\n"))
@@ -484,7 +495,7 @@ func TestAReleaseIsWithdrawn(t *testing.T) {
 				}
 			}
 			wantTesting := w.version + " 20261003.1"
-			if c.channel == "testing" && err == nil {
+			if c.channel == "testing" && err == nil || c.unlisted {
 				wantTesting = "20261003.1"
 			}
 			if got := w.b.versionsIn(t, w.key, "updates/testing", channelKind); got != wantTesting {
@@ -516,5 +527,36 @@ func TestReleaseNeedsItsVersionBucketKeyAndChange(t *testing.T) {
 	}
 	if w := newReleaseWorld(t); !refusedFor(w.release(t, "promote", "-from", "stable", "-to", "testing"), "updates/stable: no SHA256SUMS") {
 		t.Error("promoted from a channel with no index")
+	}
+}
+
+// A publish that fails after its version's tag, before testing's index lists it, leaves the version
+// reserved and not given to testing: the next release is published over testing's index as it was,
+// and is the one recorded given (testing/v<version>).
+func TestAReleaseFailedLeavesTheNextOnePublishable(t *testing.T) {
+	w := newReleaseWorld(t)
+	w.earlier(t)
+	w.index(t, "updates/testing", releaseSums("20261003.1")+dated("testing"))
+	t.Setenv("FAKE_GH_TOKEN", builderToken)
+	t.Setenv("FAKE_GH_CHECKOUT", w.co)
+	w.stage(t)
+	t.Setenv("FAKE_FAIL", "s3 cp * s3://dist/dl/*")
+	if err := w.release(t, "publish"); err == nil {
+		t.Fatal("published with its stick refused")
+	}
+	t.Setenv("FAKE_FAIL", "")
+	w.version = "20261004.2"
+	w.stage(t)
+	if err := w.release(t, "publish"); err != nil {
+		t.Fatalf("the release after one that failed: %v", err)
+	}
+	if got := w.b.versionsIn(t, w.key, "updates/testing", channelKind); got != "20261004.2 20261003.1" {
+		t.Errorf("testing lists %s", got)
+	}
+	tags := gitIn(t, w.co, "ls-remote", "--tags", "origin")
+	for tag, want := range map[string]bool{"refs/tags/v20261004.1": true, "refs/tags/testing/v20261004.1": false, "refs/tags/testing/v20261004.2": true} {
+		if got := strings.Contains(tags, tag+"\n") || strings.HasSuffix(tags, tag); got != want {
+			t.Errorf("%s recorded: %v, want %v\n%s", tag, got, want, tags)
+		}
 	}
 }
