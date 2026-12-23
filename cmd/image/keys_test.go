@@ -973,14 +973,48 @@ func TestKeygenIsDoneOnlyWithBothHalvesOfTheKey(t *testing.T) {
 	}
 }
 
+// taskSteps are the commands task runs for args (a task, and its variables), in order and with
+// the tasks it calls among them, as task --dry --force prints them: what the Taskfile does, read by
+// task itself. It reads a copy of Taskfile.yml, so no checkout's .env names a key, in env (nil:
+// the test's). Without colour: task colours its lines when CI is set, as GitHub's runners set it,
+// and a coloured line does not start "task: [".
+func taskSteps(t *testing.T, env []string, args ...string) []string {
+	t.Helper()
+	if _, err := exec.LookPath("task"); err != nil {
+		t.Skip("task is not installed")
+	}
+	taskfile, err := os.ReadFile(filepath.Join("..", "..", "Taskfile.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "Taskfile.yml"), taskfile)
+	cmd := exec.Command("task", append([]string{"--color=false", "--dry", "--force"}, args...)...)
+	cmd.Dir, cmd.Env = dir, env
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("task --dry %s: %v\n%s", strings.Join(args, " "), err, stderr.Bytes())
+	}
+	var steps []string
+	for _, line := range strings.Split(strings.TrimSpace(stderr.String()), "\n") {
+		if _, step, ok := strings.Cut(line, "] "); ok && strings.HasPrefix(line, "task: [") {
+			steps = append(steps, step)
+		} else if len(steps) > 0 {
+			steps[len(steps)-1] += "\n" + line
+		}
+	}
+	return steps
+}
+
 // Every task step that signs with a release's KMS key takes the key its role names - the one the
 // builder's CONSTRUCT_KMS_* says, or that key's alias when it says none - and no step names a key
-// of its own: task usb, the public keys of keys:kms, and the stick's and the channels' indexes in
-// release:publish and release:index.
+// of its own: task usb, the public keys of keys:kms, and the release's publishing, promotion and
+// withdrawal (image release).
 func TestEveryKMSStepSignsWithTheKeyItsRoleNames(t *testing.T) {
 	// Each step's key by role, by the command and the flag that take it.
 	roles := map[string]string{
-		"release-key -key": "RELEASE", "sign-release -key": "RELEASE", "channel-index -key": "RELEASE",
+		"release-key -key": "RELEASE", "sign-release -key": "RELEASE", "release -key": "RELEASE",
 		"public-key -key": "PCR", "sign-pcr -key": "PCR",
 		"sign-efi -key": "SECUREBOOT_DB", "usb-sign -key": "SECUREBOOT_DB", "secureboot-keys -db": "SECUREBOOT_DB",
 		"secureboot-keys -pk": "SECUREBOOT_PK", "secureboot-keys -kek": "SECUREBOOT_KEK",
@@ -1012,6 +1046,7 @@ func TestEveryKMSStepSignsWithTheKeyItsRoleNames(t *testing.T) {
 				{"keys:kms"},
 				{"usb", "KMS=true"},
 				{"release:publish", "VERSION=20261004.1", "CONSTRUCT_DIST_BUCKET=dist"},
+				{"release:promote", "VERSION=20261004.1", "CONSTRUCT_DIST_BUCKET=dist"},
 				{"release:withdraw", "VERSION=20261004.1", "CHANNEL=testing", "CONSTRUCT_DIST_BUCKET=dist"},
 			} {
 				out := strings.Join(taskSteps(t, env, args...), "\n")

@@ -704,7 +704,7 @@ type updateCDN struct {
 }
 
 // newUpdateCDN serves stable listing v1 and testing listing v1 and v2, from the releases in dir:
-// each index made and signed as release:index makes one, by channel-index from the releases'
+// each index made and signed as image release makes one, by channel-index from the releases'
 // signed SHA256SUMS, but held to the test release key, pubring, rather than the repository's.
 func newUpdateCDN(dir string, versions map[string]string, keyRef, pubring string) (*updateCDN, error) {
 	root := filepath.Join(dir, "cdn")

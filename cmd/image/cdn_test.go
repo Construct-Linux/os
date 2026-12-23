@@ -13,7 +13,7 @@ import (
 
 // The test CDN serves each channel's signed index, and a release file as a redirect to the file,
 // as the update CDN does to GitHub: stable lists v1 alone. Its indexes are made as a release's are
-// (release:index, channel-index): a release whose SHA256SUMS the release key did not sign is
+// (image release, channel-index): a release whose SHA256SUMS the release key did not sign is
 // refused, not offered. Its releases are test builds, versioned by their time.
 func TestUpdateCDN(t *testing.T) {
 	key, other := newTestRelease(t), newTestRelease(t)

@@ -18,7 +18,8 @@ import (
 // a condition that does not hold - --if-match an ETag the object no longer has, --if-none-match
 // '*' over an object - fails as S3's does (412 PreconditionFailed), and nothing is written. A
 // hook, run once at its point of a call, is another writer between this one's steps. With
-// FAKE_S3_NO_ETAG set, a get answers no ETag. Every call is logged, in order, to <dir>/calls.
+// FAKE_S3_NO_ETAG set, a get answers no ETag. aws s3 cp puts a file at a key, and aws s3 sync a
+// directory's files under one. Every call is logged, in order, to <dir>/calls.
 type fakeBucket struct{ dir, bin string }
 
 const fakeAWS = `#!/bin/bash
@@ -31,6 +32,18 @@ hook() {
   if [ -f "$h" ]; then STORE=$store bash "$h" && rm "$h"; fi
 }
 refuse() { echo "An error occurred ($1) when calling the $2 operation: $3" >&2; exit 254; }
+if [ "$1" = s3 ]; then
+  op=$2
+  [ "$3" = --only-show-errors ] || exit 252
+  src=$4 dst=$5
+  case "$dst" in s3://dist/*) key=${dst#s3://dist/} ;; *) refuse NoSuchBucket "$op" "The specified bucket does not exist" ;; esac
+  case "$op" in
+  cp) mkdir -p "$(dirname "$store/$key")" && cp "$src" "$store/$key" ;;
+  sync) mkdir -p "$store/$key" && cp -r "$src/." "$store/$key" ;;
+  *) exit 252 ;;
+  esac
+  exit
+fi
 cmd="$1 $2"
 shift 2
 bucket= key= body= ifmatch= ifnone= file=
@@ -127,7 +140,7 @@ func (b fakeBucket) calls(t *testing.T) []string {
 	return strings.FieldsFunc(string(data), func(r rune) bool { return r == '\n' })
 }
 
-// signedIndex is an index of sums signed with r, as release:index leaves one: SHA256SUMS and
+// signedIndex is an index of sums signed with r, as image release leaves one: SHA256SUMS and
 // SHA256SUMS.gpg.
 func (r testRelease) signedIndex(t *testing.T, sums string) (index, sig []byte) {
 	t.Helper()

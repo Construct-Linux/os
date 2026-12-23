@@ -219,7 +219,7 @@ const releasePubring = "keys/release.pgp"
 // release key's (releasePubring, readSignedIndex), and what it writes it signs with that key (-key)
 // beside it. -kind dl is the same for the sticks at dl.<domain>: its "dropped" lists the sticks the
 // index no longer names, kept out or withdrawn. With -bucket it changes the index the dist bucket
-// holds, at updates/<channel> or dl, as task release:index does (putIndex); -check makes the index and signs and writes
+// holds, at updates/<channel> or dl, as image release does (putIndex); -check makes the index and signs and writes
 // nothing, refusing what the change would refuse.
 func channelIndex(args []string) error {
 	c, err := indexArgs(args)

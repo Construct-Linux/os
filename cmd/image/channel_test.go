@@ -23,7 +23,7 @@ func releaseSums(v string) string {
 		"%s  construct_%s_66666666-7777-8888-9999-000000000000.verity.raw.xz\n%s  construct_%s.efi\n", h, v, h, v, h, v)
 }
 
-// testRelease is a release key as release:index signs with one: its private half, a file
+// testRelease is a release key as image release signs with one: its private half, a file
 // signSums takes, and its public half, release.pgp.
 type testRelease struct{ key, pubring string }
 
@@ -74,7 +74,7 @@ func (r testRelease) heldTo(args ...string) error {
 	return writeIndex(c, r.pubring)
 }
 
-// index runs channel-index as release:index does - r the release key, which signed the indexes it
+// index runs channel-index as image release does - r the release key, which signed the indexes it
 // reads and signs what it writes - for tests of what an index holds rather than of its signature.
 func (r testRelease) index(t *testing.T, args []string) error {
 	t.Helper()
