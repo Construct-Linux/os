@@ -41,3 +41,15 @@ ignore:
       name: task
       version: 3.55.0-r0
       type: apk
+  # A Go module's pseudo-version Grype orders below a tag it follows: Docker 29.x records moby's
+  # v2 module at the commit it builds, v2.0.0-<date>-<sha>, which semver sorts before
+  # 2.0.0-beta.25 though the commit holds the fix. GHSA-7cfq-22r6-qp73 was fixed in docker-v29.8.2
+  # (moby commits db9f143 and fa42933); Wolfi's docker 29.10.2 is built at d47b472, which is 1587
+  # and 1633 commits past them and behind neither. The rule names that build's version, so it
+  # lapses at the next one.
+  - vulnerability: GHSA-7cfq-22r6-qp73
+    reason: "docker 29.10.2 is built at moby d47b472, which holds the fix commits db9f143 and fa42933 (docker-v29.8.2)"
+    package:
+      name: github.com/moby/moby/v2
+      version: v2.0.0-20261210184454-d47b47223495+dirty
+      type: go-module
