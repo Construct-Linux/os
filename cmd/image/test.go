@@ -201,6 +201,11 @@ func test(args []string) error {
 		r.gtkViews(v, g, l, true)
 		r.shellViews(v, g, l)
 		r.unlockLeaves(v, g)
+		// Every lock and unlock remakes the date menu's calendar event source and destroys the one
+		// before, however far its D-Bus proxy got: two in a row destroy one still initializing,
+		// what a slow machine's lock soon after an unlock does by chance, and the shell log check
+		// reads what that leaves (recipes/gnome-shell's calendar patch).
+		_, _ = g.eval(`const dm = Main.panel.statusArea.dateMenu; dm._sessionUpdated(); dm._sessionUpdated(); true`)
 		r.desktopViews(v, g, l, sc)
 		l.guestLook()
 	}
