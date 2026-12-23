@@ -383,7 +383,7 @@ func TestAReleaseRefusedIsNotPublished(t *testing.T) {
 			must(t, os.Remove(filepath.Join(w.b.dir, "dist", "dl", update.SumsFile)))
 		}, "dl's index: "},
 		"testing keeps newer releases": {func(t *testing.T, w *releaseWorld) {
-			w.index(t, "updates/testing", releaseSums("20261007.1")+releaseSums("20261006.1")+releaseSums("20261005.1"))
+			w.index(t, "updates/testing", releaseSums("20261007.1")+releaseSums("20261006.1")+releaseSums("20261005.1")+dated("testing"))
 		}, "older than the 3 versions"},
 		"testing's index another key signed": {func(t *testing.T, w *releaseWorld) {
 			_, sig := newTestRelease(t).signedIndex(t, releaseSums("20261003.1"))
@@ -410,10 +410,13 @@ func TestAReleaseRefusedIsNotPublished(t *testing.T) {
 }
 
 // A release testing offers is promoted to stable from testing's own lines of it, which the release
-// key signed, and stable's index is the only thing that changes; the first time, only with -new.
+// key signed: recorded first, as the tag stable/v<version> on the release's commit, and then
+// stable's index is the only thing that changes; the first time, only with -new.
 func TestAReleaseIsPromoted(t *testing.T) {
+	const commit = "0123456789abcdef0123456789abcdef01234567"
 	w := newReleaseWorld(t)
-	w.index(t, "updates/testing", update.EmptySum+"  CONSTRUCT-CHANNEL-testing\n"+releaseSums(w.version)+releaseSums("20261003.1"))
+	w.index(t, "updates/testing", dated("testing")+releaseSums(w.version)+releaseSums("20261003.1"))
+	writeFile(t, filepath.Join(w.gh, "refs", "tags", "v"+w.version), []byte(commit+"\n"))
 	if err := w.release(t, "promote"); err == nil {
 		t.Error("promoted to a stable with no index, without -new")
 	}
@@ -423,12 +426,15 @@ func TestAReleaseIsPromoted(t *testing.T) {
 	if got := w.b.versionsIn(t, w.key, "updates/stable", channelKind); got != w.version {
 		t.Errorf("stable lists %s, want %s", got, w.version)
 	}
-	if _, ch, _ := parseIndex(w.b.get(t, "updates/stable/SHA256SUMS"), channelKind); ch != "stable" {
-		t.Errorf("stable's index names %q", ch)
+	if _, ch, _ := parseIndex(w.b.get(t, "updates/stable/SHA256SUMS"), channelKind); ch.Channel != "stable" {
+		t.Errorf("stable's index names %q", ch.Channel)
 	}
-	want := []string{"put updates/stable/SHA256SUMS", "put updates/stable/SHA256SUMS.gpg"}
+	want := []string{"tag refs/tags/stable/v" + w.version, "tag refs/tags/stable/v" + w.version, "put updates/stable/SHA256SUMS", "put updates/stable/SHA256SUMS.gpg"}
 	if got := w.writes(t); !slices.Equal(got, want) {
 		t.Errorf("wrote %q, want %q", got, want)
+	}
+	if rec, _ := os.ReadFile(filepath.Join(w.gh, "refs", "tags", "stable", "v"+w.version)); strings.TrimSpace(string(rec)) != commit {
+		t.Errorf("the promotion is recorded at %q, want the release's commit", rec)
 	}
 }
 
@@ -455,7 +461,7 @@ func TestAReleaseIsWithdrawn(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newReleaseWorld(t)
-			w.index(t, "updates/testing", releaseSums(w.version)+releaseSums("20261003.1"))
+			w.index(t, "updates/testing", releaseSums(w.version)+releaseSums("20261003.1")+dated("testing"))
 			w.index(t, "dl", stickSums(w.version, "20261003.1"))
 			w.b.put(t, "dl/"+stickName(w.version), []byte("the stick"))
 			writeFile(t, filepath.Join(w.gh, "refs", "tags", "v"+w.version), []byte(commit+"\n"))

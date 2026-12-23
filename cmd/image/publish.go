@@ -201,12 +201,15 @@ func (c releaseChange) assets(rel string) (assets, cdn []string, err error) {
 }
 
 // promote offers the release on channel to as channel from offers it: from's lines of it, which
-// the release key signed.
+// the release key signed. The promotion is recorded first, as the tag <to>/v<version>, which
+// channel-index holds to's index to from then on (releaseRecord).
 func (c releaseChange) promote(from, to string) error {
 	// from names a key in the bucket and a file here: a name no channel has, ../dl, would read
-	// another index as a channel's and write outside _output/channel.
-	if !slices.Contains(update.Channels, from) {
-		return fmt.Errorf("release promote: -from %q is none of %s", from, strings.Join(update.Channels, ", "))
+	// another index as a channel's and write outside _output/channel; to names a tag.
+	for flag, ch := range map[string]string{"-from": from, "-to": to} {
+		if !slices.Contains(update.Channels, ch) {
+			return fmt.Errorf("release promote: %s %q is none of %s", flag, ch, strings.Join(update.Channels, ", "))
+		}
 	}
 	at := filepath.Join(out, "channel", from+".from")
 	if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
@@ -217,6 +220,9 @@ func (c releaseChange) promote(from, to string) error {
 			return cmp.Or(err, fmt.Errorf("s3://%s/updates/%s: no %s", c.bucket, from, key))
 		}
 	}
+	if err := c.record(recordTag(to, c.version)); err != nil {
+		return err
+	}
 	return c.index(to, "-key", c.key, "-add", at)
 }
 
@@ -224,18 +230,10 @@ func (c releaseChange) promote(from, to string) error {
 // its stick out of dl's index and the bucket, so no new machine installs it; channel dl takes the
 // stick alone.
 func (c releaseChange) withdraw(channel string) error {
-	// The withdrawal recorded first, on GitHub, out of reach of whoever may write the bucket:
-	// channel-index signs no index that lists a version recorded withdrawn, so an index put back
-	// from before this one is not signed again. A record there already is a withdrawal tried
-	// before, and taken.
-	sha, err := c.gh("api", "repos/{owner}/{repo}/git/ref/tags/v"+c.version, "--jq", ".object.sha")
-	if err == nil {
-		_, err = c.gh("api", "--silent", "--method", "POST", "repos/{owner}/{repo}/git/refs", "-f", "ref=refs/tags/withdrawn/v"+c.version, "-f", "sha="+sha)
-	}
-	if err != nil {
-		if _, before := c.gh("api", "--silent", "repos/{owner}/{repo}/git/ref/tags/withdrawn/v"+c.version); before != nil {
-			return fmt.Errorf("the withdrawal of %s is not recorded: %w", c.version, err)
-		}
+	// The withdrawal recorded first: channel-index signs no index that lists a version recorded
+	// withdrawn, so an index put back from before this one is not signed again.
+	if err := c.record("refs/tags/withdrawn/v" + c.version); err != nil {
+		return err
 	}
 	// The machines' channel first, and up before dl's index is changed: if dl's step fails - it
 	// keeps three sticks, and may no longer list this one - the release is already offered to
@@ -244,6 +242,23 @@ func (c releaseChange) withdraw(channel string) error {
 		return err
 	}
 	return c.index("dl", "-key", c.key, "-withdraw")
+}
+
+// record records a change to the release on GitHub, out of reach of whoever may write the bucket,
+// as the tag ref on the release's commit (releaseRecord): before the index it changes goes up, so
+// that no index put back from before is signed again. A record there already is the change tried
+// before, and taken.
+func (c releaseChange) record(ref string) error {
+	sha, err := c.gh("api", "repos/{owner}/{repo}/git/ref/tags/v"+c.version, "--jq", ".object.sha")
+	if err == nil {
+		_, err = c.gh("api", "--silent", "--method", "POST", "repos/{owner}/{repo}/git/refs", "-f", "ref="+ref, "-f", "sha="+sha)
+	}
+	if err != nil {
+		if _, before := c.gh("api", "--silent", "repos/{owner}/{repo}/git/ref/"+strings.TrimPrefix(ref, "refs/")); before != nil {
+			return fmt.Errorf("%s is not recorded: %w", ref, err)
+		}
+	}
+	return nil
 }
 
 // index changes the index at where - a channel's, or dl, the sticks' - in the bucket with

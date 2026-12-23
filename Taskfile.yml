@@ -768,7 +768,7 @@ tasks:
         -version {{.VERSION}}{{if eq .NEW "true"}} -new{{end}}
 
   release:promote:
-    desc: "Offer a release testing proved to the next channel: task release:promote VERSION=20261004.1 [FROM=testing] [TO=stable] [NEW=true, the first time TO gets a release]. Signs with the KMS release key: AWS credentials that may, and CONSTRUCT_DIST_BUCKET (infra output buckets.dist)."
+    desc: "Offer a release testing proved to the next channel: task release:promote VERSION=20261004.1 [FROM=testing] [TO=stable] [NEW=true, the first time TO gets a release]. The promotion is recorded first, as the tag <TO>/v<VERSION>, and no index of TO that does not list the newest release recorded so is signed again. Signs with the KMS release key: AWS credentials that may, CONSTRUCT_DIST_BUCKET (infra output buckets.dist), and gh with a token that may push tags."
     requires: {vars: [VERSION, CONSTRUCT_DIST_BUCKET]}
     cmds:
       - >-
@@ -782,14 +782,6 @@ tasks:
       - >-
         go run ./cmd/image release withdraw -bucket {{.CONSTRUCT_DIST_BUCKET}} -key kms:{{.CONSTRUCT_KMS_RELEASE}}
         -version {{.VERSION}} -channel {{.CHANNEL}}
-
-  release:refresh:
-    desc: "Sign a channel's index again as it is, so that machines keep taking it: an index stops being current 30 days after it was signed (update.IndexLife), and a machine refuses one that is not, since an old signed index put back would keep it from every release since. task release:refresh CHANNEL=testing; a weekly job is to run it for every channel with an index. Signs with the KMS release key; CONSTRUCT_DIST_BUCKET."
-    requires: {vars: [CHANNEL, CONSTRUCT_DIST_BUCKET]}
-    cmds:
-      - >-
-        go run ./cmd/image channel-index -bucket {{.CONSTRUCT_DIST_BUCKET}} -key kms:{{.CONSTRUCT_KMS_RELEASE}}
-        -channel {{.CHANNEL}} -refresh -o _output/channel/{{.CHANNEL}}
 
   cache:pull:
     desc: "The builder's cache into this checkout: packages/ as the bucket holds it for this checkout's build/x86-64-v3.env, melange and Wolfi repository (what is here and not there goes), the kernel, firmware and QEMU when their inputs' key is there, and the key the packages are signed with, melange.rsa, which replaces this checkout's own. CONSTRUCT_PACKAGES_BUCKET (infra output buckets.packages) and AWS credentials that may read it and construct/melange-key."

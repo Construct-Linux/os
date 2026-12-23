@@ -32,10 +32,9 @@ const (
 )
 
 // IndexLife is how long an index stays current once signed: 30 days, so that what whoever may
-// write the bucket can put back is a month old at most, while the channel signed most rarely so
-// far - testing, at each release, at most twelve days apart - stays current between releases even
-// before anything signs it again on a schedule (channel-index -refresh, which a weekly job in
-// infra is to run). A machine offline longer only finds the index current again when it is back.
+// write the bucket can put back is a month old at most, while testing, signed at each release and
+// given one every week, stays current between releases with weeks to spare. A machine offline
+// longer only finds the index current again when it is back.
 const IndexLife = 30 * 24 * time.Hour
 
 // Markers are what a channel's index says of itself.

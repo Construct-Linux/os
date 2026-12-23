@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -421,8 +420,9 @@ func TestDLIndexWithdraws(t *testing.T) {
 // Every channel's index is signed with the one release key, so the channel's name is in what it
 // signs: whoever may write the bucket could otherwise copy testing's index to stable's place,
 // where it verifies as well, and the next promotion would sign stable's from it with testing's
-// releases kept. An index made from another channel's is refused with nothing written; one that
-// names no channel, as every index signed before they named one, is testing's.
+// releases kept. An index made from another channel's is refused with nothing written; so is one
+// that names no channel, as every index signed before they named one, unless the record says it is
+// testing's newest (TestTestingsUndatedIndexIsTakenWhileItListsTheNewestRelease).
 func TestAChannelsIndexNamesItsChannel(t *testing.T) {
 	dir, key := t.TempDir(), newTestRelease(t)
 	pubring, err := os.ReadFile(key.pubring)
@@ -452,8 +452,8 @@ func TestAChannelsIndexNamesItsChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]string{testingIdx: "testing", stableIdx: "stable"} {
-		if _, got, err := readSignedIndex(path, keys, channelKind); err != nil || got != want {
-			t.Errorf("%s's index, read once its signature checks, names %q (%v)", want, got, err)
+		if _, got, err := readSignedIndex(path, keys, channelKind); err != nil || got.Channel != want {
+			t.Errorf("%s's index, read once its signature checks, names %q (%v)", want, got.Channel, err)
 		}
 	}
 	unbound := filepath.Join(dir, "unbound")
@@ -463,7 +463,7 @@ func TestAChannelsIndexNamesItsChannel(t *testing.T) {
 		taken            bool
 	}{
 		{"stable", testingIdx, false}, {"testing", stableIdx, false}, {"stable", stableIdx, true},
-		{"testing", testingIdx, true}, {"testing", unbound, true}, {"stable", unbound, false},
+		{"testing", testingIdx, true}, {"stable", unbound, false},
 	} {
 		sums, err := mk(c.channel, []string{"-current", c.current}, "20261005.1")
 		_, serr := os.Stat(sums)
@@ -513,8 +513,7 @@ func dirFetch(dir string) update.Fetch {
 }
 
 // What channel-index writes for a channel, a machine following it takes (update.CheckChannel) for
-// update.IndexLife and not after, and a machine following another refuses; -refresh signs it
-// again as it is, current for as long again, and refuses to make a channel's first or dl's.
+// update.IndexLife and not after, and a machine following another refuses.
 func TestAnIndexIsTakenByItsChannelsMachinesWhileCurrent(t *testing.T) {
 	dir, key := t.TempDir(), newTestRelease(t)
 	pubring, err := os.ReadFile(key.pubring)
@@ -546,30 +545,5 @@ func TestAnIndexIsTakenByItsChannelsMachinesWhileCurrent(t *testing.T) {
 	}
 	if err := check("testing", now); !errors.Is(err, update.ErrOtherChannel) {
 		t.Errorf("stable's index, to a machine following testing: %v", err)
-	}
-	before, _ := os.ReadFile(filepath.Join(out, update.SumsFile))
-	current := filepath.Join(dir, "current")
-	writeFile(t, current, before)
-	if err := key.index(t, []string{"-channel", "stable", "-current", current, "-refresh", "-o", out}); err != nil {
-		t.Fatal(err)
-	}
-	after, _ := os.ReadFile(filepath.Join(out, update.SumsFile))
-	was, _, _ := parseIndex(before, channelKind)
-	is, _, err := parseIndex(after, channelKind)
-	if err != nil || !slices.Equal(is.versions(), was.versions()) || !slices.Equal(slices.Sorted(slices.Values(is["20261004.1"])), slices.Sorted(slices.Values(was["20261004.1"]))) {
-		t.Errorf("refreshed, the index lists %v (%v), and listed %v", is.versions(), err, was.versions())
-	}
-	if err := check("stable", now); err != nil {
-		t.Errorf("stable's index, refreshed: %v", err)
-	}
-	for name, args := range map[string][]string{
-		"a channel's first": {"-channel", "stable", "-new", "-refresh"},
-		"dl's":              {"-kind", "dl", "-current", current, "-refresh"},
-		"with -version":     {"-channel", "stable", "-current", current, "-refresh", "-version", "20261004.1"},
-		"with -add":         {"-channel", "stable", "-current", current, "-refresh", "-add", rel, "-version", "20261004.1"},
-	} {
-		if _, err := indexArgs(append(args, "-o", out, "-key", key.key)); err == nil {
-			t.Errorf("-refresh for %s: taken", name)
-		}
 	}
 }

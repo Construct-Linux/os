@@ -156,6 +156,9 @@ func (r testRelease) signedIndex(t *testing.T, sums string) (index, sig []byte) 
 	return []byte(sums), sig
 }
 
+// dated is the markers channel-index ends channel's index with when it signs it now.
+func dated(channel string) string { return update.MarkersAt(channel, time.Now()).Lines() }
+
 // stickSums is dl's lines for the sticks of versions.
 func stickSums(versions ...string) string {
 	var b strings.Builder
@@ -167,7 +170,7 @@ func stickSums(versions ...string) string {
 
 // indexCheckout is a checkout whose repository's release key is r's, as channel-index holds every
 // index to it, with a release of version's SHA256SUMS signed with r, at the path it answers. Its
-// origin is a repository of its own, which records no withdrawal (withdrawnIn records some).
+// origin is a repository of its own, which records no release (recordIn records some).
 func indexCheckout(t *testing.T, r testRelease, sums string) (co, add string) {
 	t.Helper()
 	pubring, err := os.ReadFile(r.pubring)
@@ -184,12 +187,13 @@ func indexCheckout(t *testing.T, r testRelease, sums string) (co, add string) {
 	return co, add
 }
 
-// withdrawnIn records versions withdrawn in co's origin as release:withdraw does, as tags.
-func withdrawnIn(t *testing.T, co string, versions ...string) {
+// recordIn records tags in co's origin as image release does: v<version> published,
+// <channel>/v<version> promoted, withdrawn/v<version> withdrawn.
+func recordIn(t *testing.T, co string, tags ...string) {
 	t.Helper()
-	for _, v := range versions {
-		gitIn(t, co, "tag", "withdrawn/v"+v)
-		gitIn(t, co, "push", "-q", "origin", "refs/tags/withdrawn/v"+v)
+	for _, tag := range tags {
+		gitIn(t, co, "tag", tag)
+		gitIn(t, co, "push", "-q", "origin", "refs/tags/"+tag)
 	}
 }
 
@@ -235,8 +239,8 @@ func (b fakeBucket) channelIndex(t *testing.T, co string, args ...string) (strin
 // goes up is the index and its signature, which verify together.
 func TestAnIndexChangeKeepsWhatWasPutUpMeanwhile(t *testing.T) {
 	key := newTestRelease(t)
-	both, bothSig := key.signedIndex(t, releaseSums("20261005.1")+releaseSums("20261004.1"))
-	one, oneSig := key.signedIndex(t, releaseSums("20261004.1"))
+	both, bothSig := key.signedIndex(t, releaseSums("20261005.1")+releaseSums("20261004.1")+dated("testing"))
+	one, oneSig := key.signedIndex(t, releaseSums("20261004.1")+dated("testing"))
 	for name, tc := range map[string]struct {
 		sig              []byte
 		point, key, want string
@@ -340,7 +344,7 @@ func TestAFirstIndexIsNotPutOverOneThatIsThere(t *testing.T) {
 func TestAnIndexCheckPutsNothingUp(t *testing.T) {
 	key := newTestRelease(t)
 	b := newFakeBucket(t)
-	there, thereSig := key.signedIndex(t, releaseSums("20261006.1")+releaseSums("20261005.1")+releaseSums("20261004.1"))
+	there, thereSig := key.signedIndex(t, releaseSums("20261006.1")+releaseSums("20261005.1")+releaseSums("20261004.1")+dated("testing"))
 	b.put(t, "updates/testing/SHA256SUMS", there)
 	b.put(t, "updates/testing/SHA256SUMS.gpg", thereSig)
 	for v, ok := range map[string]bool{"20261007.1": true, "20261003.1": false} {
@@ -450,7 +454,7 @@ func TestAWithdrawnVersionIsInNoIndexSignedAgain(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			b := newFakeBucket(t)
 			for ch, versions := range map[string][]string{"testing": {"20261006.1", "20261005.1", "20261004.1"}, "stable": {"20261005.1", "20261004.1"}} {
-				sums := update.EmptySum + "  CONSTRUCT-CHANNEL-" + ch + "\n"
+				sums := dated(ch)
 				for _, v := range versions {
 					sums += releaseSums(v)
 				}
@@ -459,7 +463,7 @@ func TestAWithdrawnVersionIsInNoIndexSignedAgain(t *testing.T) {
 				b.put(t, "updates/"+ch+"/SHA256SUMS.gpg", sig)
 			}
 			co, add := indexCheckout(t, key, c.sums)
-			withdrawnIn(t, co, "20261006.1")
+			recordIn(t, co, "withdrawn/v20261006.1")
 			at := "updates/" + c.channel
 			args := append([]string{"-channel", c.channel, "-o", "out"}, c.args...)
 			if i := slices.Index(args, "-add"); i >= 0 {
@@ -507,7 +511,7 @@ func TestAnIndexChangeThatCannotBeMadeIsRefused(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newFakeBucket(t)
-			for at, sums := range map[string]string{"updates/testing": releaseSums("20261005.1") + releaseSums("20261004.1"), "dl": stickSums("20261005.1", "20261004.1")} {
+			for at, sums := range map[string]string{"updates/testing": releaseSums("20261005.1") + releaseSums("20261004.1") + dated("testing"), "dl": stickSums("20261005.1", "20261004.1")} {
 				index, sig := key.signedIndex(t, sums)
 				b.put(t, at+"/SHA256SUMS", index)
 				b.put(t, at+"/SHA256SUMS.gpg", sig)
@@ -546,5 +550,125 @@ func TestAnIndexReadWithoutItsETagIsRefused(t *testing.T) {
 		if !strings.HasPrefix(call, "s3api get-object ") {
 			t.Errorf("ran aws %s", call)
 		}
+	}
+}
+
+// An index put back in the bucket from before a release - signed, as every index was - is not
+// signed again: the repository's tags record what each channel was given (v<version> published to
+// testing, <channel>/v<version> promoted to another), out of reach of whoever may write the
+// bucket, and a change of an index that lists nothing as new as the newest of them - a release
+// added, checked or promoted, a version withdrawn - is refused with nothing put up, since it would
+// roll machines back past that release or keep them from it. The release a change brings is
+// recorded before its index goes up, and one withdrawn is no longer the channel's.
+func TestAnIndexPutBackIsNotSignedAgain(t *testing.T) {
+	key := newTestRelease(t)
+	published := []string{"v20261004.1", "v20261005.1", "v20261006.1"}
+	for name, c := range map[string]struct {
+		channel string
+		record  []string
+		args    []string
+		want    string // the versions in the channel's index once changed; "" when refused
+	}{
+		"a release added":   {"testing", published, []string{"-add", "", "-version", "20261007.1", "-key", key.key}, ""},
+		"a release checked": {"testing", published, []string{"-add", "", "-version", "20261007.1", "-check"}, ""},
+		"a version withdrawn": {"testing", append(published, "withdrawn/v20261004.1"),
+			[]string{"-withdraw", "-version", "20261004.1", "-key", key.key}, ""},
+		"a release promoted": {"stable", []string{"stable/v20261005.1", "stable/v20261006.1"},
+			[]string{"-add", "", "-version", "20261007.1", "-key", key.key}, ""},
+		"the release the change brings": {"testing", append(published[:2:2], "v20261007.1"),
+			[]string{"-add", "", "-version", "20261007.1", "-key", key.key}, "20261007.1 20261005.1 20261004.1"},
+		"the newest withdrawn": {"testing", append(published, "withdrawn/v20261006.1"),
+			[]string{"-add", "", "-version", "20261007.1", "-key", key.key}, "20261007.1 20261005.1 20261004.1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newFakeBucket(t)
+			for ch, sums := range map[string]string{"testing": releaseSums("20261005.1") + releaseSums("20261004.1"), "stable": releaseSums("20261005.1")} {
+				index, sig := key.signedIndex(t, sums+dated(ch))
+				b.put(t, "updates/"+ch+"/SHA256SUMS", index)
+				b.put(t, "updates/"+ch+"/SHA256SUMS.gpg", sig)
+			}
+			co, add := indexCheckout(t, key, releaseSums("20261007.1"))
+			recordIn(t, co, c.record...)
+			at := "updates/" + c.channel
+			args := append([]string{"-channel", c.channel, "-o", "out"}, c.args...)
+			if i := slices.Index(args, "-add"); i >= 0 {
+				args[i+1] = add
+			}
+			was := b.get(t, at+"/SHA256SUMS")
+			said, err := b.channelIndex(t, co, args...)
+			if c.want != "" {
+				if err != nil {
+					t.Fatalf("%v: %s", err, said)
+				}
+				if got := b.versionsIn(t, key, at, channelKind); got != c.want {
+					t.Errorf("%s lists %s, want %s", at, got, c.want)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(said, "20261006.1") {
+				t.Errorf("not refused for 20261006.1, the newest %s was given: %v: %s", c.channel, err, said)
+			}
+			if !bytes.Equal(b.get(t, at+"/SHA256SUMS"), was) {
+				t.Errorf("%s changed", at)
+			}
+			for _, call := range b.calls(t) {
+				if !strings.HasPrefix(call, "s3api get-object ") {
+					t.Errorf("ran aws %s", call)
+				}
+			}
+		})
+	}
+}
+
+// testing's live index is from before indexes were dated. One undated is taken while its newest
+// release is the newest published, as the last index signed undated is - every one since lists a
+// newer - and what is made from it is dated and names testing. One whose newest is older, or with
+// no release recorded, could be any put back for ever, and is refused; at stable's place it is
+// testing's, which stable's index never is.
+func TestTestingsUndatedIndexIsTakenWhileItListsTheNewestRelease(t *testing.T) {
+	key := newTestRelease(t)
+	for name, c := range map[string]struct {
+		channel string
+		sums    string
+		record  []string
+		taken   bool
+	}{
+		"its newest the newest published": {"testing", releaseSums("20261005.1") + releaseSums("20261004.1"), []string{"v20261004.1", "v20261005.1"}, true},
+		"a release published since":       {"testing", releaseSums("20261004.1"), []string{"v20261004.1", "v20261005.1"}, false},
+		"no release recorded":             {"testing", releaseSums("20261005.1"), nil, false},
+		"at stable's place":               {"stable", releaseSums("20261005.1"), []string{"v20261005.1", "stable/v20261005.1"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newFakeBucket(t)
+			at := "updates/" + c.channel
+			index, sig := key.signedIndex(t, c.sums)
+			b.put(t, at+"/SHA256SUMS", index)
+			b.put(t, at+"/SHA256SUMS.gpg", sig)
+			co, add := indexCheckout(t, key, releaseSums("20261006.1"))
+			recordIn(t, co, c.record...)
+			said, err := b.channelIndex(t, co, "-channel", c.channel, "-o", "out", "-add", add, "-version", "20261006.1", "-key", key.key)
+			if !c.taken {
+				if err == nil {
+					t.Errorf("taken: %s lists %s", at, b.versionsIn(t, key, at, channelKind))
+				}
+				if !bytes.Equal(b.get(t, at+"/SHA256SUMS"), index) {
+					t.Errorf("%s changed", at)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("%v: %s", err, said)
+			}
+			if got := b.versionsIn(t, key, at, channelKind); got != "20261006.1 20261005.1 20261004.1" {
+				t.Errorf("%s lists %s", at, got)
+			}
+			sums, err := update.ParseSums(b.get(t, at+"/SHA256SUMS"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m, err := update.TakeMarkers(sums); err != nil || m.Channel != "testing" || !m.BestBefore.After(time.Now()) {
+				t.Errorf("the index made from it names %q, current until %s (%v)", m.Channel, m.BestBefore, err)
+			}
+		})
 	}
 }

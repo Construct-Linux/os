@@ -72,34 +72,34 @@ var (
 type index map[string][]string
 
 // parseIndex reads a SHA256SUMS as a machine reads a release's (update.ParseSums), by the file's
-// version, and the channel a bound kind's names (update.TakeMarkers); the day it names is no
-// concern of an index made from it, which names its own. A line naming anything but a file the
-// index's kind lists or a bound kind's markers is refused, and so is a version whose files are not
-// one of the kind's: an index lists releases and nothing else. A channel's index that names no
-// channel is testing's: every one signed before indexes named their channel was, since stable
-// never had an index then; it can go once testing's index names it.
-func parseIndex(raw []byte, kind indexKind) (index, string, error) {
+// version, and the markers a bound kind's carries (update.TakeMarkers). A line naming anything but
+// a file the index's kind lists or a bound kind's markers is refused, and so is a version whose
+// files are not one of the kind's: an index lists releases and nothing else. A channel's index that
+// names no channel is testing's: every one signed before indexes named their channel was, since
+// stable never had an index then. It goes once testing's live index is dated: writeIndex takes an
+// undated one only while it lists the newest release, which none does once a dated one lists a
+// newer.
+func parseIndex(raw []byte, kind indexKind) (index, update.Markers, error) {
 	sums, err := update.ParseSums(raw)
 	if err != nil {
-		return nil, "", err
+		return nil, update.Markers{}, err
 	}
 	var markers update.Markers
 	if kind.bound {
 		if markers, err = update.TakeMarkers(sums); err != nil {
-			return nil, "", fmt.Errorf("index: %w", err)
+			return nil, update.Markers{}, fmt.Errorf("index: %w", err)
 		}
 	}
-	channel := markers.Channel
 	versions := map[string]map[string]string{}
 	for name, sum := range sums {
 		v, ok := kind.fileVersion(name)
 		if !ok {
-			return nil, "", fmt.Errorf("index: %q is not a release's file", name)
+			return nil, update.Markers{}, fmt.Errorf("index: %q is not a release's file", name)
 		}
 		// A version a build made: a release's, or a test build's time, which test:lifecycle's
 		// CDN lists; KMS's release key signs no build's time (refuseKMS).
 		if _, err := builtAt(v); err != nil {
-			return nil, "", fmt.Errorf("index: %q: %w", name, err)
+			return nil, update.Markers{}, fmt.Errorf("index: %q: %w", name, err)
 		}
 		if versions[v] == nil {
 			versions[v] = map[string]string{}
@@ -109,39 +109,39 @@ func parseIndex(raw []byte, kind indexKind) (index, string, error) {
 	idx := index{}
 	for v, files := range versions {
 		if err := kind.release(files); err != nil {
-			return nil, "", fmt.Errorf("index: %s: %w", v, err)
+			return nil, update.Markers{}, fmt.Errorf("index: %s: %w", v, err)
 		}
 		for name, sum := range files {
 			idx[v] = append(idx[v], sum+"  "+name)
 		}
 	}
-	if kind.bound && channel == "" {
-		channel = update.DefaultChannel
+	if kind.bound && markers.Channel == "" {
+		markers.Channel = update.DefaultChannel
 	}
-	return idx, channel, nil
+	return idx, markers, nil
 }
 
 // readSignedIndex is the index at path, once the signature beside it (path.gpg, as signSums
 // writes one) is keys': what channel-index writes is signed with the release key, so what it reads
 // must already be, or a line whoever may write the bucket put in it would come out signed. It
-// answers the channel the index names too (parseIndex).
-func readSignedIndex(path string, keys openpgp.KeyRing, kind indexKind) (index, string, error) {
+// answers the index's markers too (parseIndex).
+func readSignedIndex(path string, keys openpgp.KeyRing, kind indexKind) (index, update.Markers, error) {
 	sums, err := os.ReadFile(path)
 	if err != nil {
-		return nil, "", err
+		return nil, update.Markers{}, err
 	}
 	sig, err := os.ReadFile(path + ".gpg")
 	if err != nil {
-		return nil, "", err
+		return nil, update.Markers{}, err
 	}
 	if err := update.Verify(keys, sums, sig); err != nil {
-		return nil, "", fmt.Errorf("%s: %w", path, err)
+		return nil, update.Markers{}, fmt.Errorf("%s: %w", path, err)
 	}
-	idx, channel, err := parseIndex(sums, kind)
+	idx, markers, err := parseIndex(sums, kind)
 	if err != nil {
-		return nil, "", fmt.Errorf("%s: %w", path, err)
+		return nil, update.Markers{}, fmt.Errorf("%s: %w", path, err)
 	}
-	return idx, channel, nil
+	return idx, markers, nil
 }
 
 // versions are the index's versions, newest first, compared as systemd-sysupdate does: segment
@@ -204,8 +204,8 @@ const releasePubring = "keys/release.pgp"
 
 // channelIndex writes a channel's index (-channel): the current one (-current, or -new for a channel's first)
 // with a release added (-add, a release's SHA256SUMS or another channel's index, with -version) or a
-// version withdrawn (-withdraw), or as it is (-refresh), and the newest indexVersions kept, current
-// for update.IndexLife; each index it reads is the
+// version withdrawn (-withdraw), and the newest indexVersions kept, current for update.IndexLife;
+// each index it reads is the
 // release key's (releasePubring, readSignedIndex), and what it writes it signs with that key (-key)
 // beside it. -kind dl is the same for the sticks at dl.<domain>: its "dropped" lists the sticks the
 // index no longer names, kept out or withdrawn. With -bucket it changes the index the dist bucket
@@ -232,11 +232,9 @@ type indexChange struct {
 	// bucket and at are where the index is in the dist bucket, with -bucket.
 	bucket, at             string
 	withdraw, first, check bool
-	// refresh is whether the index is signed again as it is, current for another update.IndexLife:
-	// what keeps a channel no release reached for that long offered.
-	refresh bool
-	// withdrawn are the versions no index is signed with again (withdrawnVersions).
-	withdrawn map[string]bool
+	// record is what the repository's tags say each channel was given and what was withdrawn
+	// (recordedReleases); the lifecycle harness's indexes, which no tag records, have none.
+	record releaseRecord
 }
 
 // indexArgs is the change channel-index's flags, args, ask for.
@@ -249,20 +247,13 @@ func indexArgs(args []string) (indexChange, error) {
 	add := fl.String("add", "", "a SHA256SUMS whose -version lines to add: a release's own, or another channel's index")
 	version := fl.String("version", "", "the version -add brings, or -withdraw takes out")
 	withdraw := fl.Bool("withdraw", false, "take -version out instead of adding it")
-	refresh := fl.Bool("refresh", false, "change nothing but the day the channel's index stops being current: sign it again as it is")
 	to := fl.String("o", "", "where the new index goes (a directory: its SHA256SUMS, and SHA256SUMS.gpg)")
 	ref := fl.String("key", "", "the release key, which signs the new index: a PEM file, or kms:<key>")
 	bucket := fl.String("bucket", "", "the dist bucket whose index to change, instead of -current's")
 	check := fl.Bool("check", false, "make the index, refusing what the change would, and sign and write nothing")
 	_ = fl.Parse(args)
-	changes := 0
-	for _, asked := range []bool{*add != "", *withdraw, *refresh} {
-		if asked {
-			changes++
-		}
-	}
-	if *to == "" || (*ref == "" && !*check) || changes != 1 || (*version == "") != *refresh {
-		return indexChange{}, errors.New("channel-index: -o and -key (but with -check), and -add or -withdraw with -version, or -refresh")
+	if *to == "" || (*ref == "" && !*check) || *version == "" || (*add != "") == *withdraw {
+		return indexChange{}, errors.New("channel-index: -o and -key (but with -check), and -add or -withdraw with -version")
 	}
 	// A channel is new only when someone says so: an index that could not be fetched, taken as
 	// empty, would be replaced by one listing a single release, and the versions machines fall
@@ -277,9 +268,6 @@ func indexArgs(args []string) (indexChange, error) {
 	if !ok {
 		return indexChange{}, fmt.Errorf("channel-index: -kind %q is neither channel nor dl", *kindName)
 	}
-	if *refresh && (*first || !kind.bound) {
-		return indexChange{}, errors.New("channel-index: -refresh signs a channel's index it reads again")
-	}
 	at := "dl"
 	if kind.bound {
 		if !slices.Contains(update.Channels, *channel) {
@@ -290,7 +278,7 @@ func indexArgs(args []string) (indexChange, error) {
 		return indexChange{}, errors.New("channel-index: -channel names a channel's index, not dl's")
 	}
 	return indexChange{kind: kind, current: *current, add: *add, version: *version, out: *to, key: *ref, channel: *channel,
-		bucket: *bucket, at: at, withdraw: *withdraw, first: *first, check: *check, refresh: *refresh}, nil
+		bucket: *bucket, at: at, withdraw: *withdraw, first: *first, check: *check}, nil
 }
 
 // writeIndex makes c's index, each index it reads held to pubring's key, and signs it with c's
@@ -307,24 +295,28 @@ func writeIndex(c indexChange, pubring string) error {
 	}
 	idx := index{}
 	if c.current != "" {
-		var channel string
-		if idx, channel, err = readSignedIndex(c.current, keys, c.kind); err != nil {
+		var markers update.Markers
+		if idx, markers, err = readSignedIndex(c.current, keys, c.kind); err != nil {
 			return err
 		}
 		// Another channel's index, signed and copied to this one's place, would come out signed
 		// as this one's with the other's releases in it.
-		if channel != c.channel {
-			return fmt.Errorf("%s is %s's index, not %s's", c.current, channel, c.channel)
+		if markers.Channel != c.channel {
+			return fmt.Errorf("%s is %s's index, not %s's", c.current, markers.Channel, c.channel)
+		}
+		if c.kind.bound {
+			if err := c.record.holds(c.channel, c.version, idx, markers); err != nil {
+				return fmt.Errorf("%s: %w", c.current, err)
+			}
 		}
 	}
 	var dropped []string
-	switch {
-	case c.withdraw:
+	if c.withdraw {
 		if _, ok := idx[c.version]; !ok {
 			return fmt.Errorf("the index does not list %s", c.version)
 		}
 		dropped = idx.drop(c.version)
-	case !c.refresh:
+	} else {
 		from, _, err := readSignedIndex(c.add, keys, c.kind)
 		if err != nil {
 			return err
@@ -342,7 +334,7 @@ func writeIndex(c indexChange, pubring string) error {
 		}
 	}
 	for _, v := range idx.versions() {
-		if c.withdrawn[v] {
+		if c.record.withdrawn[v] {
 			return fmt.Errorf("the index would list %s, which was withdrawn (refs/tags/withdrawn/v%s): the one it is made from is from before, put back; task release:withdraw VERSION=%s takes it out again", v, v, v)
 		}
 	}
@@ -402,7 +394,7 @@ func putIndex(c indexChange, pubring string) error {
 	if err := os.MkdirAll(c.out, 0o755); err != nil {
 		return err
 	}
-	if c.withdrawn, err = withdrawnVersions(); err != nil {
+	if c.record, err = recordedReleases(); err != nil {
 		return err
 	}
 	where := "s3://" + c.bucket + "/" + c.at
@@ -464,25 +456,77 @@ func putIndex(c indexChange, pubring string) error {
 	return last
 }
 
-// withdrawnVersions are the versions release:withdraw took out, as it records them in the
-// repository's tags (refs/tags/withdrawn/v<version>): an index is signed, and so is the one from
-// before a withdrawal, which whoever may write the bucket can put back, and a builder keeps nothing
-// of what it last signed. The tags are GitHub's, out of the bucket's reach. With no answer, no
-// index is made.
-func withdrawnVersions() (map[string]bool, error) {
-	said, err := output(exec.Command("git", "ls-remote", "--tags", "origin", "refs/tags/withdrawn/v*"))
-	if err != nil {
-		return nil, fmt.Errorf("the withdrawn versions: %w", err)
+// releaseRecord is what the repository's tags say of the releases, out of reach of whoever may
+// write the bucket: an index is signed, and so is every one from before, which they can put back,
+// and a builder keeps nothing of what it last signed.
+type releaseRecord struct {
+	// offered are the versions each channel was given: testing every release published (its tag,
+	// v<version>), another channel each release promoted to it (<channel>/v<version>, promote's).
+	offered map[string][]string
+	// withdrawn are the versions release:withdraw took out (withdrawn/v<version>), which no index
+	// is signed with again.
+	withdrawn map[string]bool
+}
+
+// recordTag is the tag that records version given to channel (releaseRecord).
+func recordTag(channel, version string) string {
+	if channel == update.DefaultChannel {
+		return "refs/tags/v" + version
 	}
-	withdrawn := map[string]bool{}
+	return "refs/tags/" + channel + "/v" + version
+}
+
+// recordedReleases is the record origin's tags hold. With no answer, no index is made.
+func recordedReleases() (releaseRecord, error) {
+	said, err := output(exec.Command("git", "ls-remote", "--tags", "origin"))
+	if err != nil {
+		return releaseRecord{}, fmt.Errorf("the releases' record: %w", err)
+	}
+	r := releaseRecord{offered: map[string][]string{}, withdrawn: map[string]bool{}}
 	for _, line := range strings.Split(said, "\n") {
-		if f := strings.Fields(line); len(f) == 2 {
-			if v, ok := strings.CutPrefix(strings.TrimSuffix(f[1], "^{}"), "refs/tags/withdrawn/v"); ok {
-				withdrawn[v] = true
+		f := strings.Fields(line)
+		if len(f) != 2 || strings.HasSuffix(f[1], "^{}") {
+			continue
+		}
+		if v, ok := strings.CutPrefix(f[1], "refs/tags/withdrawn/v"); ok {
+			r.withdrawn[v] = true
+			continue
+		}
+		for _, ch := range update.Channels {
+			if v, ok := strings.CutPrefix(f[1], recordTag(ch, "")); ok {
+				r.offered[ch] = append(r.offered[ch], v)
 			}
 		}
 	}
-	return withdrawn, nil
+	return r, nil
+}
+
+// holds is nil when idx, channel's index now, lists a release no older than the newest the record
+// says channel was given, not withdrawn and other than adding, the version a change brings: an
+// index put back from before that release does not, and a change made from it would sign it again
+// as current, rolling machines back past it or, every release since added to it, keeping them from
+// it. An index from before indexes were dated (no best-before day) is taken on the same terms, and
+// only for a channel with a release recorded: it is then the last index signed undated, since
+// every index since lists a newer release. That is how testing's live index, signed before, gets
+// its first dated one; stable had none.
+func (r releaseRecord) holds(channel, adding string, idx index, markers update.Markers) error {
+	newest := ""
+	for _, v := range r.offered[channel] {
+		if !r.withdrawn[v] && v != adding && (newest == "" || update.Compare(v, newest) > 0) {
+			newest = v
+		}
+	}
+	if newest == "" {
+		if markers.BestBefore.IsZero() {
+			return fmt.Errorf("an index from before indexes were dated, and no release recorded given to %s", channel)
+		}
+		return nil
+	}
+	if vs := idx.versions(); len(vs) == 0 || update.Compare(vs[0], newest) < 0 {
+		return fmt.Errorf("the index lists nothing as new as %s, the newest release given to %s (%s): it is from before, put back, or the release never reached it, a change that failed (task release:withdraw VERSION=%s CHANNEL=%s records it withdrawn)",
+			newest, channel, strings.TrimPrefix(recordTag(channel, newest), "refs/tags/"), newest, channel)
+	}
+	return nil
 }
 
 // errUnsigned is an index in the bucket whose signature beside it is missing or not over it.
