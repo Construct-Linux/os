@@ -588,3 +588,21 @@ func TestEveryChannelsIndexIsSignedAgain(t *testing.T) {
 		t.Errorf("stable's undated index signed again: %v", err)
 	}
 }
+
+// A withdrawal whose channel's index cannot go up fails, and dl's index and the stick stay: the
+// release is offered to none only once the machines' channel no longer lists it.
+func TestAWithdrawalStopsAtTheChannelsIndex(t *testing.T) {
+	w := newReleaseWorld(t)
+	w.index(t, "updates/testing", releaseSums(w.version)+releaseSums("20261003.1")+dated("testing"))
+	w.index(t, "dl", stickSums(w.version, "20261003.1"))
+	w.b.put(t, "dl/"+stickName(w.version), []byte("the stick"))
+	writeFile(t, filepath.Join(w.gh, "refs", "tags", "v"+w.version), []byte("0123456789abcdef0123456789abcdef01234567\n"))
+	t.Setenv("FAKE_FAIL", "s3api put-object *--key updates/testing/SHA256SUMS *")
+	if err := w.release(t, "withdraw", "-channel", "testing"); err == nil {
+		t.Error("withdrawn with testing's index refused")
+	}
+	want := []string{"tag refs/tags/withdrawn/v" + w.version, "put updates/testing/SHA256SUMS"}
+	if got := w.writes(t); !slices.Equal(got, want) {
+		t.Errorf("wrote %q, want %q", got, want)
+	}
+}
