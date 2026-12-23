@@ -30,8 +30,9 @@ func (e moEntry) key() string {
 }
 
 // moTestEntries are the shapes of message a desktop's catalogs hold: the prompt's own words,
-// characters past ASCII, quotes and escapes, a plural, a context, a word that has both, and one
-// nobody translated.
+// characters past ASCII, quotes and escapes, a plural, a context, a word that has both, one nobody
+// translated, and a plural whose first form nobody did, which is untranslated whatever the forms
+// after it say: the prompt shows the English word, not an empty one.
 var moTestEntries = []moEntry{
 	{id: "", strs: []string{"Content-Type: text/plain; charset=UTF-8\nPlural-Forms: nplurals=2; plural=(n != 1);\n"}},
 	{id: "Password", strs: []string{"Contraseña"}},
@@ -45,7 +46,12 @@ var moTestEntries = []moEntry{
 	{id: "Say \"hi\"\tnow \\", strs: []string{"Di \"hola\"\tahora \\"}},
 	{id: "パスワード", strs: []string{"パスワード (ja)"}},
 	{id: "Untranslated", strs: []string{""}},
+	{id: "%d folder", plural: "%d folders", strs: []string{"", "%d carpetas"}},
 }
+
+// moAbsent are originals no catalog of moTestEntries holds, before, between and after its
+// originals in their order, and a plural's plural form, which gettext does not look up.
+var moAbsent = []string{"!", "Absent", "\uffff", "%d files"}
 
 // handMO is moTestEntries as mo, the hand-assembled catalog, writes them.
 func handMO() []byte {
@@ -194,6 +200,14 @@ func TestMoLookupReadsWhatMsgunfmtReads(t *testing.T) {
 			s, ok := moLookup(c, k)
 			if ok != (w != "") || s != w {
 				t.Errorf("%s: moLookup(%q) = %q, %v; msgunfmt reads %q", name, k, s, ok, w)
+			}
+		}
+		for _, k := range moAbsent {
+			if _, ok := want[k]; ok {
+				t.Fatalf("%s: msgunfmt reads %q", name, k)
+			}
+			if s, ok := moLookup(c, k); ok {
+				t.Errorf("%s: an absent %q translated as %q", name, k, s)
 			}
 		}
 	}
