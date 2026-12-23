@@ -1,15 +1,19 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -21,7 +25,8 @@ import (
 // another the image has transfers for (usr/lib/sysupdate.<channel>.d, cmd/image transfers.go),
 // named in channelFile. Only construct reads the file: both updaters - construct-update.service,
 // and GNOME Software through systemd-sysupdated's host target - read the default component, which
-// linkDefault makes the followed channel's before each starts.
+// linkDefault makes the followed channel's before each starts, and checkDefault holds its index to
+// the channel.
 
 const channelFile = "etc/construct/channel"
 
@@ -30,10 +35,13 @@ const channelFile = "etc/construct/channel"
 const channelLine = "SYSUPDATE_COMPONENT=--component="
 
 // channelCmd prints the channel the machine follows and those it could, or, given one, follows it
-// from the next check on.
+// from the next check on; --link and --check are the updaters' (linkDefault, checkDefault).
 func channelCmd(args []string, w io.Writer, root string) error {
 	if len(args) == 1 && args[0] == "--link" {
-		return linkDefault(root)
+		return linkDefault(root, false)
+	}
+	if len(args) == 1 && args[0] == "--check" {
+		return checkDefault(root, time.Now())
 	}
 	available, err := channelsOf(root)
 	if err != nil {
@@ -67,7 +75,7 @@ func channelCmd(args []string, w io.Writer, root string) error {
 			return err
 		}
 	}
-	if err := linkDefault(root); err != nil {
+	if err := linkDefault(root, false); err != nil {
 		return err
 	}
 	fmt.Fprintf(w, "following %s: the next check (construct-update.timer) takes its newest release\n", ch)
@@ -130,8 +138,9 @@ var sysupdateDirs = []string{"etc", "run", "usr/local/lib", "usr/lib"}
 // a link to each of the channel's, the one systemd-sysupdate reads for it, and one to /dev/null,
 // a mask, for each of the image's own the channel has not. systemd-sysupdated's drop-in and
 // construct-update.service run it before each start (construct channel --link), for the release
-// booted.
-func linkDefault(root string) error {
+// booted. With mask, every link is to /dev/null: the default component reads none of the channel's
+// transfers until the next --link.
+func linkDefault(root string, mask bool) error {
 	at := filepath.Join(root, linkedDefault)
 	if err := os.MkdirAll(at, 0o755); err != nil {
 		return err
@@ -171,6 +180,11 @@ func linkDefault(root string) error {
 			links[filepath.Base(f)] = "/" + filepath.Join(dir, filepath.Base(f))
 		}
 	}
+	if mask {
+		for name := range links {
+			links[name] = "/dev/null"
+		}
+	}
 	// Each link replaced whole: a systemd-sysupdate reading the directory meanwhile finds each
 	// transfer the old channel's or the new one's, never none.
 	for name, target := range links {
@@ -197,4 +211,91 @@ func linkDefault(root string) error {
 		}
 	}
 	return nil
+}
+
+// checkDefault refuses the default component's index unless it is the followed channel's and
+// current (update.CheckChannel): each url-file source's, as systemd-sysupdate finds the component's
+// transfers, at now. An index it cannot fetch or refuses leaves the default component masked
+// (linkDefault) and is its error. construct-update.service runs it after linkDefault, and stops on
+// its error; systemd-sysupdated's start too, but starts on the mask, with no transfer to read:
+// failing would fail the unit whenever the machine is offline. A person's own transfer in
+// /etc/sysupdate.d outranks the mask, as it outranks the links. systemd-sysupdate reads the index again, and refuses it past its day by
+// itself; what it read between the two reads is the residue of the channel's check, which only
+// names in the index that sysupdate matches would close (internal/update index.go).
+func checkDefault(root string, now time.Time) error {
+	ch, err := currentChannel(root)
+	if err != nil {
+		return err
+	}
+	sources, err := defaultSources(root)
+	if err != nil {
+		return err
+	}
+	keys, err := update.ReadKeyring(filepath.Join(root, update.KeyringPath))
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, url := range sources {
+		if err := update.CheckChannel(ctx, update.URLFetch(http.DefaultClient, url), keys, ch, now); err != nil {
+			return errors.Join(fmt.Errorf("%s: %w", url, err), linkDefault(root, true))
+		}
+	}
+	return nil
+}
+
+// defaultSources are the url-file sources' Path= of the default component's transfers, as
+// systemd-sysupdate reads them (sysupdate.d(5)): by name, the first of sysupdateDirs that has it,
+// a link followed inside root and one to /dev/null a mask.
+func defaultSources(root string) ([]string, error) {
+	seen, urls := map[string]bool{}, map[string]bool{}
+	for _, dir := range sysupdateDirs {
+		files, err := filepath.Glob(filepath.Join(root, dir, "sysupdate.d", "*.transfer"))
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range files {
+			if seen[filepath.Base(f)] {
+				continue
+			}
+			seen[filepath.Base(f)] = true
+			if target, err := os.Readlink(f); err == nil {
+				if target == "/dev/null" {
+					continue
+				}
+				if filepath.IsAbs(target) {
+					f = filepath.Join(root, target)
+				}
+			}
+			b, err := os.ReadFile(f)
+			if err != nil {
+				return nil, err
+			}
+			if url := urlSource(string(b)); url != "" {
+				urls[url] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(urls)), nil
+}
+
+// urlSource is a transfer's [Source] Path= when its Type= is url-file, "" otherwise.
+func urlSource(transfer string) string {
+	section, typ, path := "", "", ""
+	for _, line := range strings.Split(transfer, "\n") {
+		line = strings.TrimSpace(line)
+		switch k, v, _ := strings.Cut(line, "="); {
+		case strings.HasPrefix(line, "["):
+			section = line
+		case section == "[Source]" && k == "Type":
+			typ = v
+		case section == "[Source]" && k == "Path":
+			path = v
+		}
+	}
+	if typ != "url-file" {
+		return ""
+	}
+	return path
 }
