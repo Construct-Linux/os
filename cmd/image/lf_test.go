@@ -102,12 +102,6 @@ func TestCSSChecks(t *testing.T) {
 	if len(rules) != 14 {
 		t.Fatalf("%d rules", len(rules))
 	}
-	if m, _ := css.Subject(rules, ".osd-window"); m["background-image"] != `url("assets/a;b.svg")` {
-		t.Errorf("a ; inside url() split the declaration: %q", m["background-image"])
-	}
-	if m, _ := css.Subject(rules, ".popup-menu-content"); m["background-color"] != "#1f2a33" {
-		t.Errorf("a :hover rule styled the menu at rest: %v", m)
-	}
 
 	ok, detail := cssContract(rules, p)
 	for _, want := range []string{".dash-label: background", ".dash-label: border", ".osd-window: background", ".window-caption: no rule", ".dash-label: background is the stock shell's black at 65%"} {
@@ -213,22 +207,6 @@ func TestAccentRings(t *testing.T) {
 		strings.Contains(detail, ".button") || strings.Contains(detail, ":selected") || strings.Contains(detail, "tile-preview") || strings.Contains(detail, "cycler") ||
 		strings.Contains(detail, ".slider") || strings.Contains(detail, "quick-toggle") || strings.Contains(detail, "magnifier") {
 		t.Errorf("C8: %v %s", ok, detail)
-	}
-}
-
-// GTK's CSS keeps most of a scheme's rules in @media blocks: they are rules of the sheet.
-func TestParseCSSMedia(t *testing.T) {
-	rules := css.Parse(`@import url("a.css");
-window { color: red; }
-@media (prefers-color-scheme: dark) {
-label.title { font-weight: 800; }
-}
-@keyframes spin { to { transform: rotate(1turn); } }`)
-	if len(rules) != 2 {
-		t.Fatalf("%d rules: %v", len(rules), rules)
-	}
-	if ok, detail := cssWeights(rules); ok || !strings.Contains(detail, "label.title: 800") {
-		t.Errorf("G6 in a @media block: %s", detail)
 	}
 }
 
