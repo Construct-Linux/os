@@ -215,37 +215,39 @@ func TestTheChannelFileNamesAChannelReleasesAreOfferedOn(t *testing.T) {
 	}
 }
 
-// --link leaves the default component nothing but the channel's links: one to a transfer the
-// channel no longer has goes, every one of them, and a link a cut-off --link left half-made is
-// replaced by the whole one.
+// --mask and --link each leave the default component nothing but their links: one to a transfer
+// the channel no longer has goes, every one of them, and a link a cut-off run left half-made is
+// replaced by the whole one; --mask's, a mask over each name, reads nothing.
 func TestLinkingTakesOutWhatTheChannelHasNot(t *testing.T) {
 	c := newIndexCDN(t)
 	root := c.root
 	at := filepath.Join(root, linkedDefault)
-	for _, name := range []string{"30-old.transfer", "40-older.transfer", ".20-root.transfer.new"} {
-		if err := os.MkdirAll(at, 0o755); err != nil {
+	for _, step := range []struct{ arg, reads string }{{"--mask", ""}, {"--link", c.srv.URL + "/testing"}} {
+		for _, name := range []string{"30-old.transfer", "40-older.transfer", ".20-root.transfer.new"} {
+			if err := os.MkdirAll(at, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("/usr/lib/sysupdate.stable.d/"+name, filepath.Join(at, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := channelCmd([]string{step.arg}, io.Discard, root); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink("/usr/lib/sysupdate.stable.d/"+name, filepath.Join(at, name)); err != nil {
+		entries, err := os.ReadDir(at)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := channelCmd([]string{"--link"}, io.Discard, root); err != nil {
-		t.Fatal(err)
-	}
-	entries, err := os.ReadDir(at)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, e := range entries {
-		names = append(names, e.Name())
-	}
-	if strings.Join(names, " ") != "10-root-verity.transfer 20-root.transfer 90-uki.transfer" {
-		t.Errorf("the default component holds %v", names)
-	}
-	if got := component(t, root, "sysupdate.d")["20-root.transfer"]; got != c.srv.URL+"/testing" {
-		t.Errorf("the default component's root reads %s", got)
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		if strings.Join(names, " ") != "10-root-verity.transfer 20-root.transfer 90-uki.transfer" {
+			t.Errorf("%s: the default component holds %v", step.arg, names)
+		}
+		if got := component(t, root, "sysupdate.d")["20-root.transfer"]; got != step.reads {
+			t.Errorf("%s: the default component's root reads %q", step.arg, got)
+		}
 	}
 }
 

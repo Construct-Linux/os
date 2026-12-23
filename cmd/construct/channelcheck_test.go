@@ -160,7 +160,8 @@ func TestAMachineRefusesAnIndexPastItsDay(t *testing.T) {
 
 // The check reads every index systemd-sysupdate will read for the default component: a person's
 // source in /etc outranks the channel's link and is checked as well, a transfer masked to
-// /dev/null or of a local source reads no index, and a link is followed inside the root.
+// /dev/null or of a local source reads no index, and a link, absolute or relative, is followed
+// inside the root.
 func TestTheCheckReadsTheIndexesSysupdateReads(t *testing.T) {
 	c := newIndexCDN(t)
 	link := func() error { return channelCmd([]string{"--link"}, io.Discard, c.root) }
@@ -194,6 +195,21 @@ func TestTheCheckReadsTheIndexesSysupdateReads(t *testing.T) {
 	}
 	if err := link(); err != nil {
 		t.Errorf("with a masked transfer and a local source: %v", err)
+	}
+	for name, target := range map[string]string{
+		"20-root.transfer":        "/usr/lib/sysupdate.stable.d/20-root.transfer",
+		"10-root-verity.transfer": "../../usr/lib/sysupdate.stable.d/10-root-verity.transfer",
+	} {
+		p := filepath.Join(c.root, "etc/sysupdate.d", name)
+		if err := os.Symlink(target, p); err != nil {
+			t.Fatal(err)
+		}
+		if err := link(); !errors.Is(err, update.ErrOtherChannel) {
+			t.Errorf("a person's link to %s, stable's: %v", target, err)
+		}
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

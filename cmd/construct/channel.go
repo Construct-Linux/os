@@ -41,12 +41,7 @@ func channelCmd(args []string, w io.Writer, root string) error {
 		return linkChannels(root, w, time.Now())
 	}
 	if len(args) == 1 && args[0] == "--mask" {
-		unlock, err := lockLinks(root)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-		return maskChannels(root)
+		return withLinksLocked(root, func() error { return maskChannels(root) })
 	}
 	available, err := channelsOf(root)
 	if err != nil {
@@ -145,23 +140,23 @@ var imageDirs = []string{"usr/local/lib", "usr/lib"}
 // a mask.
 type links map[string]string
 
-// lockLinks takes the lock every change of /run's links is made under, and answers its release:
+// withLinksLocked runs change under the lock every change of /run's links is made under:
 // systemd-sysupdated's start and construct-update.service's can link at the same moment, and each
 // would remove the other's half-made links.
-func lockLinks(root string) (func(), error) {
+func withLinksLocked(root string, change func() error) error {
 	at := filepath.Join(root, linkedDefault)
 	if err := os.MkdirAll(at, 0o755); err != nil {
-		return nil, err
+		return err
 	}
 	d, err := os.Open(at)
 	if err != nil {
-		return nil, err
+		return err
 	}
+	defer d.Close()
 	if err := unix.Flock(int(d.Fd()), unix.LOCK_EX); err != nil {
-		_ = d.Close()
-		return nil, err
+		return err
 	}
-	return func() { _ = d.Close() }, nil
+	return change()
 }
 
 // linkChannels makes the components the machine's updaters read the followed channel's, each
@@ -179,11 +174,11 @@ func lockLinks(root string) (func(), error) {
 // checked. systemd-sysupdated's drop-in and construct-update.service run it before each start
 // (construct channel --link), for the release booted.
 func linkChannels(root string, w io.Writer, now time.Time) error {
-	unlock, err := lockLinks(root)
-	if err != nil {
-		return err
-	}
-	defer unlock()
+	return withLinksLocked(root, func() error { return checkAndLink(root, w, now) })
+}
+
+// checkAndLink is linkChannels' change, under its lock.
+func checkAndLink(root string, w io.Writer, now time.Time) error {
 	if err := maskChannels(root); err != nil {
 		return err
 	}
@@ -267,7 +262,7 @@ func checkSources(ctx context.Context, urls []string, keys openpgp.KeyRing, chan
 // maskChannels masks every transfer of every component the image has, the default and each
 // channel's, in /run: none reads an index until linkChannels has checked them all. It reads
 // nothing construct channel wrote, so that nothing it could not read keeps the mask from being
-// made; it is made under lockLinks.
+// made; it is made under withLinksLocked.
 func maskChannels(root string) error {
 	dirs := map[string]bool{}
 	for _, at := range imageDirs {
