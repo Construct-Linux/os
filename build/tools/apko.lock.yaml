@@ -59,7 +59,7 @@ contents:
     - krb5-libs=1.22.5-r0
     - ld-linux-2.44=2.44-r39
     - libacl1=2.4.0-r6
-    - libarchive=3.8.11-r1
+    - libarchive=3.8.12-r0
     - libattr1=2.6.0-r6
     - libaudit=4.2.2-r1
     - libblkid=2.42.4-r4
@@ -116,8 +116,8 @@ contents:
     - ncurses-terminfo-base=6.6.20261219-r0
     - nghttp3=1.20.0-r0
     - ngtcp2=1.27.0-r0
-    - openssl-4.0-libcrypto=4.0.4-r5
-    - openssl-4.0-libssl=4.0.4-r5
+    - openssl-4.0-libcrypto=4.0.5_git20261222-r0
+    - openssl-4.0-libssl=4.0.5_git20261222-r0
     - openssl-provider-legacy-allowed=4.1.1-r1
     - pcre2-dev=10.50-r0
     - popt=1.19-r14
