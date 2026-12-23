@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/png"
 	"io"
 	"net"
 	"os"
@@ -28,6 +27,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/Construct-Linux/os/internal/pixels"
 )
 
 // DefaultCID is the guest's vsock address unless a Machine names another: the harness reaches its
@@ -518,21 +519,12 @@ func (v *VM) Shot(path string) (image.Image, error) {
 	var err error
 	for range 10 {
 		var img image.Image
-		if img, err = decodePNG(abs); err == nil {
+		if img, err = pixels.ReadPNG(abs); err == nil {
 			return img, nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	return nil, fmt.Errorf("screendump %s: %w", path, err)
-}
-
-func decodePNG(path string) (image.Image, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return png.Decode(f)
 }
 
 // PointTo moves the USB tablet's pointer to (x, y) on QEMU's absolute scale, 0-32767 each way:

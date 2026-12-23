@@ -3,6 +3,7 @@
 package pixels
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"image"
@@ -603,6 +604,9 @@ func ReadPNG(p string) (image.Image, error) {
 	defer f.Close()
 	return png.Decode(f)
 }
+
+// DecodePNG decodes a PNG held in memory, as a file read from a tarball is.
+func DecodePNG(b []byte) (image.Image, error) { return png.Decode(bytes.NewReader(b)) }
 
 // WritePNG writes img as a PNG at p.
 func WritePNG(p string, img image.Image) error {

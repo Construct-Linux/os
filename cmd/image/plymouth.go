@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"image/png"
 	"io"
 	"math"
 	"os"
@@ -281,15 +280,17 @@ func scriptArray(name string, v []int) string {
 // opaqueBottom is how far down a frame its drawing reaches, as a share of its height: the prompt
 // goes under the logo, not under the frame's transparent margin.
 func opaqueBottom(b []byte) (float64, error) {
-	img, err := png.Decode(bytes.NewReader(b))
+	img, err := pixels.DecodePNG(b)
 	if err != nil {
 		return 0, err
 	}
-	r := img.Bounds()
-	for y := r.Max.Y - 1; y >= r.Min.Y; y-- {
-		for x := r.Min.X; x < r.Max.X; x++ {
+	// A decoded PNG's bounds start at 0.
+	w, h := img.Bounds().Dx(), img.Bounds().Dy()
+	for i := range h {
+		y := h - 1 - i
+		for x := range w {
 			if _, _, _, a := img.At(x, y).RGBA(); a > 0 {
-				return float64(y-r.Min.Y+1) / float64(r.Dy()), nil
+				return float64(y+1) / float64(h), nil
 			}
 		}
 	}
@@ -303,7 +304,7 @@ const markLevel = 40
 // markCenter is where an image's mark is centred, as a share of its height: the middle of the
 // rows of its mark, the pixels brighter than markLevel (pixels.MarkBox).
 func markCenter(b []byte) (float64, error) {
-	img, err := png.Decode(bytes.NewReader(b))
+	img, err := pixels.DecodePNG(b)
 	if err != nil {
 		return 0, err
 	}

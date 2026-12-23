@@ -33,6 +33,12 @@ func TestOpaqueBottom(t *testing.T) {
 	if got != 0.75 {
 		t.Errorf("opaqueBottom = %v, want 0.75", got)
 	}
+	// A drawing in the first row alone, at the last column, reaches a row down.
+	top := image.NewNRGBA(image.Rect(0, 0, 10, 20))
+	top.Set(9, 0, color.NRGBA{0, 0xe5, 0xff, 1})
+	if got, err := opaqueBottom(encodePNG(t, top)); err != nil || got != 0.05 {
+		t.Errorf("opaqueBottom of the first row = %v, %v; want 0.05", got, err)
+	}
 	if _, err := opaqueBottom(encodePNG(t, image.NewNRGBA(image.Rect(0, 0, 4, 4)))); err == nil {
 		t.Error("an empty frame has no bottom, and must say so")
 	}
