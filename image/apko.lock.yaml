@@ -642,6 +642,8 @@ contents:
     - fstrm=0.6.1-r10
     - fuse-overlayfs=1.18-r2
     - fuse-overlayfs-doc=1.18-r2
+    - fuse2=2.9.9-r57
+    - fuse2-doc=2.9.9-r57
     - fuse3=3.18.3-r3
     - fuse3-doc=3.18.3-r3
     - fuse3-libs=3.18.3-r3
