@@ -415,6 +415,10 @@ contents:
     - ffmpeg-9.1-libavutil61=9.1-r1
     - ffmpeg-9.1-libswresample7=9.1-r1
     - ffmpeg-9.1-libswscale10=9.1-r1
+    - file=5.48-r5
+    - file-doc=5.48-r5
+    - findutils=4.11.0-r6
+    - findutils-doc=4.11.0-r6
     - fio=3.43-r1
     - firefox=162.0.2-r0
     - font-noto=2026.12.01-r0
@@ -641,6 +645,9 @@ contents:
     - fuse3=3.18.3-r3
     - fuse3-doc=3.18.3-r3
     - fuse3-libs=3.18.3-r3
+    - gawk=5.4.2-r1
+    - gawk-doc=5.4.2-r1
+    - gawk-lang=5.4.2-r1
     - gcc=16.2.0-r5
     - gcc-doc=16.2.0-r5
     - gdbm=1.26-r10
@@ -671,6 +678,9 @@ contents:
     - gmp=6.3.0-r14
     - gmp-dev=6.3.0-r14
     - gnupg-gpgconf=2.4.9-r13
+    - gnutar=1.35-r16
+    - gnutar-doc=1.35-r16
+    - gnutar-rmt=1.35-r16
     - gnutls=3.8.14-r2
     - gobject-introspection-bin=1.86.0-r6
     - gobject-introspection-dev=1.86.0-r6
@@ -684,6 +694,8 @@ contents:
     - gptfdisk-doc=1.0.10-r10
     - graphene=1.10.8-r13
     - graphite2=1.3.15-r7
+    - grep=3.12-r12
+    - grep-doc=3.12-r12
     - groff=1.25.0-r1
     - groff-base=1.25.0-r1
     - groff-doc=1.25.0-r1
@@ -699,6 +711,8 @@ contents:
     - gtk-3-update-icon-cache=3.24.52-r6
     - gtk-4=4.24.2-r0
     - gtk-4-lang=4.24.2-r0
+    - gzip=1.15-r3
+    - gzip-doc=1.15-r3
     - harfbuzz=15.2.0-r0
     - heimdal-libs=7.9.0-r0
     - hicolor-icon-theme=0.18-r9
@@ -816,6 +830,7 @@ contents:
     - liblsof0=4.99.7-r4
     - libltdl=2.5.4-r6
     - liblz4-1=1.11.1-r0
+    - libmagic=5.48-r5
     - libmd=1.3.0-r3
     - libmnl=1.0.5-r11
     - libmount=2.42.4-r4
@@ -1061,6 +1076,8 @@ contents:
     - samba-util-libs=4.25.4-r0
     - sbc=2.2-r2
     - script=2.42.4-r4
+    - sed=4.10-r6
+    - sed-doc=4.10-r6
     - setarch=2.42.4-r4
     - sgdisk=1.0.10-r10
     - shadow=4.20.5-r0

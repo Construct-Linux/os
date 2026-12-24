@@ -262,6 +262,15 @@ contents:
     - jq
     - wget
     - btop
+    # GNU's text and archive tools, whose options scripts and install instructions assume and
+    # BusyBox's lack (grep -P, tar --wildcards), and file, which BusyBox has no applet of.
+    - grep
+    - sed
+    - gawk
+    - findutils
+    - gnutar
+    - gzip
+    - file
     - vim
     - less
     # Task (recipes/task), the runner this repository and many projects drive their builds with;
@@ -361,8 +370,11 @@ contents:
     - e2fsprogs-doc
     - enchant2-doc
     - ethtool-doc
+    - file-doc
+    - findutils-doc
     - fuse-overlayfs-doc
     - fuse3-doc
+    - gawk-doc
     - gcc-doc
     - gdbm-doc
     - gdk-pixbuf-doc
@@ -370,11 +382,14 @@ contents:
     - gh-doc
     - git-doc
     - glib-doc
+    - gnutar-doc
     - gpgme-doc
     - gptfdisk-doc
+    - grep-doc
     - gst-plugins-base-doc
     - gstreamer-doc
     - gtk-3-doc
+    - gzip-doc
     - i2c-tools-doc
     - iproute2-doc
     - iptables-doc
@@ -425,6 +440,7 @@ contents:
     - qrencode-doc
     - quota-tools-doc
     - runc-doc
+    - sed-doc
     - shadow-doc
     - shared-mime-info-doc
     - sqlite-doc
@@ -456,6 +472,7 @@ contents:
     - flatpak-lang
     - folks-lang
     - fwupd-lang
+    - gawk-lang
     - gcr4-lang
     - gdk-pixbuf-lang
     - gdm-lang
