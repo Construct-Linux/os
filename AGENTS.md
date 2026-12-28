@@ -155,26 +155,17 @@ falling back from a release that does not come up.
   bumped recipe at its build, Wolfi's as pinned, or Wolfi's newest with `-all`), and it builds both
   roots from what it wrote: a version taken from Wolfi's index without resolving can need what no
   other pin satisfies, and the builder found that out instead (nettle 4.0 beside a gnutls for
-  nettle~3). The `lock` workflow runs `task lock:outdated`, which says what Wolfi has newer and
-  changes nothing. `image check-lock` refuses a root that installs what the lock does not pin, or
+  nettle~3). **A release writes the locks it is built from**, every Wolfi pin at its newest, so
+  the ones on main are the last release's: a recipe or `image/apko.yaml` moves without them, and
+  CI does not ask for them. `image check-lock` refuses a root that installs what the lock does not pin, or
   Wolfi's package where a recipe's should be: apko takes the newest version across repositories,
   so a Wolfi bump above an override silently replaces it and everything it carried. `task usb`
   refuses roots not built from the checkout's locks, and `test:usb` builds them as the release does.
-- **How a pin moves, by what changed.** A package added to or dropped from `image/apko.yaml` (or
-  `image/initrd/apko.yaml`): `task lock`, which pins a new name at Wolfi's newest and keeps every
-  other pin; when the roots it then builds cannot install that beside the kept pins, `-all`. A
-  Wolfi fix (the `watch` workflow's security issues, `lock:outdated`): `task lock -- -all`, which
-  moves every Wolfi pin together; there is no one-package move, for the reason above. A recipe:
-  `task build -- <name>`, then `task lock`. `task lock` resolves the recipes from `packages/`, so
-  every recipe must be built at its current version first (`task packages`). Where that is hours of
-  downloads, `release:lock` (infra's release workflow, or `task release JOB=release:lock`) runs
-  it on the builder from its cache and pushes the locks' commit to `lock/<commit>`, for a person
-  to put on main past its checks; the one push to main that is not a person's is `release:weekly`'s
-  (Releases). `task update` is the
-  whole move before a release: it stops at a recipe Wolfi passed (`image lock passed`), then the
-  builder's cache when `CONSTRUCT_PACKAGES_BUCKET` is set, prune, `task packages`,
-  `task lock -- -all`, `task check`. Then the
-  "packages, their versions" row below, and the lock's diff in the commit body when it is long.
+- **`task lock` is for a build of one's own**, never something to commit: `task packages` first, as
+  it resolves the recipes from `packages/`, then `task lock`, which pins a new name at Wolfi's
+  newest and keeps every other pin, or `-all`, which moves them all, as a release does. There is
+  no one-package move, for the reason above. A recipe Wolfi passed (`image lock passed`) stops a
+  release until a person moves it.
 - **A recipe whose produced package can change takes a new version or epoch**: the builder's cache
   knows a package by its apk's name. `go test ./cmd/image` fails a changed recipe that can make the
   same apk as its base: the commit before a push, which check.yml gives as `CONSTRUCT_BASE_REF`
@@ -232,7 +223,7 @@ the change when one applies.
 | Go | `task check` (what CI runs on a pull request) | a test for the behaviour, not for the lines |
 | an area's lines (a `cmd/<x>`, an `internal/<pkg>`, Taskfile.yml, recipes, image, .github; code and tests apart, blank and comment lines aside) | `task check`, whose `image growth` fails an area grown since the base (`CONSTRUCT_BASE_REF`, else the merge-base with origin/main) | for each area that grew, a commit's `Grows: <area> <code\|tests> <lines> <why>` trailer: a line earns its place by a reason, as a rule here does |
 | a merge or a delete commit | `task mutate`: gremlins (pinned by `build/gremlins/go.mod`) over every function changed since the same base | every mutant killed: one that lives is a behaviour the tests that stay no longer hold, one that times out has no verdict; a `//nomutant:<types> <why>` directive only where a mutant changes nothing a caller sees |
-| a recipe | `task build -- <name>`, `task lock` (which builds both roots), `task disk -- -test` | the package's files, `.PKGINFO` depends/provides, and the lock's diff: the recipe's package and nothing of Wolfi's |
+| a recipe | `task build -- <name>`, `task lock` (which builds both roots), `task disk -- -test` | the package's files, `.PKGINFO` depends/provides; the locks are not committed |
 | an affected image or package behaviour | `task test` (ext4 disk, kernel given directly) | the report and relevant screenshots in `_output/test`: a PASS means a window opened, not that it looks right |
 | a shell extension, or the shell itself | `task test` | `shell-startup.txt` (the session's shell from its unit to the last extension loaded, each extension's own load) and `idle.txt` (the session at rest: CPU, wakeups, what is busy), against the last build's: the run keeps the last one's in `_output/test.prev` and prints how each moved |
 | boot, the initrd, `/var`, `/etc`, units, the read-only root | `task test:usb` (UEFI, a USB stick, the verified root) | the same, on the disk a machine boots, and `boot.txt` against the last build's |
@@ -258,18 +249,17 @@ initrd, whose units log to the journal.
   workflow (or `task release`) launches an EC2 instance for a pushed commit of main
   (Construct-Linux/infra), which runs the harness on a test build of the same commit, signs with
   KMS, scans, and terminates. A check that fails stops the release before anything is signed.
-  `release:check` is the same builder's harness without the release, the way to know a commit is
-  releasable without needing a person's machine: a laptop's load and disk decide whether the
-  harness's machines keep their timings, and a full run can stall it.
-- **Testing gets a release a week with every update, and no person in the loop**: a machine on
-  testing should never lag Wolfi's fixes by more than a week, nor its channel's index near its
-  30-day BEST-BEFORE. infra's `release` workflow runs `release:weekly` every Monday for main's head:
-  first `release:resign`, every channel's index signed again as it is, so that a week that builds
-  nothing, or fails, leaves no channel's index nearer its day; then `task lock -- -all` on the builder, then `release:build` of the commit that moved the pins,
-  which pushes it to main, without force, only after the harness passed it and before anything is
-  signed; a main that moved meanwhile refuses the push and the release stops unsigned. When nothing
-  moved and main's head is a release already, it builds nothing. `release:check` takes main's
-  commits and that one other shape, a single commit over main that changes the three locks alone.
+  `release:check` is the same without the release, the way to know a commit is releasable without
+  needing a person's machine: a laptop's load and disk decide whether the harness's machines keep
+  their timings, and a full run can stall it.
+- **There is one kind of release: main's head with every Wolfi pin at its newest**
+  (`release:build`), every Monday and whenever a person asks, with no person in the loop: a machine
+  on testing should never lag Wolfi's fixes by more than a week, nor its channel's index near its
+  30-day BEST-BEFORE. Every channel's index is signed again first, so that a week that builds
+  nothing, or fails, leaves none nearer its day; then the pins move and their commit goes on main,
+  without force, only after the harness passed it and before anything is signed. A main that moved
+  meanwhile refuses the push and the release stops unsigned: push nothing to main while one runs.
+  When nothing moved and main's head is a release already, it builds nothing.
   `go test ./internal/taskfile` holds each of these.
 - **Versions are CalVer**, `vYYYYMMDD.N`; files carry them without the v.
 - **Machines follow channels**: a channel is a signed SHA256SUMS of its newest releases at the

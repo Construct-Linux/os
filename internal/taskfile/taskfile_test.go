@@ -219,6 +219,7 @@ func TestTheBuilderChecksACommitBeforeItBuildsIt(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
 			w.builder()
+			w.lockable()
 			w.stub("git", `[ "$1" = describe ] || exit 0
 `+c.describe)
 			// go test records the base it compares with, a call of its own named "base<".

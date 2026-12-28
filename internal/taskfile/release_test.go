@@ -95,59 +95,64 @@ func pushed(r []string) bool    { return r[0] == "git" && r[1] == "push" }
 func signed(r []string) bool    { return r[0] == "go" && len(r) > 3 && strings.HasPrefix(r[3], "sign-") }
 func harnessed(r []string) bool { return r[0] == "task" && r[1] == "test:lifecycle" }
 
-// The builder checks and releases main's commits, and one other: a single commit over main that
-// changes the locks and nothing else, which release:weekly makes and release:build puts on main.
-// Any other commit off main stops release:check before it checks anything.
-func TestTheBuilderChecksMainsCommitsAndALockCommitOverMain(t *testing.T) {
-	locks := map[string]string{"image/apko.lock.yaml": "moved\n", "image/initrd/apko.lock.yaml": "moved\n", "build/tools/apko.lock.yaml": "moved\n"}
+// The builder checks and releases main's commits: any other stops release:check before it tests or
+// builds anything, and one behind main's head, whose locks' commit main would refuse, stops
+// release:build before it signs an index.
+func TestTheBuilderTakesMainsCommits(t *testing.T) {
 	for name, c := range map[string]struct {
-		commits  []map[string]string
-		merged   bool // the commits made on a branch beside main and merged into it
-		admitted bool
+		task           string
+		pushed, behind bool
+		admitted       bool
 	}{
-		"main's commit":        {nil, false, true},
-		"the locks":            {[]map[string]string{locks}, false, true},
-		"a lock and more":      {[]map[string]string{{"image/apko.lock.yaml": "moved\n", "image/apko.yaml": "more\n"}}, false, false},
-		"anything but locks":   {[]map[string]string{{"Taskfile.yml": "changed\n"}}, false, false},
-		"two commits of locks": {[]map[string]string{locks, {"image/apko.lock.yaml": "moved again\n"}}, false, false},
-		"a merge of locks":     {[]map[string]string{locks}, true, false},
+		"check, main's head":     {"release:check", true, false, true},
+		"check, main's older":    {"release:check", true, true, true},
+		"check, not on main":     {"release:check", false, false, false},
+		"build, main's older":    {"release:build", true, true, false},
+		"build, not on main":     {"release:build", false, false, false},
+		"build, off the builder": {"release:build", true, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
 			w.builder()
 			w.clone()
-			if c.merged {
-				w.git("checkout", "-q", "-b", "side")
+			w.lockable()
+			w.commit(map[string]string{"README.md": "news\n"})
+			if c.pushed {
+				w.git("push", "-q", "origin", "main")
 			}
-			for _, files := range c.commits {
-				w.commit(files)
+			if c.behind {
+				w.git("reset", "-q", "--hard", "HEAD^")
 			}
-			if c.merged {
-				w.git("checkout", "-q", "main")
-				w.git("merge", "-q", "--no-ff", "-m", "merge", "side")
+			if strings.Contains(name, "off the builder") {
+				w.env = append(w.env, "CONSTRUCT_BUILDER=")
 			}
-			out, err := w.task("release:check")
+			out, err := w.task(c.task)
 			if (err == nil) != c.admitted {
-				t.Fatalf("task release:check: %v, want it to pass %v\n%s", err, c.admitted, out)
+				t.Fatalf("task %s: %v, want it to pass %v\n%s", c.task, err, c.admitted, out)
 			}
-			if tested := w.first(func(r []string) bool { return r[0] == "go" && r[1] == "test" }); !c.admitted && tested >= 0 {
-				t.Errorf("release:check refused the commit and ran %q all the same", w.records()[tested])
+			if ran := w.first(func(r []string) bool { return r[0] == "go" }); !c.admitted && ran >= 0 {
+				t.Errorf("%s refused the commit and ran %q all the same", c.task, w.records()[ran])
 			}
 		})
 	}
 }
 
-// release:build puts a lock commit over main on main once the harness passed it and before
-// anything is signed with KMS, without force: a main that moved meanwhile refuses it, and the
-// release stops unsigned. A release of main's own commit pushes nothing.
-func TestAReleasePutsItsLockCommitOnMainBeforeItIsSigned(t *testing.T) {
+// release:build signs every channel's index again, moves every Wolfi pin, and releases what that
+// makes: the locks' commit goes on main once the harness passed it and before anything is signed
+// with KMS, without force, so a main that moved meanwhile refuses it and the release stops
+// unsigned. When nothing moved and main's head is a release's already, it says so, tests nothing
+// and signs no release.
+func TestAReleaseIsMainAndItsNewestPins(t *testing.T) {
 	for name, c := range map[string]struct {
-		lock, moved bool
+		moves, released, mainMoves bool
+		built                      bool
 	}{
-		"main's commit":                {false, false},
-		"a lock commit":                {true, false},
-		"a lock commit, main moved on": {true, true},
+		"nothing new":                 {false, true, false, false},
+		"a pin moved":                 {true, true, false, true},
+		"main ahead of the release":   {false, false, false, true},
+		"a pin and main moved":        {true, false, false, true},
+		"main moved during the tests": {true, true, true, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -155,61 +160,7 @@ func TestAReleasePutsItsLockCommitOnMainBeforeItIsSigned(t *testing.T) {
 			w.builder()
 			w.stick()
 			w.clone()
-			main := w.git("rev-parse", "HEAD")
-			if c.lock {
-				w.commit(map[string]string{"image/apko.lock.yaml": "moved\n"})
-			}
-			if c.moved {
-				other := filepath.Join(filepath.Dir(w.dir), "other")
-				w.git("clone", "-q", filepath.Join(filepath.Dir(w.dir), "origin.git"), other)
-				w.git("-C", other, "commit", "-q", "--allow-empty", "-m", "a person's")
-				w.git("-C", other, "push", "-q", "origin", "main")
-			}
-			before := w.originMain()
-			head := w.git("rev-parse", "HEAD")
-			out, err := w.task("release:build")
-			if (err == nil) == c.moved {
-				t.Fatalf("task release:build: %v, want it to fail %v\n%s", err, c.moved, out)
-			}
-			push, sign, harness := w.first(pushed), w.first(signed), w.first(harnessed)
-			switch {
-			case !c.lock:
-				if push >= 0 || w.originMain() != main {
-					t.Errorf("a release of main's commit pushed %q, main is %s, want %s", w.records()[push], w.originMain(), main)
-				}
-			case c.moved:
-				if sign >= 0 || w.originMain() != before {
-					t.Errorf("main moved, the push was refused, and %q ran; main is %s, want %s", w.records()[max(sign, 0)], w.originMain(), before)
-				}
-			default:
-				if w.originMain() != head {
-					t.Errorf("main is %s after the release, want its lock commit %s", w.originMain(), head)
-				}
-				if harness < 0 || push < harness || sign < push {
-					t.Errorf("harness at record %d, push at %d, first signature at %d: want them in that order", harness, push, sign)
-				}
-			}
-		})
-	}
-}
-
-// release:weekly moves every Wolfi pin and releases the commit that moved them; when nothing
-// moved and main's commit is a release's already, it says so and builds nothing. Every channel's
-// index is signed again first, whatever the week builds.
-func TestTheWeeklyReleaseBuildsOnlyWhatIsNew(t *testing.T) {
-	for name, c := range map[string]struct {
-		moves, released, built bool
-	}{
-		"nothing new":           {false, true, false},
-		"a pin moved":           {true, true, true},
-		"main ahead of release": {false, false, true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			w := newWorld(t)
-			w.builder()
-			w.stick()
-			w.clone()
+			w.lockable()
 			if !c.released {
 				w.commit(map[string]string{"README.md": "news\n"})
 				w.git("push", "-q", "origin", "main")
@@ -218,59 +169,44 @@ func TestTheWeeklyReleaseBuildsOnlyWhatIsNew(t *testing.T) {
 			if c.moves {
 				w.env = append(w.env, "LOCK_MOVES=1")
 			}
-			w.lockable()
-			out, err := w.task("release:weekly")
-			if err != nil {
-				t.Fatalf("task release:weekly: %v\n%s", err, out)
+			main := w.originMain()
+			if c.mainMoves {
+				other := filepath.Join(filepath.Dir(w.dir), "other")
+				w.git("clone", "-q", filepath.Join(filepath.Dir(w.dir), "origin.git"), other)
+				w.git("-C", other, "commit", "-q", "--allow-empty", "-m", "a person's")
+				main = w.git("-C", other, "rev-parse", "HEAD")
+				w.stub("task", `[ "$1" != test:lifecycle ] || git -C `+other+` push -q origin main`)
 			}
-			locked := w.first(func(r []string) bool {
-				return r[0] == "go" && slices.Equal(r[1:], []string{"run", "./cmd/image", "lock", "write", "-all"})
-			})
-			if locked < 0 {
-				t.Errorf("release:weekly did not move every Wolfi pin (task lock -- -all)")
+			out, err := w.task("release:build")
+			if (err == nil) == c.mainMoves {
+				t.Fatalf("task release:build: %v, want it to fail %v\n%s", err, c.mainMoves, out)
 			}
-			resigned := w.first(func(r []string) bool {
-				return r[0] == "go" && slices.Equal(r[1:], []string{"run", "./cmd/image", "release", "resign", "-bucket", "dist", "-key", "kms:alias/construct-release"})
-			})
-			if resigned < 0 || resigned > locked {
-				t.Errorf("release:weekly signed every channel's index again at %d, want it first, before the lock at %d", resigned, locked)
+			image := func(args ...string) int {
+				return w.first(func(r []string) bool {
+					return r[0] == "go" && slices.Equal(r[1:], append([]string{"run", "./cmd/image"}, args...))
+				})
 			}
-			if built := w.first(signed) >= 0; built != c.built {
-				t.Errorf("release:weekly signed a release %v, want %v\n%s", built, c.built, out)
+			resigned := image("release", "resign", "-bucket", "dist", "-key", "kms:alias/construct-release")
+			locked := image("lock", "write", "-all")
+			if resigned < 0 || locked < resigned {
+				t.Errorf("indexes signed again at record %d, every pin moved at %d: want both, in that order", resigned, locked)
 			}
-			if !c.built && !strings.Contains(out, "nothing new") {
-				t.Errorf("release:weekly built nothing and did not say why:\n%s", out)
+			harness, sign := w.first(harnessed), w.first(signed)
+			if built := sign >= 0; built != c.built {
+				t.Errorf("signed a release %v, want %v\n%s", built, c.built, out)
 			}
-			if head := w.git("rev-parse", "HEAD"); c.moves && w.originMain() != head {
-				t.Errorf("main is %s, want the weekly's lock commit %s", w.originMain(), head)
+			if !c.built && !c.mainMoves && (harness >= 0 || !strings.Contains(out, "nothing new")) {
+				t.Errorf("with nothing new the harness ran at %d, and it said:\n%s", harness, out)
 			}
-		})
-	}
-}
-
-// release:lock pushes the locks it moved to lock/<commit>, a branch for a person to put on main,
-// and leaves main as it was; when nothing moved it pushes nothing.
-func TestALockRunPushesItsLocksToABranchOfItsOwn(t *testing.T) {
-	for name, moves := range map[string]bool{"a pin moved": true, "nothing moved": false} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			w := newWorld(t)
-			w.builder()
-			w.clone()
-			if moves {
-				w.env = append(w.env, "LOCK_MOVES=1")
-			}
-			w.lockable()
-			main, short := w.originMain(), w.git("rev-parse", "--short=12", "HEAD")
-			if out, err := w.task("release:lock"); err != nil {
-				t.Fatalf("task release:lock: %v\n%s", err, out)
+			if c.moves && !c.mainMoves {
+				main = w.git("rev-parse", "HEAD")
+				put := w.first(func(r []string) bool { return pushed(r) && strings.HasSuffix(r[len(r)-1], ":refs/heads/main") })
+				if harness < 0 || put < harness || sign < put {
+					t.Errorf("harness at record %d, push at %d, first signature at %d: want them in that order", harness, put, sign)
+				}
 			}
 			if w.originMain() != main {
-				t.Errorf("release:lock moved main to %s", w.originMain())
-			}
-			branch := w.git("ls-remote", "origin", "refs/heads/lock/"+short)
-			if moves != (branch != "") || moves && !strings.HasPrefix(branch, w.git("rev-parse", "HEAD")) {
-				t.Errorf("origin's lock/%s is %q, want the lock commit %v", short, branch, moves)
+				t.Errorf("main is %s, want %s", w.originMain(), main)
 			}
 		})
 	}

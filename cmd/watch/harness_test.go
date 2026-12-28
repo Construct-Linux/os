@@ -236,13 +236,13 @@ func TestHarnessCmdReadsWhatReleaseCheckLeft(t *testing.T) {
 	}
 }
 
-// release:check keeps each harness task's output where harness reads it, and the task's status:
+// release:harness keeps each harness task's output where harness reads it, and the task's status:
 // one of its own commands, not a comment or another task's.
 func TestReleaseCheckKeepsTheHarnessLogs(t *testing.T) {
-	cmds := taskCmds(t, "../../Taskfile.yml", "release:check")
+	cmds := taskCmds(t, "../../Taskfile.yml", "release:harness")
 	for _, h := range harnessTasks {
 		if want := "set -o pipefail; task " + h.task + " 2>&1 | tee " + h.log; !slices.Contains(cmds, want) {
-			t.Errorf("release:check has no command %q; its commands:\n%s", want, strings.Join(cmds, "\n"))
+			t.Errorf("release:harness has no command %q; its commands:\n%s", want, strings.Join(cmds, "\n"))
 		}
 	}
 }
