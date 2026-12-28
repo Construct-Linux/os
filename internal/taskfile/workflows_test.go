@@ -43,7 +43,7 @@ func TestWorkflowsInstallHostTask(t *testing.T) {
 			w := newWorld(t)
 			for _, s := range steps[:first] {
 				if s.uses != "" {
-					if !strings.HasPrefix(s.uses, "actions/checkout@") && !strings.HasPrefix(s.uses, "actions/setup-go@") {
+					if !strings.HasPrefix(s.uses, "actions/checkout@") && !strings.HasPrefix(s.uses, "actions/setup-go@") && !strings.HasPrefix(s.uses, "aws-actions/configure-aws-credentials@") {
 						t.Errorf("uses %s before task, which this test cannot run", s.uses)
 					}
 					continue

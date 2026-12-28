@@ -1,11 +1,13 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": [
-    "What the repository pins and Wolfi does not bring: the recipes' upstreams, the forks' heads, build/*.env, Go's modules and the workflows' actions. Wolfi's packages are each release's to move (task release:build). One pull request a change, once a week, and one issue, the dashboard, that lists them all; a person merges. A version moves alone here: its digests, series and epoch are image sums' (cmd/image/sums.go). A recipe whose URL does not say where upstream tags says so in a renovate: comment at its top."
+    "What the repository pins and Wolfi does not bring: the recipes' upstreams, the forks' heads, build/*.env, Go's modules and the workflows' actions. Wolfi's packages are each release's to move (task release:build). One pull request a change, once a week, and one issue, the dashboard, that lists them all. A version moves alone here: its digests, series and epoch are image sums' (cmd/image/sums.go). A recipe whose URL does not say where upstream tags says so in a renovate: comment at its top."
   ],
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "prHourlyLimit": 0,
-  "prConcurrentLimit": 10,
+  "prConcurrentLimit": 0,
   "labels": [
     "update"
   ],
@@ -235,6 +237,24 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "A minor or a patch merges itself once main's required checks pass, which build each recipe that moved, and the next release's harness runs it before anything is signed. Three days old, where upstream dates its releases, so that one taken back is not taken here. The rest a person merges: a major, a fork's head, the actions and Renovate, which hold secrets, and the kernel, whose base config moves by hand.",
+      "matchManagers": [
+        "custom.regex",
+        "gomod"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "matchDepNames": [
+        "!kernel",
+        "!ghcr.io/renovatebot/renovate"
+      ],
+      "automerge": true,
+      "minimumReleaseAge": "3 days",
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
     {
       "description": "What a version brings with it.",
       "matchManagers": [

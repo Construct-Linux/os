@@ -1,12 +1,13 @@
-# Every Monday, a pull request for each thing the repository pins that is behind its upstream: the
+# Every Sunday, a pull request for each thing the repository pins that is behind its upstream: the
 # recipes, build/*.env, Go's modules, the actions and the forks' heads (Renovate), and in each fork
-# its upstream's new commits. A person merges; the next release takes what main has. Wolfi's
-# packages are not here: every release moves them all.
+# its upstream's new commits. A minor or a patch merges once its checks pass, a person merges the
+# rest, and Monday's release takes what main has. Wolfi's packages are not here: every release
+# moves them all.
 name: updates
 
 on:
   schedule:
-    - cron: "0 9 * * 1"
+    - cron: "0 9 * * 0"
   workflow_dispatch:
 
 permissions:
