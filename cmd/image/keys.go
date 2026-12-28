@@ -59,8 +59,7 @@ func releaseKey(args []string) error {
 
 // signRelease signs a release's SHA256SUMS as SHA256SUMS.gpg with the release key, and checks the
 // signature against release.pgp before it is written: the build's release, or its stick's
-// (usb-xz). A channel's or dl's index is signed by channel-index, which checks every line of it
-// against the release key first.
+// (usb-xz). A channel's or dl's index is signed by writeIndex, over lines this signed.
 func signRelease(args []string) error {
 	fl := flag.NewFlagSet("sign-release", flag.ExitOnError)
 	ref := fl.String("key", "", "the release key: a PEM file, or kms:<key>")

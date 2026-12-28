@@ -76,8 +76,8 @@ falling back from a release that does not come up.
 - **A test build is never signed with a release's keys**: `image usb` records the test layer and
   `-append` in `built.json`, and the steps that sign a build refuse a KMS key for either, and for
   any release but the one `usb-sign` wrote for that build and the stick `usb-xz` compressed of it;
-  `channel-index` signs a channel's index only over lines the release key signed already, checked
-  against `keys/release.pgp`. `image/test/` (unsafe-mode shell, the broken GDM) goes in only with
+  an index is signed only over lines the release key signed already, checked against
+  `keys/release.pgp` (`writeIndex`). `image/test/` (unsafe-mode shell, the broken GDM) goes in only with
   `-test`/`-broken`; the harness's SSH key arrives as a per-boot credential and is written nowhere.
 - **An installed machine's `/var` is LUKS2.** The person's password opens it: as the TPM's PIN,
   sealed to the signed policy of PCR 11, or as the passphrase without a TPM. A recovery key is
@@ -261,7 +261,7 @@ initrd, whose units log to the journal.
 - **There is one kind of release: main's head with every Wolfi pin at its newest**
   (`release:build`), every Monday and whenever a person asks, with no person in the loop: a machine
   on testing should never lag Wolfi's fixes by more than a week, nor its channel's index near its
-  30-day BEST-BEFORE. Every channel's index is signed again first, so that a week that builds
+  30-day BEST-BEFORE. Every index is made and signed again first, so that a week that builds
   nothing, or fails, leaves none nearer its day; then the pins move and their commit goes on main,
   without force, only after the harness passed it and before anything is signed. A main that moved
   meanwhile refuses the push and the release stops unsigned: push nothing to main while one runs.
@@ -274,18 +274,15 @@ initrd, whose units log to the journal.
   `task release:promote` offers it to `stable`; `task release:withdraw` takes a bad one out before
   machines take it. The criterion may be elapsed time, successful boots, a cohort, or a combination
   appropriate to the release's risk.
-- **The bucket's writer is held by the tags and by time, not by the bucket.** Every index is
-  signed with the one release key, names its channel and a best-before day 30 days on
-  (`update.IndexLife`), and machines refuse it after that day. What each channel was given and
-  what was withdrawn is in the repository's tags (`v<V>` reserves a version, `<channel>/v<V>` gives
-  it to a channel just before its index goes up, `withdrawn/v<V>`), and no index is signed again
-  that lists nothing as new as the newest given, or lists one withdrawn. So a withdrawal holds
-  against whoever may write the bucket only once every index signed before it is past its day:
-  for up to 30 days, putting one of those back offers the withdrawn release again. Deleting or
-  corrupting an index freezes machines where they are (they refuse it: fail closed); putting back
-  an older index still current holds them at its newest release until its day, and the next
-  signing of that channel refuses it, which is how it shows. `go test ./cmd/image` holds the
-  record's refusals.
+- **An index is made from the tags, never changed** (`cmd/image/channel.go`): `v<V>` reserves a
+  version, `<channel>/v<V>` gives it to a channel, `withdrawn/v<V>` takes it out of all of them. A
+  release, a promotion and a withdrawal are a tag, and then `task release:index` makes every index
+  again from the tags and each release's own signed SHA256SUMS on its GitHub Release. Nothing is
+  read back from the bucket, so whoever may write it gets nothing signed, and what they put in an
+  index's place, the next `release:index` writes over. Until then machines take an index signed
+  before, put back, up to its best-before day (`update.IndexLife`, 30 days): a withdrawal holds
+  against the bucket's writer only after that. Deleting or corrupting one freezes machines where
+  they are.
 - **Issues are where problems go**, and where open work goes: the issue forms ask for
   `construct report`, `release:check` files each harness check that fails on the builder and closes
   it once the check passes (`cmd/issues`), and Renovate's dashboard lists every update it knows of.
