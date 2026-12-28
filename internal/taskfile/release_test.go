@@ -186,7 +186,7 @@ func TestAReleaseIsMainAndItsNewestPins(t *testing.T) {
 					return r[0] == "go" && slices.Equal(r[1:], append([]string{"run", "./cmd/image"}, args...))
 				})
 			}
-			resigned := image("release", "resign", "-bucket", "dist", "-key", "kms:alias/construct-release")
+			resigned := image("release", "index", "-bucket", "dist", "-key", "kms:alias/construct-release")
 			locked := image("lock", "write", "-all")
 			if resigned < 0 || locked < resigned {
 				t.Errorf("indexes signed again at record %d, every pin moved at %d: want both, in that order", resigned, locked)

@@ -2,8 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -11,81 +9,92 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Construct-Linux/os/internal/update"
 )
 
-// fakeGH is GitHub as gh sees it, in a directory: each ref a file at <dir>/<ref> holding its
-// commit, each release's files under <dir>/releases/<tag>, and the newest release's tag in
-// <dir>/latest. Creating a ref that is there fails as GitHub's 422 does, and so does every ref's
-// creation with FAKE_GH_REFUSE set; a call with another GH_TOKEN than FAKE_GH_TOKEN fails, and so
-// does a release created without --verify-tag, which would make a tag gh found missing. Every call
-// is logged, "gh" first, to the fake bucket's calls, so that the two are in one order, and fails
-// when FAKE_FAIL matches its log line, as the bucket's do. A ref made is pushed to the origin of
-// the checkout FAKE_GH_CHECKOUT names, when set, as GitHub's are the origin's tags.
+// fakeAWS is the dist bucket as aws s3 sees it, in a directory: each object a file at
+// $FAKE_S3/dist/<key>. cp puts a file at a key, sync a directory's files under one, and rm
+// --recursive deletes what --include names. Every call is logged, in order, to $FAKE_S3/calls, and
+// one its log line FAKE_FAIL matches, a shell pattern, fails as one the network refused, changing
+// nothing. $FAKE_S3/meanwhile, when there, runs once before a put of testing's index: another change.
+const fakeAWS = `#!/bin/bash
+set -u
+store=$FAKE_S3/dist
+printf '%s\n' "$*" >> "$FAKE_S3/calls"
+[ -n "${FAKE_FAIL:-}" ] && case "$*" in $FAKE_FAIL) echo "aws: connection reset" >&2; exit 255 ;; esac
+[ "$1" = s3 ] && [ "$3" = --only-show-errors ] || exit 252
+op=$2
+shift 3
+case "$op" in
+cp)
+  if [ "$2" = s3://dist/updates/testing/SHA256SUMS ] && [ -f "$FAKE_S3/meanwhile" ]; then
+    mv "$FAKE_S3/meanwhile" "$FAKE_S3/ran" && bash "$FAKE_S3/ran"
+  fi
+  key=${2#s3://dist/} && mkdir -p "$(dirname "$store/$key")" && cp "$1" "$store/$key" ;;
+sync) key=${2#s3://dist/} && mkdir -p "$store/$key" && cp -r "$1/." "$store/$key" ;;
+rm)
+  [ "$1 $2 $3 $4" = "--recursive s3://dist/dl/ --exclude *" ] || exit 252
+  shift 4
+  while [ $# -gt 0 ]; do [ "$1" = --include ] || exit 252; rm -f "$store/dl/$2"; shift 2; done ;;
+*) exit 252 ;;
+esac
+`
+
+// fakeGH is GitHub as gh sees it: its refs are those of $FAKE_GH/origin.git, the checkout's origin,
+// and each release's assets are under $FAKE_GH/releases/<tag>, the newest's tag in $FAKE_GH/latest.
+// Creating a ref that is there fails as GitHub's 422 does; a call with another GH_TOKEN than the
+// builder's fails, and so does a release created without --verify-tag, which would make a tag gh
+// found missing. Calls are logged and fail as the bucket's do, "gh" first.
 const fakeGH = `#!/bin/bash
 set -u
 gh=$FAKE_GH
 printf 'gh %s\n' "$*" >> "$FAKE_S3/calls"
 [ -n "${FAKE_FAIL:-}" ] && case "gh $*" in $FAKE_FAIL) echo "gh: HTTP 502" >&2; exit 1 ;; esac
-[ "${GH_TOKEN:-}" = "${FAKE_GH_TOKEN:-}" ] || { echo "gh: GH_TOKEN ${GH_TOKEN:-unset}" >&2; exit 4; }
+[ "${GH_TOKEN:-}" = "` + builderToken + `" ] || { echo "gh: GH_TOKEN ${GH_TOKEN:-unset}" >&2; exit 4; }
 case "$1 $2" in
 "release list") cat "$gh/latest" 2>/dev/null; exit 0 ;;
 "release download")
-  tag=$3 dir=
+  tag=$3 dir= files=()
   shift 3
-  while [ $# -gt 0 ]; do case "$1" in -D) dir=$2; shift 2 ;; *) shift ;; esac; done
-  mkdir -p "$dir" && cp "$gh/releases/$tag/packages.txt" "$dir/" ;;
+  while [ $# -gt 0 ]; do case "$1" in -D) dir=$2; shift 2 ;; -p) files+=("$gh/releases/$tag/$2"); shift 2 ;; *) shift ;; esac; done
+  mkdir -p "$dir" && cp "${files[@]}" "$dir/" ;;
 "release create")
   tag=$3
   shift 3
   case " $* " in *" --verify-tag "*) ;; *) echo "release create without --verify-tag" >&2; exit 1 ;; esac
-  [ -f "$gh/refs/tags/$tag" ] || { echo "tag $tag does not exist" >&2; exit 1; }
+  git -C "$gh/origin.git" rev-parse -q --verify "refs/tags/$tag" >/dev/null || { echo "tag $tag does not exist" >&2; exit 1; }
   d=$gh/releases/$tag
-  mkdir -p "$d/assets"
+  mkdir -p "$d"
   while [ $# -gt 0 ]; do
     case "$1" in
     --verify-tag) shift ;;
-    --title) printf '%s' "$2" > "$d/title"; shift 2 ;;
-    --notes-file) cp "$2" "$d/notes"; shift 2 ;;
-    *) cp "$1" "$d/assets/"; shift ;;
+    --title) printf '%s' "$2" > "$gh/title"; shift 2 ;;
+    --notes-file) cp "$2" "$gh/notes"; shift 2 ;;
+    *) cp "$1" "$d/"; shift ;;
     esac
   done ;;
 api*)
   shift
-  method=GET jq= ref= sha= p=
+  method=GET ref= sha= p=
   while [ $# -gt 0 ]; do
     case "$1" in
     --silent) shift ;;
     --method) method=$2; shift 2 ;;
-    --jq) jq=$2; shift 2 ;;
+    --jq) shift 2 ;;
     -f) case "$2" in ref=*) ref=${2#ref=} ;; sha=*) sha=${2#sha=} ;; esac; shift 2 ;;
     *) p=$1; shift ;;
     esac
   done
   if [ "$method" = POST ]; then
     [ "$p" = 'repos/{owner}/{repo}/git/refs' ] || exit 1
-    if [ -e "$gh/$ref" ] || [ -n "${FAKE_GH_REFUSE:-}" ]; then echo 'Reference already exists (HTTP 422)' >&2; exit 1; fi
-    mkdir -p "$(dirname "$gh/$ref")" && echo "$sha" > "$gh/$ref"
-    if [ -n "${FAKE_GH_CHECKOUT:-}" ]; then git -C "$FAKE_GH_CHECKOUT" push -q origin "$sha:$ref" || exit 1; fi
+    git -C "$gh/origin.git" update-ref "$ref" "$sha" 0000000000000000000000000000000000000000 || { echo 'Reference already exists (HTTP 422)' >&2; exit 1; }
     exit 0
   fi
-  f=$gh/refs/${p#'repos/{owner}/{repo}/git/ref/'}
-  [ -f "$f" ] || { echo 'Not Found (HTTP 404)' >&2; exit 1; }
-  if [ -n "$jq" ]; then cat "$f"; fi ;;
+  git -C "$gh/origin.git" rev-parse -q --verify "refs/${p#'repos/{owner}/{repo}/git/ref/'}" || { echo 'Not Found (HTTP 404)' >&2; exit 1; } ;;
 *) echo "gh: $1 $2 is not GitHub's" >&2; exit 1 ;;
 esac
 `
-
-// releaseWorld is a release's world: the dist bucket, GitHub, the release key, and a checkout,
-// the test's directory, whose origin records no withdrawal.
-type releaseWorld struct {
-	b       fakeBucket
-	gh, co  string
-	key     testRelease
-	version string
-}
 
 const builderToken = "the builder's token"
 
@@ -96,27 +105,50 @@ const fakeToken = `#!/bin/sh
 echo "` + builderToken + `"
 `
 
+// releaseWorld is a release's world: the dist bucket, GitHub, the release key, and a checkout, the
+// test's directory.
+type releaseWorld struct {
+	s3, gh, bin, co string
+	key             testRelease
+	version         string
+}
+
 func newReleaseWorld(t *testing.T) releaseWorld {
 	t.Helper()
-	w := releaseWorld{b: newFakeBucket(t), gh: t.TempDir(), key: newTestRelease(t), version: "20261004.1"}
+	w := releaseWorld{s3: t.TempDir(), gh: t.TempDir(), bin: t.TempDir(), key: newTestRelease(t), version: "20261004.1"}
 	pubring, err := os.ReadFile(w.key.pubring)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	w.co = gitRepo(t, map[string][]byte{releasePubring: pubring, "keys/pcr-public.pem": []byte("the PCR key's half")})
-	gitIn(t, w.co, "tag", "v20261003.1")
-	origin := filepath.Join(t.TempDir(), "origin.git")
-	gitIn(t, w.co, "clone", "-q", "--bare", w.co, origin)
-	gitIn(t, w.co, "remote", "add", "origin", origin)
-	writeFile(t, filepath.Join(w.b.bin, "gh"), []byte(fakeGH))
-	writeFile(t, filepath.Join(w.b.bin, "construct-github-token"), []byte(fakeToken))
-	must(t, os.Chmod(filepath.Join(w.b.bin, "gh"), 0o755))
-	must(t, os.Chmod(filepath.Join(w.b.bin, "construct-github-token"), 0o755))
+	gitIn(t, w.co, "clone", "-q", "--bare", w.co, filepath.Join(w.gh, "origin.git"))
+	gitIn(t, w.co, "remote", "add", "origin", filepath.Join(w.gh, "origin.git"))
+	for name, script := range map[string]string{"aws": fakeAWS, "gh": fakeGH, "construct-github-token": fakeToken} {
+		writeFile(t, filepath.Join(w.bin, name), []byte(script))
+		must(t, os.Chmod(filepath.Join(w.bin, name), 0o755))
+	}
+	t.Setenv("FAKE_S3", w.s3)
 	t.Setenv("FAKE_GH", w.gh)
 	t.Setenv("GH_TOKEN", "")
-	t.Setenv("PATH", w.b.bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("PATH", w.bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Chdir(w.co)
 	return w
+}
+
+// past lays the release v as publish left it, given to channels: its tags, its signed SHA256SUMS
+// and its stick's on GitHub, and its stick at dl.
+func (w releaseWorld) past(t *testing.T, v string, channels ...string) {
+	t.Helper()
+	for _, tag := range append([]string{""}, channels...) {
+		gitIn(t, w.co, "push", "-q", "origin", "HEAD:refs/tags/"+filepath.Join(tag, "v"+v))
+	}
+	gitIn(t, w.co, "tag", "v"+v)
+	at := filepath.Join(w.gh, "releases", "v"+v)
+	for name, sums := range map[string]string{update.SumsFile: releaseSums(v), stickSumsFile: stickSums(v)} {
+		writeFile(t, filepath.Join(at, name), []byte(sums))
+		w.key.sign(t, filepath.Join(at, name))
+	}
+	writeFile(t, filepath.Join(at, "packages.txt"), []byte("glibc 2.41-r0\n"))
+	writeFile(t, filepath.Join(w.gh, "latest"), []byte("v"+v+"\n"))
+	writeFile(t, w.object("dl/"+stickName(v)), []byte("stick "+v))
 }
 
 // stage lays what task usb and task scan leave for release:publish: the release usb-sign wrote,
@@ -128,9 +160,7 @@ func (w releaseWorld) stage(t *testing.T) {
 	writeReleaseDir(t, dir, w.version, testRootHash)
 	w.key.sign(t, filepath.Join(dir, update.SumsFile))
 	raw, err := json.Marshal(built{Version: w.version, Release: true, RootHash: testRootHash})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	writeFile(t, filepath.Join(out, "usb", builtFile), raw)
 	writeFile(t, filepath.Join(out, "usb", "disk.raw"), []byte("the stick's disk, as usb-disk laid it"))
 	writeFile(t, filepath.Join(out, "usb", "root", apkDB), []byte("P:glibc\nV:2.42-r0\n\n"))
@@ -139,470 +169,356 @@ func (w releaseWorld) stage(t *testing.T) {
 	}
 }
 
-// index puts up at at an index of sums, signed with the release key.
-func (w releaseWorld) index(t *testing.T, at, sums string) {
-	t.Helper()
-	index, sig := w.key.signedIndex(t, sums)
-	w.b.put(t, at+"/"+update.SumsFile, index)
-	w.b.put(t, at+"/"+update.SignatureFile, sig)
+// release runs image release with the change, of version unless it is "", in the bucket with the
+// release key.
+func (w releaseWorld) release(change, version string) error {
+	args := []string{change, "-bucket", "dist", "-key", w.key.key}
+	if version != "" {
+		args = append(args, "-version", version)
+	}
+	return releaseCmd(args)
 }
 
-// release runs image release with args, the release's version, the bucket and the release key.
-func (w releaseWorld) release(t *testing.T, args ...string) error {
+// object is the path of the bucket's object at key.
+func (w releaseWorld) object(key string) string { return filepath.Join(w.s3, "dist", key) }
+
+// lists are the versions the index at at lists, "none" for no index, once its signature is checked
+// as a machine checks it.
+func (w releaseWorld) lists(t *testing.T, at string) string {
 	t.Helper()
-	return releaseCmd(append(args, "-version", w.version, "-bucket", "dist", "-key", w.key.key))
+	sums, err := os.ReadFile(w.object(at + "/" + update.SumsFile))
+	if os.IsNotExist(err) {
+		return "none"
+	}
+	must(t, err)
+	sig, err := os.ReadFile(w.object(at + "/" + update.SignatureFile))
+	must(t, err)
+	pubring, err := os.ReadFile(w.key.pubring)
+	must(t, err)
+	keys, err := update.ParseKeyring(pubring)
+	must(t, err)
+	if err := update.Verify(keys, sums, sig); err != nil {
+		t.Fatalf("%s's index does not verify: %v\n%s", at, err, sums)
+	}
+	var versions []string
+	for _, line := range strings.Split(string(sums), "\n") {
+		_, name, _ := strings.Cut(line, "  ")
+		v, ok := strings.CutSuffix(strings.TrimPrefix(name, update.ImageID+"_"), ".raw.xz")
+		if at != sticks {
+			v, ok = strings.CutSuffix(strings.TrimPrefix(name, update.ImageID+"_"), ".efi")
+		}
+		if ok {
+			versions = append(versions, v)
+		}
+	}
+	return strings.Join(versions, " ")
+}
+
+// holds fails the test for an index that does not list what want says, by its place.
+func (w releaseWorld) holds(t *testing.T, want map[string]string) {
+	t.Helper()
+	for at, versions := range want {
+		if got := w.lists(t, at); got != versions {
+			t.Errorf("%s lists %q, want %q", at, got, versions)
+		}
+	}
+}
+
+// tagged is the commit origin's tag is on, "" for none.
+func (w releaseWorld) tagged(t *testing.T, tag string) string {
+	t.Helper()
+	commit, _, _ := strings.Cut(gitIn(t, w.co, "ls-remote", "origin", "refs/tags/"+tag), "\t")
+	return commit
 }
 
 // writes are the calls to the bucket and GitHub that change them, in order, whether they did or
-// were refused: "tag <ref>", "release <tag>", "cp <key>", "sync <key>", "put <key>" and "delete
-// <key>".
+// were refused: "tag <ref>", "release <tag>", "cp <key>", "sync <key>" and "rm <sticks>".
 func (w releaseWorld) writes(t *testing.T) []string {
 	t.Helper()
+	calls, err := os.ReadFile(filepath.Join(w.s3, "calls"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
 	var writes []string
-	for _, c := range w.b.calls(t) {
+	for _, c := range strings.Split(strings.TrimSpace(string(calls)), "\n") {
 		f := strings.Fields(c)
-		arg := func(flag string) string {
-			if i := slices.Index(f, flag); i >= 0 && i+1 < len(f) {
-				return f[i+1]
-			}
-			return ""
-		}
 		switch {
+		case len(f) == 0:
 		case f[0] == "gh" && slices.Contains(f, "POST"):
-			writes = append(writes, "tag "+strings.TrimPrefix(arg("-f"), "ref="))
+			writes = append(writes, "tag "+strings.TrimPrefix(f[slices.Index(f, "-f")+1], "ref=refs/tags/"))
 		case f[0] == "gh" && f[1] == "release" && f[2] == "create":
 			writes = append(writes, "release "+f[3])
-		case f[0] == "s3" && (f[1] == "cp" || f[1] == "sync"):
+		case f[0] == "s3" && f[1] == "rm":
+			writes = append(writes, strings.Join(append([]string{"rm"}, f[7:]...), " "))
+		case f[0] == "s3":
 			writes = append(writes, f[1]+" "+strings.TrimPrefix(f[4], "s3://dist/"))
-		case f[0] == "s3api" && f[1] == "put-object":
-			writes = append(writes, "put "+arg("--key"))
-		case f[0] == "s3api" && f[1] == "delete-object":
-			writes = append(writes, "delete "+arg("--key"))
 		}
 	}
 	return writes
 }
 
-// A release is published: the version's tag first, before anything is uploaded; the files
-// machines download on the update CDN, the other files and the notes as its GitHub Release, its
-// stick at dl, the public keys at keys/; and last dl's index, with the stick its new index drops
-// taken away, then the first channel's, each once all it names is up. What goes up verifies as a
-// machine checks it: the indexes and the sticks' SHA256SUMS under the release key, the stick the
-// build's disk compressed.
-func TestAReleaseIsPublished(t *testing.T) {
-	for name, first := range map[string]bool{"the first": true, "a later one": false} {
-		t.Run(name, func(t *testing.T) {
-			w := newReleaseWorld(t)
-			w.stage(t)
-			t.Setenv("FAKE_GH_TOKEN", builderToken)
-			args := []string{"publish", "-new"}
-			wantDL, wantTesting := w.version, w.version
-			if !first {
-				args = args[:1]
-				w.earlier(t)
-				wantDL, wantTesting = w.version+" 20261003.1 20261002.1", w.version+" 20261003.1"
-			}
-			want := w.publishWrites(t, first)
-			if err := w.release(t, args...); err != nil {
-				t.Fatal(err)
-			}
-			rel := releaseDir(w.version)
-			files, err := os.ReadDir(rel)
-			if err != nil {
-				t.Fatal(err)
-			}
-			head := gitIn(t, w.co, "rev-parse", "HEAD")
-			var cdn, onGitHub []string
-			for _, f := range files {
-				if cdnFile(f.Name()) {
-					cdn = append(cdn, f.Name())
-				} else {
-					onGitHub = append(onGitHub, f.Name())
-				}
-			}
-			if got := w.writes(t); !slices.Equal(got, want) {
-				t.Errorf("wrote\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-			}
-			if len(cdn) != 3 {
-				t.Errorf("the CDN takes %q, want the root, its verity tree and the kernel image", cdn)
-			}
-			for _, f := range cdn {
-				if data, _ := os.ReadFile(filepath.Join(rel, f)); !bytes.Equal(w.b.get(t, "updates/releases/"+w.version+"/"+f), data) {
-					t.Errorf("%s is not on the CDN as it was built", f)
-				}
-			}
-			if tag, _ := os.ReadFile(filepath.Join(w.gh, "refs", "tags", "v"+w.version)); strings.TrimSpace(string(tag)) != head {
-				t.Errorf("v%s tags %q, want the checkout's commit %s", w.version, tag, head)
-			}
-			gotAssets, err := os.ReadDir(filepath.Join(w.gh, "releases", "v"+w.version, "assets"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			var assets []string
-			for _, a := range gotAssets {
-				assets = append(assets, a.Name())
-			}
-			wantAssets := append(onGitHub, "grype.json", "grype.md", "packages.txt", "release.pgp", "sbom.spdx.json")
-			slices.Sort(wantAssets)
-			if !slices.Equal(assets, wantAssets) {
-				t.Errorf("GitHub Release v%s holds %q, want %q", w.version, assets, wantAssets)
-			}
-			if title, _ := os.ReadFile(filepath.Join(w.gh, "releases", "v"+w.version, "title")); string(title) != "CONSTRUCT "+w.version {
-				t.Errorf("the release is titled %q", title)
-			}
-			notes, _ := os.ReadFile(filepath.Join(w.gh, "releases", "v"+w.version, "notes"))
-			if comparesPrev := strings.Contains(string(notes), "2.41-r0"); comparesPrev == first {
-				t.Errorf("the notes compare with the release before: %v, want %v\n%s", comparesPrev, !first, notes)
-			}
-			if got := w.b.versionsIn(t, w.key, "dl", dlKind); got != wantDL {
-				t.Errorf("dl lists %s, want %s", got, wantDL)
-			}
-			if got := w.b.versionsIn(t, w.key, "updates/testing", channelKind); got != wantTesting {
-				t.Errorf("testing lists %s, want %s", got, wantTesting)
-			}
-			stick := w.b.get(t, "dl/"+stickName(w.version))
-			if got, err := exec.Command("xz", "-dc", filepath.Join(out, "stick", stickName(w.version))).Output(); err != nil ||
-				!bytes.Equal(got, []byte("the stick's disk, as usb-disk laid it")) {
-				t.Errorf("the stick is not the build's disk compressed: %v", err)
-			}
-			sum := sha256.Sum256(stick)
-			if lines := string(w.b.get(t, "dl/SHA256SUMS")); !strings.Contains(lines, hex.EncodeToString(sum[:])+"  "+stickName(w.version)+"\n") {
-				t.Errorf("dl's index does not list the stick at dl:\n%s", lines)
-			}
-			if pubring, _ := os.ReadFile(releasePubring); !bytes.Equal(w.b.get(t, "keys/release.pgp"), pubring) {
-				t.Error("keys/ at the bucket is not the repository's")
-			}
-		})
-	}
-}
-
-// earlier lays the releases before this one: three sticks at dl, testing offering 20261003.1, and
-// GitHub's newest release, its packages.
-func (w releaseWorld) earlier(t *testing.T) {
-	t.Helper()
-	w.index(t, "dl", stickSums("20261003.1", "20261002.1", "20261001.1"))
-	for _, v := range []string{"20261003.1", "20261002.1", "20261001.1"} {
-		w.b.put(t, "dl/"+stickName(v), []byte("stick "+v))
-	}
-	w.index(t, "updates/testing", releaseSums("20261003.1"))
-	writeFile(t, filepath.Join(w.gh, "latest"), []byte("v20261003.1\n"))
-	writeFile(t, filepath.Join(w.gh, "releases", "v20261003.1", "packages.txt"), []byte("glibc 2.41-r0\n"))
-}
-
-// publishWrites are the writes of the staged release's publishing, in order: into the first
-// indexes, or after earlier's releases.
-func (w releaseWorld) publishWrites(t *testing.T, first bool) []string {
+// publishWrites are the writes of the staged release's publishing, in order, with no other release
+// before it.
+func (w releaseWorld) publishWrites(t *testing.T) []string {
 	t.Helper()
 	files, err := os.ReadDir(releaseDir(w.version))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"tag refs/tags/v" + w.version}
+	must(t, err)
+	want := []string{"tag v" + w.version}
 	for _, f := range files {
 		if cdnFile(f.Name()) {
 			want = append(want, "cp updates/releases/"+w.version+"/"+f.Name())
 		}
 	}
-	want = append(want, "release v"+w.version, "cp dl/"+stickName(w.version), "sync keys/",
-		"put dl/SHA256SUMS", "put dl/SHA256SUMS.gpg")
-	if !first {
-		want = append(want, "delete dl/"+stickName("20261001.1"))
-	}
-	return append(want, "tag refs/tags/testing/v"+w.version, "put updates/testing/SHA256SUMS", "put updates/testing/SHA256SUMS.gpg")
+	return append(want, "release v"+w.version, "cp dl/"+stickName(w.version), "sync keys/", "tag testing/v"+w.version,
+		"cp updates/testing/SHA256SUMS", "cp updates/testing/SHA256SUMS.gpg", "cp dl/SHA256SUMS", "cp dl/SHA256SUMS.gpg", "rm")
 }
 
-// A publish whose step fails - an upload, GitHub, the builder's token, the stick's compression -
-// fails, and nothing goes after the step: no index lists what is not all up, and testing, last,
-// does not offer a release whose stick dl's index does not list.
+// A release is published: the version's tag first, before anything is uploaded; the files machines
+// download on the update CDN, the other files, its stick's SHA256SUMS and the notes as its GitHub
+// Release, its stick at dl, the public keys at keys/; and last, once all of it is up, its record
+// and the indexes, which list it before the releases there were, dl's oldest stick gone.
+func TestAReleaseIsPublished(t *testing.T) {
+	for name, earlier := range map[string][]string{"the first": nil, "a later one": {"20261001.1", "20261002.1", "20261003.1"}} {
+		t.Run(name, func(t *testing.T) {
+			w := newReleaseWorld(t)
+			w.stage(t)
+			lists := w.version
+			want := w.publishWrites(t)
+			for _, v := range earlier {
+				w.past(t, v, "testing")
+			}
+			if earlier != nil {
+				lists = w.version + " 20261003.1 20261002.1"
+				want[len(want)-1] = "rm --include " + stickName("20261001.1")
+			}
+			must(t, w.release("publish", w.version))
+			if got := w.writes(t); !slices.Equal(got, want) {
+				t.Errorf("wrote\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+			w.holds(t, map[string]string{"updates/testing": lists, sticks: lists, "updates/stable": "none"})
+			head := gitIn(t, w.co, "rev-parse", "HEAD")
+			for _, tag := range []string{"v" + w.version, "testing/v" + w.version} {
+				if got := w.tagged(t, tag); got != head {
+					t.Errorf("%s tags %q, want the checkout's commit %s", tag, got, head)
+				}
+			}
+			same := func(object, file string) {
+				t.Helper()
+				got, _ := os.ReadFile(object)
+				if data, err := os.ReadFile(file); err != nil || !bytes.Equal(got, data) {
+					t.Errorf("%s is not %s (%v)", object, file, err)
+				}
+			}
+			rel, stick, onGitHub := releaseDir(w.version), filepath.Join(out, "stick"), filepath.Join(w.gh, "releases", "v"+w.version)
+			files, err := os.ReadDir(rel)
+			must(t, err)
+			wantAssets := []string{"grype.json", "grype.md", "packages.txt", "release.pgp", "sbom.spdx.json", stickSumsFile, stickSumsFile + ".gpg"}
+			for _, f := range files {
+				if cdnFile(f.Name()) {
+					same(w.object("updates/releases/"+w.version+"/"+f.Name()), filepath.Join(rel, f.Name()))
+				} else {
+					wantAssets = append(wantAssets, f.Name())
+					same(filepath.Join(onGitHub, f.Name()), filepath.Join(rel, f.Name()))
+				}
+			}
+			if len(files)-(len(wantAssets)-7) != 3 {
+				t.Errorf("the CDN takes %d files, want the root, its verity tree and the kernel image", len(files)-(len(wantAssets)-7))
+			}
+			got, err := os.ReadDir(onGitHub)
+			must(t, err)
+			var assets []string
+			for _, a := range got {
+				assets = append(assets, a.Name())
+			}
+			slices.Sort(wantAssets)
+			if !slices.Equal(assets, wantAssets) {
+				t.Errorf("GitHub Release v%s holds %q, want %q", w.version, assets, wantAssets)
+			}
+			same(filepath.Join(onGitHub, stickSumsFile), filepath.Join(stick, update.SumsFile))
+			same(w.object("dl/"+stickName(w.version)), filepath.Join(stick, stickName(w.version)))
+			same(w.object("keys/release.pgp"), releasePubring)
+			if disk, err := exec.Command("xz", "-dc", filepath.Join(stick, stickName(w.version))).Output(); err != nil || string(disk) != "the stick's disk, as usb-disk laid it" {
+				t.Errorf("the stick is not the build's disk compressed: %v", err)
+			}
+			if title, _ := os.ReadFile(filepath.Join(w.gh, "title")); string(title) != "CONSTRUCT "+w.version {
+				t.Errorf("the release is titled %q", title)
+			}
+			notes, _ := os.ReadFile(filepath.Join(w.gh, "notes"))
+			if compares := strings.Contains(string(notes), "2.41-r0"); compares != (earlier != nil) {
+				t.Errorf("the notes compare with the release before: %v\n%s", compares, notes)
+			}
+		})
+	}
+}
+
+// A publish whose step fails goes no further: nothing is published before all of it is made and
+// signed, and no index lists what is not all up. The next release is published over it, and the
+// version, reserved and never given to testing, is in no index.
 func TestAReleaseFailingAStepGoesNoFurther(t *testing.T) {
 	for name, c := range map[string]struct {
 		fail string // the shell pattern FAKE_FAIL fails calls by
-		set  func(t *testing.T, w releaseWorld)
+		set  func(t *testing.T, w *releaseWorld)
 		upTo string // the prefix of the last write made, the failing one when it is a write; "" for none
 	}{
-		"the builder's token": {fail: "construct-github-token", set: func(t *testing.T, w releaseWorld) {
-			// gh would take a call with no token at all: only the token's failure stops it.
-			t.Setenv("FAKE_GH_TOKEN", "")
-		}},
-		"the newest release listed": {fail: "gh release list *", upTo: "tag "},
-		"the newest release's packages": {fail: "gh release download *", set: func(t *testing.T, w releaseWorld) {
+		"the builder's token": {fail: "construct-github-token"},
+		"its tag is there": {set: func(t *testing.T, w *releaseWorld) {
+			gitIn(t, w.co, "push", "-q", "origin", "HEAD:refs/tags/v"+w.version)
+		}, upTo: "tag v"},
+		"another key than the release key": {set: func(t *testing.T, w *releaseWorld) { w.key.key = newTestRelease(t).key }, upTo: "tag v"},
+		"the stick compressed": {set: func(t *testing.T, w *releaseWorld) {
+			must(t, os.Remove(filepath.Join(out, "usb", "disk.raw")))
+		}, upTo: "tag v"},
+		"the newest release listed": {fail: "gh release list *", upTo: "tag v"},
+		"the newest release's packages": {fail: "gh release download *", set: func(t *testing.T, w *releaseWorld) {
 			// An earlier publish's, which the notes must not compare with.
 			writeFile(t, filepath.Join(out, "prev", "packages.txt"), []byte("glibc 2.40-r0\n"))
-		}, upTo: "tag "},
-		"the stick compressed": {set: func(t *testing.T, w releaseWorld) {
-			// usb-xz compresses the stick, then cannot record it in built.json.
-			xz, err := exec.LookPath("xz")
-			if err != nil {
-				t.Fatal(err)
-			}
-			built := filepath.Join(w.co, out, "usb", builtFile)
-			writeFile(t, filepath.Join(w.b.bin, "xz"), []byte("#!/bin/sh\nrm "+built+" && mkdir "+built+" && exec "+xz+" \"$@\"\n"))
-			must(t, os.Chmod(filepath.Join(w.b.bin, "xz"), 0o755))
-		}, upTo: "tag "},
+		}, upTo: "tag v"},
 		"a file on the CDN":  {fail: "s3 cp * s3://dist/updates/releases/*", upTo: "cp updates/releases/"},
 		"the GitHub Release": {fail: "gh release create *", upTo: "release "},
 		"the stick at dl":    {fail: "s3 cp * s3://dist/dl/*", upTo: "cp dl/"},
 		"the public keys":    {fail: "s3 sync *", upTo: "sync keys/"},
-		"dl's index":         {fail: "s3api put-object *--key dl/SHA256SUMS *", upTo: "put dl/SHA256SUMS"},
-		"testing's record":   {fail: "gh api *ref=refs/tags/testing/*", upTo: "tag refs/tags/testing/"},
-		"testing's index":    {fail: "s3api put-object *--key updates/testing/SHA256SUMS *", upTo: "put updates/testing/SHA256SUMS"},
+		"testing's record":   {fail: "gh api *ref=refs/tags/testing/*", upTo: "tag testing/"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newReleaseWorld(t)
 			w.stage(t)
-			w.earlier(t)
-			t.Setenv("FAKE_GH_TOKEN", builderToken)
-			want := w.publishWrites(t, false)
+			w.past(t, "20261003.1", "testing")
+			want := w.publishWrites(t)
 			want = want[:slices.IndexFunc(want, func(write string) bool { return c.upTo != "" && strings.HasPrefix(write, c.upTo) })+1]
+			key := w.key
 			if c.set != nil {
-				c.set(t, w)
+				c.set(t, &w)
 			}
 			t.Setenv("FAKE_FAIL", c.fail)
-			if err := w.release(t, "publish"); err == nil {
+			if err := w.release("publish", w.version); err == nil {
 				t.Error("published")
 			}
 			if got := w.writes(t); !slices.Equal(got, want) {
 				t.Errorf("wrote\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 			}
-		})
-	}
-}
-
-// A release refused before it is published leaves nothing out - no GitHub Release, no stick at
-// dl, no file on the CDN that no index lists, no index changed: every signature but the indexes'
-// is made, and each index checked as it will be changed, first. A version whose tag is there - a
-// second builder's of the same version - stops before anything else.
-func TestAReleaseRefusedIsNotPublished(t *testing.T) {
-	for name, c := range map[string]struct {
-		set func(t *testing.T, w *releaseWorld)
-		why string
-	}{
-		"its tag is there": {func(t *testing.T, w *releaseWorld) {
-			writeFile(t, filepath.Join(w.gh, "refs", "tags", "v"+w.version), []byte("another builder's\n"))
-		}, "HTTP 422"},
-		"another key than the release key": {func(t *testing.T, w *releaseWorld) {
-			w.key.key = newTestRelease(t).key
-		}, "the release keyring has no key"},
-		"dl has no index": {func(t *testing.T, w *releaseWorld) {
-			must(t, os.Remove(filepath.Join(w.b.dir, "dist", "dl", update.SumsFile)))
-		}, "dl's index: "},
-		"testing keeps newer releases": {func(t *testing.T, w *releaseWorld) {
-			w.index(t, "updates/testing", releaseSums("20261007.1")+releaseSums("20261006.1")+releaseSums("20261005.1")+dated("testing"))
-		}, "older than the 3 versions"},
-		"testing's index another key signed": {func(t *testing.T, w *releaseWorld) {
-			_, sig := newTestRelease(t).signedIndex(t, releaseSums("20261003.1"))
-			w.b.put(t, "updates/testing/SHA256SUMS.gpg", sig)
-		}, "do not verify together"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			w := newReleaseWorld(t)
+			t.Setenv("FAKE_FAIL", "")
+			w.key, w.version = key, "20261004.2"
 			w.stage(t)
-			t.Setenv("FAKE_GH_TOKEN", builderToken)
-			w.index(t, "dl", stickSums("20261003.1"))
-			w.index(t, "updates/testing", releaseSums("20261003.1"))
-			c.set(t, &w)
-			err := releaseCmd([]string{"publish", "-version", w.version, "-bucket", "dist", "-key", w.key.key})
-			if !refusedFor(err, c.why) {
-				t.Errorf("not refused for %q: %v", c.why, err)
-			}
-			writes := w.writes(t)
-			if len(writes) > 1 || len(writes) == 1 && writes[0] != "tag refs/tags/v"+w.version {
-				t.Errorf("wrote %q", writes)
-			}
+			must(t, w.release("publish", w.version))
+			w.holds(t, map[string]string{"updates/testing": "20261004.2 20261003.1", sticks: "20261004.2 20261003.1"})
 		})
 	}
 }
 
-// A release testing offers is promoted to stable from testing's own lines of it, which the release
-// key signed: recorded first, as the tag stable/v<version> on the release's commit, and then
-// stable's index is the only thing that changes; the first time, only with -new.
+// A change recorded whose index cannot go up fails, and every other index has it all the same;
+// asked again, or with release index alone, it is finished.
+func TestAChangeStoppedAfterItsRecordIsFinishedByTheNext(t *testing.T) {
+	for _, finish := range []string{"withdraw", "index"} {
+		w := newReleaseWorld(t)
+		w.past(t, "20261003.1", "testing", "stable")
+		w.past(t, w.version, "testing", "stable")
+		must(t, w.release("index", ""))
+		t.Setenv("FAKE_FAIL", "s3 cp * s3://dist/updates/testing/SHA256SUMS")
+		if err := w.release("withdraw", w.version); !refusedFor(err, "testing's index") {
+			t.Errorf("withdrawn with testing's index refused: %v", err)
+		}
+		both := w.version + " 20261003.1"
+		w.holds(t, map[string]string{"updates/testing": both, "updates/stable": "20261003.1", sticks: "20261003.1"})
+		t.Setenv("FAKE_FAIL", "")
+		version := w.version
+		if finish == "index" {
+			version = ""
+		}
+		must(t, w.release(finish, version))
+		w.holds(t, map[string]string{"updates/testing": "20261003.1", "updates/stable": "20261003.1", sticks: "20261003.1"})
+	}
+}
+
+// A release testing offers is promoted: recorded on its commit, and in stable's index, which names
+// stable. One testing was not given, or that was withdrawn, is not, and nothing is recorded.
 func TestAReleaseIsPromoted(t *testing.T) {
-	const commit = "0123456789abcdef0123456789abcdef01234567"
 	w := newReleaseWorld(t)
-	w.index(t, "updates/testing", dated("testing")+releaseSums(w.version)+releaseSums("20261003.1"))
-	writeFile(t, filepath.Join(w.gh, "refs", "tags", "v"+w.version), []byte(commit+"\n"))
-	if err := w.release(t, "promote"); err == nil {
-		t.Error("promoted to a stable with no index, without -new")
+	w.past(t, "20261002.1", "testing", withdrawnTag)
+	w.past(t, "20261003.1")
+	w.past(t, w.version, "testing")
+	for _, v := range []string{"20261002.1", "20261003.1"} {
+		if err := w.release("promote", v); !refusedFor(err, "does not offer") {
+			t.Errorf("promoted %s: %v", v, err)
+		}
 	}
-	if err := w.release(t, "promote", "-new"); err != nil {
-		t.Fatal(err)
+	if got := w.writes(t); len(got) != 0 {
+		t.Errorf("wrote %q", got)
 	}
-	if got := w.b.versionsIn(t, w.key, "updates/stable", channelKind); got != w.version {
-		t.Errorf("stable lists %s, want %s", got, w.version)
+	must(t, w.release("promote", w.version))
+	w.holds(t, map[string]string{"updates/stable": w.version, "updates/testing": w.version})
+	if index, _ := os.ReadFile(w.object("updates/stable/SHA256SUMS")); !strings.Contains(string(index), "CONSTRUCT-CHANNEL-stable\n") {
+		t.Errorf("stable's index does not name it:\n%s", index)
 	}
-	if _, ch, _ := parseIndex(w.b.get(t, "updates/stable/SHA256SUMS"), channelKind); ch.Channel != "stable" {
-		t.Errorf("stable's index names %q", ch.Channel)
-	}
-	want := []string{"tag refs/tags/stable/v" + w.version, "tag refs/tags/stable/v" + w.version, "put updates/stable/SHA256SUMS", "put updates/stable/SHA256SUMS.gpg"}
-	if got := w.writes(t); !slices.Equal(got, want) {
-		t.Errorf("wrote %q, want %q", got, want)
-	}
-	if rec, _ := os.ReadFile(filepath.Join(w.gh, "refs", "tags", "stable", "v"+w.version)); strings.TrimSpace(string(rec)) != commit {
-		t.Errorf("the promotion is recorded at %q, want the release's commit", rec)
+	if got, want := w.tagged(t, "stable/v"+w.version), w.tagged(t, "v"+w.version); got != want {
+		t.Errorf("the promotion is recorded at %q, want the release's commit %s", got, want)
 	}
 }
 
-// A withdrawal is recorded on GitHub, as the tag withdrawn/v<version> on the release's commit,
-// before any index changes: channel-index signs no index that lists a version recorded so. A
-// record there already - a withdrawal tried before - is taken; with none there and none made, no
-// index changes. The channel's index goes up before dl's, which then takes the stick away; with
-// channel dl, the stick alone. A version the channel's index never listed - a publish that failed
-// after its reservation - is out of it already, and its stick goes all the same.
+// A withdrawal is recorded on the release's commit and takes the release out of every channel, and
+// its stick from dl, before a channel's index is short of what it may list; the last release of a
+// channel leaves an index that lists nothing. A withdrawal not recorded, or of no release, changes
+// nothing.
 func TestAReleaseIsWithdrawn(t *testing.T) {
-	const commit = "0123456789abcdef0123456789abcdef01234567"
-	for name, c := range map[string]struct {
-		channel     string
-		made, there bool
-		want        []string
-		unlisted    bool
-	}{
-		"never in testing's index": {"testing", true, false, []string{"tag refs/tags/withdrawn/v20261004.1",
-			"put dl/SHA256SUMS", "put dl/SHA256SUMS.gpg", "delete dl/" + stickName("20261004.1")}, true},
-		"recorded": {"testing", true, false, []string{"tag refs/tags/withdrawn/v20261004.1",
-			"put updates/testing/SHA256SUMS", "put updates/testing/SHA256SUMS.gpg",
-			"put dl/SHA256SUMS", "put dl/SHA256SUMS.gpg", "delete dl/" + stickName("20261004.1")}, false},
-		"recorded before": {"testing", false, true, []string{"tag refs/tags/withdrawn/v20261004.1", "put updates/testing/SHA256SUMS", "put updates/testing/SHA256SUMS.gpg",
-			"put dl/SHA256SUMS", "put dl/SHA256SUMS.gpg", "delete dl/" + stickName("20261004.1")}, false},
-		"not recorded": {"testing", false, false, []string{"tag refs/tags/withdrawn/v20261004.1"}, false},
-		"the stick alone": {"dl", true, false, []string{"tag refs/tags/withdrawn/v20261004.1",
-			"put dl/SHA256SUMS", "put dl/SHA256SUMS.gpg", "delete dl/" + stickName("20261004.1")}, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			w := newReleaseWorld(t)
-			testing := releaseSums(w.version) + releaseSums("20261003.1") + dated("testing")
-			if c.unlisted {
-				testing = releaseSums("20261003.1") + dated("testing")
-			}
-			w.index(t, "updates/testing", testing)
-			w.index(t, "dl", stickSums(w.version, "20261003.1"))
-			w.b.put(t, "dl/"+stickName(w.version), []byte("the stick"))
-			writeFile(t, filepath.Join(w.gh, "refs", "tags", "v"+w.version), []byte(commit+"\n"))
-			if c.there {
-				writeFile(t, filepath.Join(w.gh, "refs", "tags", "withdrawn", "v"+w.version), []byte(commit+"\n"))
-			}
-			if !c.made {
-				t.Setenv("FAKE_GH_REFUSE", "1")
-			}
-			err := w.release(t, "withdraw", "-channel", c.channel)
-			if recorded := c.made || c.there; (err == nil) != recorded {
-				t.Fatalf("withdraw: %v, want it to pass %v", err, recorded)
-			}
-			if got := w.writes(t); !slices.Equal(got, c.want) {
-				t.Errorf("wrote\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(c.want, "\n"))
-			}
-			if c.made {
-				if rec, _ := os.ReadFile(filepath.Join(w.gh, "refs", "tags", "withdrawn", "v"+w.version)); strings.TrimSpace(string(rec)) != commit {
-					t.Errorf("the withdrawal is recorded at %q, want the release's commit", rec)
-				}
-			}
-			wantTesting := w.version + " 20261003.1"
-			if c.channel == "testing" && err == nil || c.unlisted {
-				wantTesting = "20261003.1"
-			}
-			if got := w.b.versionsIn(t, w.key, "updates/testing", channelKind); got != wantTesting {
-				t.Errorf("testing lists %s, want %s", got, wantTesting)
-			}
-		})
+	w := newReleaseWorld(t)
+	for _, v := range []string{"20261001.1", "20261002.1", "20261003.1"} {
+		w.past(t, v, "testing")
+	}
+	w.past(t, w.version, "testing", "stable")
+	must(t, os.Remove(w.object("dl/"+stickName("20261001.1")))) // gone when the fourth was published
+	t.Setenv("FAKE_FAIL", "gh api *ref=refs/tags/withdrawn/*")
+	if err := w.release("withdraw", w.version); !refusedFor(err, "is not recorded") {
+		t.Errorf("withdrawn with no record: %v", err)
+	}
+	t.Setenv("FAKE_FAIL", "")
+	if err := w.release("withdraw", "20261009.1"); !refusedFor(err, "the release v20261009.1") {
+		t.Errorf("withdrew no release: %v", err)
+	}
+	w.holds(t, map[string]string{"updates/testing": "none", "updates/stable": "none", sticks: "none"})
+	must(t, w.release("withdraw", w.version))
+	w.holds(t, map[string]string{"updates/testing": "20261003.1 20261002.1 20261001.1", "updates/stable": "", sticks: "20261003.1 20261002.1 20261001.1"})
+	if got, want := w.tagged(t, "withdrawn/v"+w.version), w.tagged(t, "v"+w.version); got != want {
+		t.Errorf("the withdrawal is recorded at %q, want the release's commit %s", got, want)
+	}
+	for v, want := range map[string]bool{w.version: false, "20261003.1": true, "20261002.1": true} {
+		if _, err := os.Stat(w.object("dl/" + stickName(v))); (err == nil) != want {
+			t.Errorf("the stick of %s is there: %v, want %v", v, err == nil, want)
+		}
 	}
 }
 
-// image release asks for the version, the bucket and the key, and a withdrawal for its channel,
-// and runs only its three changes; a promotion, from a channel, one that has an index.
+// Of two changes at once neither is lost: one recorded while this one puts its indexes up, by a
+// change whose own go up first, is in them by the end. And what whoever may write the bucket put in
+// an index's place is written over, never read: here an index another key signed.
+func TestAChangeMadeMeanwhileIsKept(t *testing.T) {
+	w := newReleaseWorld(t)
+	w.past(t, "20261002.1", "testing")
+	w.past(t, "20261003.1", "testing")
+	forged := w.object("updates/testing/SHA256SUMS")
+	writeFile(t, forged, []byte(releaseSums("20261009.1")))
+	newTestRelease(t).sign(t, forged)
+	writeFile(t, filepath.Join(w.s3, "meanwhile"), []byte("git -C '"+w.co+"' push -q origin HEAD:refs/tags/withdrawn/v20261003.1\n"))
+	must(t, w.release("index", ""))
+	w.holds(t, map[string]string{"updates/testing": "20261002.1", sticks: "20261002.1"})
+}
+
+// image release asks for the bucket, the key and, but for index, the version, and runs only its
+// four changes.
 func TestReleaseNeedsItsVersionBucketKeyAndChange(t *testing.T) {
 	newReleaseWorld(t)
 	for _, c := range []struct {
 		args []string
 		why  string
 	}{
-		{nil, "publish|promote|withdraw|resign"},
-		{[]string{"resign", "-version", "20261004.1", "-bucket", "dist", "-key", "k"}, "resign takes no -version"},
-		{[]string{"resign", "-key", "k"}, "-version, -bucket and -key are required"},
+		{nil, "publish|promote|withdraw|index"},
+		{[]string{"index", "-version", "20261004.1", "-bucket", "dist", "-key", "k"}, "index takes no -version"},
+		{[]string{"index", "-key", "k"}, "-version, -bucket and -key are required"},
 		{[]string{"publish", "-bucket", "dist", "-key", "k"}, "-version, -bucket and -key are required"},
-		{[]string{"publish", "-version", "20261004.1", "-key", "k"}, "-version, -bucket and -key are required"},
 		{[]string{"publish", "-version", "20261004.1", "-bucket", "dist"}, "-version, -bucket and -key are required"},
-		{[]string{"withdraw", "-version", "20261004.1", "-bucket", "dist", "-key", "k"}, "-channel is required"},
-		{[]string{"index", "-version", "20261004.1", "-bucket", "dist", "-key", "k"}, "neither publish, promote, withdraw nor resign"},
-		{[]string{"promote", "-from", "../dl", "-version", "20261004.1", "-bucket", "dist", "-key", "k"}, `-from "../dl" is none of testing, stable`},
+		{[]string{"resign", "-version", "20261004.1", "-bucket", "dist", "-key", "k"}, "neither publish, promote, withdraw nor index"},
+		{[]string{"withdraw", "-channel", "testing"}, "not defined"},
 	} {
 		if err := releaseCmd(c.args); !refusedFor(err, c.why) {
 			t.Errorf("release %q: %v, want it refused for %q", c.args, err, c.why)
 		}
-	}
-	if w := newReleaseWorld(t); !refusedFor(w.release(t, "promote", "-from", "stable", "-to", "testing"), "updates/stable: no SHA256SUMS") {
-		t.Error("promoted from a channel with no index")
-	}
-}
-
-// A publish that fails after its version's tag, before testing's index lists it, leaves the version
-// reserved and not given to testing: the next release is published over testing's index as it was,
-// and is the one recorded given (testing/v<version>).
-func TestAReleaseFailedLeavesTheNextOnePublishable(t *testing.T) {
-	w := newReleaseWorld(t)
-	w.earlier(t)
-	w.index(t, "updates/testing", releaseSums("20261003.1")+dated("testing"))
-	t.Setenv("FAKE_GH_TOKEN", builderToken)
-	t.Setenv("FAKE_GH_CHECKOUT", w.co)
-	w.stage(t)
-	t.Setenv("FAKE_FAIL", "s3 cp * s3://dist/dl/*")
-	if err := w.release(t, "publish"); err == nil {
-		t.Fatal("published with its stick refused")
-	}
-	t.Setenv("FAKE_FAIL", "")
-	w.version = "20261004.2"
-	w.stage(t)
-	if err := w.release(t, "publish"); err != nil {
-		t.Fatalf("the release after one that failed: %v", err)
-	}
-	if got := w.b.versionsIn(t, w.key, "updates/testing", channelKind); got != "20261004.2 20261003.1" {
-		t.Errorf("testing lists %s", got)
-	}
-	tags := gitIn(t, w.co, "ls-remote", "--tags", "origin")
-	for tag, want := range map[string]bool{"refs/tags/v20261004.1": true, "refs/tags/testing/v20261004.1": false, "refs/tags/testing/v20261004.2": true} {
-		if got := strings.Contains(tags, tag+"\n") || strings.HasSuffix(tags, tag); got != want {
-			t.Errorf("%s recorded: %v, want %v\n%s", tag, got, want, tags)
-		}
-	}
-}
-
-// Every channel's index the bucket holds is signed again as it is; a channel with none - stable,
-// before its first promotion - is left without one, and nothing else changes.
-func TestEveryChannelsIndexIsSignedAgain(t *testing.T) {
-	w := newReleaseWorld(t)
-	w.index(t, "updates/testing", releaseSums("20261003.1")+update.MarkersAt("testing", time.Now().Add(-2*update.IndexLife)).Lines())
-	if err := releaseCmd([]string{"resign", "-bucket", "dist", "-key", w.key.key}); err != nil {
-		t.Fatal(err)
-	}
-	if got := w.b.versionsIn(t, w.key, "updates/testing", channelKind); got != "20261003.1" {
-		t.Errorf("testing lists %s", got)
-	}
-	if _, m, err := parseIndex(w.b.get(t, "updates/testing/SHA256SUMS"), channelKind); err != nil || !m.BestBefore.After(time.Now()) {
-		t.Errorf("testing's index is current until %s (%v)", m.BestBefore, err)
-	}
-	want := []string{"put updates/testing/SHA256SUMS", "put updates/testing/SHA256SUMS.gpg"}
-	if got := w.writes(t); !slices.Equal(got, want) {
-		t.Errorf("wrote %q, want %q", got, want)
-	}
-	// One refused is the command's failure, after every other is signed again.
-	w.index(t, "updates/stable", releaseSums("20261003.1"))
-	if err := releaseCmd([]string{"resign", "-bucket", "dist", "-key", w.key.key}); !refusedFor(err, "stable's index") {
-		t.Errorf("stable's undated index signed again: %v", err)
-	}
-}
-
-// A withdrawal whose channel's index cannot go up fails, and dl's index and the stick stay: the
-// release is offered to none only once the machines' channel no longer lists it.
-func TestAWithdrawalStopsAtTheChannelsIndex(t *testing.T) {
-	w := newReleaseWorld(t)
-	w.index(t, "updates/testing", releaseSums(w.version)+releaseSums("20261003.1")+dated("testing"))
-	w.index(t, "dl", stickSums(w.version, "20261003.1"))
-	w.b.put(t, "dl/"+stickName(w.version), []byte("the stick"))
-	writeFile(t, filepath.Join(w.gh, "refs", "tags", "v"+w.version), []byte("0123456789abcdef0123456789abcdef01234567\n"))
-	t.Setenv("FAKE_FAIL", "s3api put-object *--key updates/testing/SHA256SUMS *")
-	if err := w.release(t, "withdraw", "-channel", "testing"); err == nil {
-		t.Error("withdrawn with testing's index refused")
-	}
-	want := []string{"tag refs/tags/withdrawn/v" + w.version, "put updates/testing/SHA256SUMS"}
-	if got := w.writes(t); !slices.Equal(got, want) {
-		t.Errorf("wrote %q, want %q", got, want)
 	}
 }

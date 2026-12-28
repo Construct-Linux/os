@@ -1047,7 +1047,7 @@ func TestEveryKMSStepSignsWithTheKeyItsRoleNames(t *testing.T) {
 				{"usb", "KMS=true"},
 				{"release:publish", "VERSION=20261004.1", "CONSTRUCT_DIST_BUCKET=dist"},
 				{"release:promote", "VERSION=20261004.1", "CONSTRUCT_DIST_BUCKET=dist"},
-				{"release:withdraw", "VERSION=20261004.1", "CHANNEL=testing", "CONSTRUCT_DIST_BUCKET=dist"},
+				{"release:withdraw", "VERSION=20261004.1", "CONSTRUCT_DIST_BUCKET=dist"},
 			} {
 				out := strings.Join(taskSteps(t, env, args...), "\n")
 				for _, step := range steps.FindAllStringSubmatch(out, -1) {
