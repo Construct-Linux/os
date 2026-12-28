@@ -1,0 +1,46 @@
+# The recipes a pull request changes, built: what lets an update of one merge without a person
+# (.github/renovate.json). They build against packages/ as the release builder's cache holds it,
+# read with a role that reads nothing else (infra recipes.tf) and that GitHub gives no fork's pull
+# request: one of those is skipped here, and a person builds it.
+name: recipes
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: recipes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  recipes:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      # The whole history: what changed is what differs from the merge-base with origin/main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # The release builder's Task, build/host.env's, held to its digest.
+      - name: Install Task
+        run: sudo build/host-tools.sh task
+
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.AWS_RECIPES_ROLE }}
+          aws-region: us-west-2
+
+      - name: Build the recipes that changed
+        env:
+          CONSTRUCT_PACKAGES_BUCKET: ${{ vars.CONSTRUCT_PACKAGES_BUCKET }}
+        run: task packages:changed

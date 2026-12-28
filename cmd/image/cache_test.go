@@ -180,6 +180,12 @@ func TestCachePullLaysBackWhatPushStored(t *testing.T) {
 	for _, d := range []string{"_output/kernel", "_output/modules", "_output/firmware"} {
 		must(t, os.RemoveAll(d))
 	}
+	must(t, cacheCmd([]string{"packages"}))
+	for p := range built {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("cache packages fetched %s", p)
+		}
+	}
 	must(t, cacheCmd([]string{"pull"}))
 	for p, want := range built {
 		if b, err := os.ReadFile(p); err != nil || string(b) != want {
@@ -196,7 +202,7 @@ func TestCachePullLaysBackWhatPushStored(t *testing.T) {
 func TestCacheFailsWithTheSyncOfPackages(t *testing.T) {
 	env, err := os.ReadFile("../../build/versions.env")
 	must(t, err)
-	for _, cmd := range []string{"pull", "push"} {
+	for _, cmd := range []string{"pull", "packages", "push"} {
 		clone, calls := cacheCheckout(t, env, nil)
 		cacheBucket(t, calls, true)
 		t.Chdir(clone)

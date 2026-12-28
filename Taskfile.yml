@@ -665,6 +665,17 @@ tasks:
           done < .cache/waves.txt
         done
 
+  packages:changed:
+    desc: "Build the recipes this commit changes since origin/main, against packages/ as the builder's cache holds it: what a pull request's recipes check runs. CONSTRUCT_PACKAGES_BUCKET and AWS credentials that may read packages/ in it."
+    requires: {vars: [CONSTRUCT_PACKAGES_BUCKET]}
+    status: [git diff --quiet origin/main...HEAD -- recipes build/x86-64-v3.env build/versions.env]
+    cmds:
+      - go run ./cmd/image cache packages
+      # The cache's index is signed with the builder's key, which stays the builder's: this copy's
+      # is signed again with a key of its own.
+      - task: packages:index
+      - task: packages
+
   release:kernel:
     internal: true
     status: [test -f _output/kernel/bzImage]

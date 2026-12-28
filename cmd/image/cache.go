@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -114,15 +115,15 @@ func pinLines(env string, pins []string) ([]string, error) {
 	return out, nil
 }
 
-// cacheCmd is image cache pull, which fetches packages/ and every cached output there is, or
-// image cache push, which stores packages/ and the outputs the cache lacks, in the bucket
+// cacheCmd is image cache pull, which fetches packages/ and every cached output there is, image
+// cache packages, which fetches packages/ alone, or image cache push, which stores packages/ and the outputs the cache lacks, in the bucket
 // CONSTRUCT_PACKAGES_BUCKET names.
 func cacheCmd(args []string) error {
 	bucket := os.Getenv("CONSTRUCT_PACKAGES_BUCKET")
-	if len(args) != 1 || (args[0] != "pull" && args[0] != "push") || bucket == "" {
-		return errors.New("cache pull|push, with CONSTRUCT_PACKAGES_BUCKET set")
+	if len(args) != 1 || !slices.Contains([]string{"pull", "push", "packages"}, args[0]) || bucket == "" {
+		return errors.New("cache pull|push|packages, with CONSTRUCT_PACKAGES_BUCKET set")
 	}
-	pull := args[0] == "pull"
+	pull := args[0] != "push"
 	s3 := "s3://" + bucket
 	pkgKey, err := cacheKey(packagesCache)
 	if err != nil {
@@ -133,7 +134,7 @@ func cacheCmd(args []string) error {
 	packages := fmt.Sprintf("%s/packages/%s/", s3, pkgKey)
 	fmt.Printf("cache: packages %s\n", pkgKey)
 	if pull {
-		if err := run("aws", "s3", "sync", "--only-show-errors", "--delete", packages, "packages/"); err != nil {
+		if err := run("aws", "s3", "sync", "--only-show-errors", "--delete", packages, "packages/"); err != nil || args[0] == "packages" {
 			return err
 		}
 	} else {
