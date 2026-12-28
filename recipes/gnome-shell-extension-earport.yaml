@@ -29,10 +29,10 @@ environment:
       - pkgconf
 
 pipeline:
-  # v0.8.1 and upstream main to 06ef75b (a test's timing) plus, on the fork's gnome-51 branch: a
-  # stem press changes the track of the player that started last, one from before the service
-  # included (upstream #28), and a microphone muted with the stem stays muted while a call closes
-  # and reopens it (part of upstream #25). The fallbacks for shells before 51 are gone.
+  # v0.8.1 and upstream main to d77e0d3 (the high quality microphone stays while the AirPods drop
+  # for a moment, and the two fixes this fork carried, #28 and part of #25, are upstream's now). The
+  # fork's gnome-51 branch only drops the fallbacks for shells before 51 and what the package is
+  # not built from.
   - uses: git-checkout
     with:
       repository: https://github.com/Construct-Linux/earport
