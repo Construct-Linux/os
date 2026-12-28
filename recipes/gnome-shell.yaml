@@ -1,7 +1,7 @@
 package:
   name: gnome-shell
   version: "51.2"
-  epoch: 0
+  epoch: 1
   description: GNOME Shell, the core user interface of the GNOME desktop
   copyright:
     - license: GPL-2.0-or-later
@@ -106,11 +106,13 @@ pipeline:
   # also while its D-Bus proxy still initializes, whose callback then reads the disposed proxy:
   # 8 "already disposed" in the shell's log for each (task test:usb, "shell log"). The init is
   # cancelled with the source and the proxy disposed once it has returned.
+  # And 51.2 asks a prompt being destroyed where it aligns, one more of those lines at an unlock.
   - uses: patch
     with:
       patches: |
         gnome-shell/workspace-cancel-pending-adds-on-destroy.patch
         gnome-shell/authprompt-cancel-on-finish.patch
+        gnome-shell/authprompt-destroyed-has-no-offset.patch
         gnome-shell/search-order-equal-apps-by-id.patch
         gnome-shell/app-usage-honor-remember-app-usage.patch
         gnome-shell/calendar-dispose-proxy-after-init.patch
