@@ -185,8 +185,8 @@ falling back from a release that does not come up.
   action behind its upstream, and `image sums` writes what the version brings with it (digests, a
   tag's commit, the series, the epoch). A recipe whose URL does not say where upstream tags says so
   in a `# renovate:` comment on its first line. A person merges, after `task build -- <name>`: CI
-  builds no recipe, and one that does not build stops the next release. Renovate's token is no
-  administrator's, so main's ruleset holds it.
+  builds no recipe, and one that does not build stops the next release. Renovate is a GitHub App of
+  its own, not on the bypass list of main's ruleset, so the ruleset holds it.
 - **A fork follows its upstream by pull request too**, in the fork, from upstream's branch
   (`task fork:propose`, the same workflow); `task fork:check` says whether the merged tree holds.
   A conflict, what of the fork's own fixes to keep and the recipe's comment are a person's or the
