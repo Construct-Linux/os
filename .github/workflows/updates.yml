@@ -39,10 +39,19 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.FORKS_TOKEN }}
         run: task fork:propose
 
-      # RENOVATE_TOKEN writes this repository's branches, pull requests, issues and workflows, and
-      # is no administrator's: main's ruleset must hold it. After a fork that failed too.
-      - name: Renovate
+      # Renovate's own GitHub App, for an hour: it writes this repository's branches, pull requests,
+      # issues and workflows, and main's ruleset must hold it, so it is not on the ruleset's bypass
+      # list and no person's token stands in for it. After a fork that failed too.
+      - name: Take Renovate's token
+        id: renovate
         if: ${{ !cancelled() }}
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.RENOVATE_APP_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_KEY }}
+
+      - name: Renovate
+        if: ${{ !cancelled() && steps.renovate.outcome == 'success' }}
         env:
-          RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+          RENOVATE_TOKEN: ${{ steps.renovate.outputs.token }}
         run: task renovate
