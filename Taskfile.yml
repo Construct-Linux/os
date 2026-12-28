@@ -649,13 +649,21 @@ tasks:
       JOBS: '{{.JOBS | default 4}}'
     cmds:
       - mkdir -p .cache
-      - rm -f .cache/failed
-      - go run ./cmd/image packages missing > .cache/waves.txt
-      - >-
-        while read -r wave; do
-        echo "packages: $wave";
-        printf '%s\n' $wave | xargs -P {{.JOBS}} -I{} task build -- {} || exit 1;
-        done < .cache/waves.txt
+      # A wave knows what a recipe names, not what a Wolfi package it names needs of ours
+      # (nautilus: Wolfi's tinysparql, our libsoup3), so a recipe can come a wave too early. A wave
+      # that fails has built its other recipes: what is still missing is built again until a pass
+      # builds none of it.
+      - |
+        rm -f .cache/waves.last
+        while go run ./cmd/image packages missing > .cache/waves.txt || exit 1; [ -s .cache/waves.txt ]; do
+          if cmp -s .cache/waves.txt .cache/waves.last; then echo "packages: these do not build:" $(sort -u .cache/failed); exit 1; fi
+          cp .cache/waves.txt .cache/waves.last
+          rm -f .cache/failed
+          while read -r wave; do
+            echo "packages: $wave"
+            printf '%s\n' $wave | xargs -P {{.JOBS}} -I{} task build -- {} || break
+          done < .cache/waves.txt
+        done
 
   release:kernel:
     internal: true
