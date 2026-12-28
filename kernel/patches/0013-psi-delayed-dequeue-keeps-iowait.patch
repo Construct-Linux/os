@@ -1,0 +1,28 @@
+construct: not upstream yet, to be sent to linux-kernel (sched). c2ae8b0df2d1 ("sched/core: Fix
+psi_dequeue() for Proxy Execution") made a sleeping dequeue of a task that is not on a CPU clear
+its PSI state. A task whose dequeue was delayed is one: it left the CPU, psi_task_switch() counted
+its sleep, and it stays queued until something finishes the dequeue. When that is a change of
+class (scx_lavd taking every task over at boot), the task lost its TSK_IOWAIT while it still waited
+for its read, and its wakeup logged "psi: inconsistent task state! ... psi_flags=0 clear=1 set=4":
+an error in the journal of some boots, which stopped a release (#211), and IO pressure that left
+the wait out. The end of a delayed dequeue now changes nothing for PSI, as before that commit.
+
+Subject: [PATCH] sched/psi: Keep the sleep state of a task whose delayed dequeue ends
+
+--- a/kernel/sched/stats.h
++++ b/kernel/sched/stats.h
+@@ -169,6 +169,14 @@
+ 		return;
+ 
+ 	/*
++	 * The dequeue of a task whose dequeue was delayed: psi_task_switch()
++	 * accounted its sleep when it left the CPU, and its wakeup expects
++	 * TSK_IOWAIT still set.
++	 */
++	if (flags & DEQUEUE_DELAYED)
++		return;
++
++	/*
+ 	 * A voluntary sleep is a dequeue followed by a task switch. To
+ 	 * avoid walking all ancestors twice, psi_task_switch() handles
+ 	 * TSK_RUNNING and TSK_IOWAIT for us when it moves TSK_ONCPU.
