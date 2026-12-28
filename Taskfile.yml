@@ -454,21 +454,10 @@ tasks:
       - go run ./cmd/image lifecycle -keys {{.TEST_KEYS}}
 
   # The forks the recipes build from (the theme, the icons, the cursor, the extensions) follow
-  # their upstream through cmd/fork: sync merges, check verifies the tree, pin moves the recipe.
-  # The checkouts sit beside this repository, one per Construct-Linux repository, with upstream
-  # as their upstream remote (fork:clone makes them). What needs judgement - a conflict, the
-  # recipe's comment, what to keep of the fork's own fixes - is the fork-merge skill's
-  # (.claude/skills/fork-merge).
-
-  fork:clone:
-    desc: "Clone a fork beside this repository on its recipe's branch, with upstream as its upstream remote - the repository GitHub says it was forked from: task fork:clone -- gnome-shell-extension-vitals, or every fork without a recipe. A checkout already there is kept and its upstream set. GITHUB_TOKEN, when set, is GitHub's API's."
-    cmds:
-      - go run ./cmd/fork clone {{.CLI_ARGS}}
-
-  fork:sync:
-    desc: "Fetch a fork's upstream and merge its default branch into the fork's branch: task fork:sync -- gnome-shell-extension-vitals. Committed when clean; left in progress with _output/fork/<fork>/report.md, and failing, when not. -- <recipe> -ours records upstream's head keeping the fork's tree."
-    cmds:
-      - go run ./cmd/fork sync {{.CLI_ARGS}}
+  # their upstream by a pull request in the fork (fork:propose); check verifies a merged tree, in a
+  # checkout beside this repository, one per Construct-Linux repository. What needs judgement - a
+  # conflict, the recipe's comment, what to keep of the fork's own fixes - is the fork-merge
+  # skill's (.claude/skills/fork-merge).
 
   fork:check:
     desc: "A fork's tree holds: no conflict left, every .js and .ts parses, the schemas compile, JSON and XML parse, metadata declares GNOME Shell 51 alone, the recipe's patches apply, its copies of brand's files are the image's brand commit's: task fork:check -- gnome-shell-extension-vitals"
@@ -480,32 +469,10 @@ tasks:
     cmds:
       - go run ./cmd/fork brand {{.CLI_ARGS}}
 
-  fork:pin:
-    desc: "Move a recipe to its fork's head, which must carry upstream's: upstream's version when newer, a new epoch otherwise: task fork:pin -- gnome-shell-extension-vitals. The comment above git-checkout is then a person's to update."
-    cmds:
-      - go run ./cmd/fork pin {{.CLI_ARGS}}
-
-  fork:update:
-    desc: "sync, check and pin one fork in a row: task fork:update -- gnome-shell-extension-vitals, with -ours for the sync. Stops at a conflict, leaving the report for task fork:resolve."
-    cmds:
-      - go run ./cmd/fork update {{.CLI_ARGS}}
-
-  fork:merge:
-    desc: "Sync every fork cloned beside this repository and check each clean merge, as the forks workflow does weekly: what each came to in _output/fork/merge.json, and summary.md with each fork's report. A conflict is left in progress for task fork:resolve."
-    cmds:
-      - go run ./cmd/fork merge {{.CLI_ARGS}}
-
   fork:propose:
-    desc: "Push each merge task fork:merge made cleanly to its fork's upstream-merge branch, and open a pull request here of its recipe's pin, on fork/<fork> from origin's main: the forks workflow's last step, with FORKS_TOKEN. git and gh push and open as whoever they are logged in as."
+    desc: "Open a pull request, from upstream's branch, in each fork a recipe builds from that is behind its upstream, unless one is open. GITHUB_TOKEN's owner opens them: the updates workflow, weekly."
     cmds:
       - go run ./cmd/fork propose {{.CLI_ARGS}}
-
-  fork:resolve:
-    desc: "Hand a fork's merge report to Claude Code with the fork-merge skill, to resolve the conflicts and write the recipe's comment: task fork:resolve -- gnome-shell-extension-vitals. Needs claude on PATH; it commits in the fork's checkout and pushes nothing."
-    cmds:
-      - >-
-        claude -p "Use the fork-merge skill on the recipe {{.CLI_ARGS}}; its merge report is in _output/fork/.
-        Resolve, check, commit the merge, pin, and update the recipe's comment. Push nothing."
 
   renovate:
     desc: "Renovate over the repository, as .github/renovate.json says: a pull request for each version behind upstream, its digests with it (image sums), and the dashboard issue of them all. RENOVATE_TOKEN and GITHUB_REPOSITORY, as the updates workflow gives them; task renovate -- --platform=local --dry-run=lookup says what this checkout's would be, with GITHUB_COM_TOKEN, and changes nothing."
