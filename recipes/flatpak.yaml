@@ -1,6 +1,6 @@
 package:
   name: flatpak
-  version: 1.18.4
+  version: 1.18.6
   epoch: 0
   description: Application deployment framework for desktop apps
   copyright:
@@ -51,7 +51,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://github.com/flatpak/flatpak/releases/download/${{package.version}}/flatpak-${{package.version}}.tar.xz
-      expected-sha256: b899a7a00c48d2c626cb8ec33fe556720b376c25805d7222430c0fdca4c6ac8d
+      expected-sha256: a822afacfc3a36196dbf7fa567f8d366114779564146903fceef0805b5147a14
 
   # bwrap and xdg-dbus-proxy come from packages, not the bundled subprojects.
   # malcontent (parental controls) and SELinux have no user on this image.

@@ -2,7 +2,7 @@
 # Wolfi has neither; both are what VA-API needs on Intel's Iris Xe (recipes/intel-media-driver).
 package:
   name: gmmlib
-  version: 22.10.2
+  version: 22.11.0
   epoch: 0
   description: Intel Graphics Memory Management Library
   copyright:
@@ -20,7 +20,7 @@ pipeline:
     with:
       repository: https://github.com/intel/gmmlib
       tag: intel-gmmlib-${{package.version}}
-      expected-commit: 733c91a19baa65c40f4b1cf95a3991cc8c84d866
+      expected-commit: 8f4b151ac3b212958d780e609d42c750605aa372
 
   - uses: cmake/configure
     with:
