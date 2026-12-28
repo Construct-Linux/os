@@ -1,7 +1,7 @@
 package:
   name: trayscale
-  version: "0.21.0"
-  epoch: 7
+  version: "0.22.0"
+  epoch: 0
   description: GTK 4 and libadwaita client for the Tailscale daemon, with a tray icon
   copyright:
     - license: MIT
@@ -21,28 +21,17 @@ environment:
       - go
 
 pipeline:
-  # v0.21.0 and upstream master to 9519976 (the window skips GTK calls that would set what it
-  # already shows, and restacks only the sidebar pages that moved, #373) plus, on the fork's gnome-51
-  # branch: macOS install paths dropped, the README's note that the tray icon needs the
-  # AppIndicator extension, the pages' calls to tailscaled moved off the main thread with a
-  # timeout, so a slow or stuck daemon no longer freezes the window (upstream #262, #239),
-  # tailscale.com 1.106.3 over upstream's 1.106.0 for Taildrop's hardened receive directory, and a
-  # Start at Login switch in the preferences that asks the desktop portal
-  # (Background.RequestBackground), since the image starts Trayscale at login for nobody: that is
-  # the person's choice.
+  # v0.22.0 (upstream master to 5a2791f) plus, on the fork's gnome-51 branch: macOS install paths
+  # dropped, the README's note that the tray icon needs the AppIndicator extension, the pages' calls
+  # to tailscaled moved off the main thread with a timeout, so a slow or stuck daemon no longer
+  # freezes the window (upstream #262, #239), and a Start at Login switch in the preferences that
+  # asks the desktop portal (Background.RequestBackground), since the image starts Trayscale at
+  # login for nobody: that is the person's choice.
   - uses: git-checkout
     with:
       repository: https://github.com/Construct-Linux/trayscale
       branch: gnome-51
       expected-commit: 8ccbc58d15c43591380418bfff90c39f678111dd
-
-  # Upstream pins golang.org/x/net 0.63.0, whose IDNA conversion GO-2026-7051 (High) names: a long
-  # invalid hostname costs unbounded CPU. Drop when the fork's go.mod has x/net 0.64.0 or newer.
-  # go-version keeps go.mod's own: gobump would write 1.27.0 below what tailscale.com requires.
-  - uses: go/bump
-    with:
-      deps: golang.org/x/net@v0.64.0
-      go-version: "1.27.4"
 
   # What dist.sh build and install do, which needs bash. The fork carries no tags, so the version
   # is given; -buildvcs=false keeps the checkout's state out of the binary. The translations are
