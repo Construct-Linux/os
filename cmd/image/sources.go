@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -34,16 +35,16 @@ func (c checkoutRef) String() string {
 	return fmt.Sprintf("%s: %s %s", c.Recipe, c.Repository, ref)
 }
 
-// checkRef is what is wrong with c on its remote, or "": ls-remote's lines are "<sha>\t<ref>", and
-// an annotated tag's commit is its peeled ^{} line.
-func checkRef(ctx context.Context, c checkoutRef) string {
+// remoteCommit is the commit c's branch or tag is at on its remote, "" for a ref it lacks:
+// ls-remote's lines are "<sha>\t<ref>", and an annotated tag's commit is its peeled ^{} line.
+func remoteCommit(ctx context.Context, c melange.Checkout) (string, error) {
 	ref := "refs/heads/" + c.Branch
 	if c.Tag != "" {
 		ref = "refs/tags/" + c.Tag
 	}
 	out, err := lsRemote(ctx, c.Repository, ref, ref+"^{}")
 	if err != nil {
-		return "git ls-remote: " + err.Error()
+		return "", fmt.Errorf("git ls-remote: %w", err)
 	}
 	got := map[string]string{}
 	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
@@ -51,16 +52,21 @@ func checkRef(ctx context.Context, c checkoutRef) string {
 			got[name] = sha
 		}
 	}
-	sha, ok := got[ref+"^{}"]
-	if !ok {
-		sha, ok = got[ref]
+	return cmp.Or(got[ref+"^{}"], got[ref]), nil
+}
+
+// checkRef is what is wrong with c on its remote, or "".
+func checkRef(ctx context.Context, c checkoutRef) string {
+	sha, err := remoteCommit(ctx, c.Checkout)
+	if err != nil {
+		return err.Error()
 	}
 	// Ifs, not a switch's cases: Go's coverage counts no case expression, and a mutant in one is
 	// judged by the whole package's tests instead of the few that run it.
-	if !ok && c.Tag != "" {
+	if sha == "" && c.Tag != "" {
 		return "no such tag on the remote"
 	}
-	if !ok {
+	if sha == "" {
 		return "no such branch on the remote (merged and deleted? the recipe should name the branch it was merged into)"
 	}
 	if c.Tag != "" && c.Commit != "" && sha != c.Commit {

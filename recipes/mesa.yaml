@@ -1,3 +1,4 @@
+# renovate: datasource=gitlab-tags packageName=mesa/mesa
 package:
   name: mesa
   version: "26.3.3"

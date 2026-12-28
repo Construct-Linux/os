@@ -10,8 +10,8 @@ import (
 )
 
 // CI runs the Task the release builder runs, build/host.env's: a workflow with a Task of its own
-// checks the Taskfile with another version than releases are built with, and cmd/watch, which
-// watches host.env's pin, never says that one fell behind. Each workflow's steps before its first
+// checks the Taskfile with another version than releases are built with, and Renovate,
+// which moves host.env's pin, leaves that one behind. Each workflow's steps before its first
 // task command run here in a world (newWorld), whose stand-ins record what they are asked to
 // fetch; an action there but checkout's and setup-go's is one this cannot run, and fails it.
 func TestWorkflowsInstallHostTask(t *testing.T) {

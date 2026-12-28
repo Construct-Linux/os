@@ -48,7 +48,9 @@ func TestHarnessFailsThenPasses(t *testing.T) {
 	if !strings.Contains(opened.Title, sudoKey) || !strings.Contains(opened.Title, "test:lifecycle") {
 		t.Errorf("opened %q", opened.Title)
 	}
-	labelled(t, "a check that fails", opened.Labels, "bug")
+	if !slices.Equal(opened.Labels, []string{"bug"}) {
+		t.Errorf("a check that fails is labelled %v, want bug", opened.Labels)
+	}
 
 	if err := fileHarness(t.Context(), gh, []harnessRun{lifecycleRun(log, boot, failing)}, onBuilder("bbbb222"), io.Discard); err != nil {
 		t.Fatal(err)
@@ -115,7 +117,7 @@ func verdictKey(task, check string) string {
 }
 
 // A check whose issue a person closed as not planned (a known flake, a wontfix) stays closed when
-// it fails again, as a watch run's finding does; one closed as fixed that fails again opens anew.
+// it fails again; one closed as fixed that fails again opens anew.
 func TestHarnessAfterClose(t *testing.T) {
 	closed := func(n int, check string, notPlanned bool) Issue {
 		return Issue{Number: n, Body: "failed\n\n" + marker(verdictKey("test:lifecycle", check)) + "\n", NotPlanned: notPlanned}
@@ -282,4 +284,48 @@ func taskCmds(t *testing.T, file, task string) []string {
 		t.Fatalf("%s has no task %s", file, task)
 	}
 	return cmds
+}
+
+// What an issue quotes is cut to size: a log to its last lines, whole ones, and a check's detail to
+// one line of 200 bytes; and the builder is named when one ran the check.
+func TestWhatAnIssueQuotes(t *testing.T) {
+	for _, c := range []struct {
+		log     string
+		n, size int
+		want    string
+	}{
+		{"a\nb\nc\n\n", 2, 99, "b\nc"},
+		{"a\nb", 9, 99, "a\nb"},
+		{"ab\ncd", 9, 5, "ab\ncd"},
+		{"ab\ncd", 9, 4, "cd"},
+		{"ab\ncd", 9, 3, "cd"},
+		{"abcdef", 9, 3, "def"},
+	} {
+		if got := tail(c.log, c.n, c.size); got != c.want {
+			t.Errorf("tail(%q, %d, %d) = %q, want %q", c.log, c.n, c.size, got, c.want)
+		}
+	}
+	whole := strings.Repeat("x", 200)
+	if got := oneLine(whole); got != whole {
+		t.Errorf("200 bytes became %q", got)
+	}
+	if got := oneLine("a\n b" + whole); got != "a b"+whole[:197]+"..." {
+		t.Errorf("a long detail became %q", got)
+	}
+	if got := (checkRun{}).on() + onBuilder("").on(); got != " (builder i-0123)" {
+		t.Errorf("the builder is named %q", got)
+	}
+}
+
+// issues' status says whether it filed what it was asked to.
+func TestRunsStatus(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("GITHUB_REPOSITORY", "")
+	var said strings.Builder
+	if rc := run(t.Context(), []string{"-commit", "abc", "-dry-run"}, io.Discard, &said); rc != 0 || said.String() != "" {
+		t.Errorf("a dry run exits %d: %s", rc, said.String())
+	}
+	if rc := run(t.Context(), nil, io.Discard, &said); rc != 1 || said.String() != "issues: -commit is required\n" {
+		t.Errorf("no commit exits %d: %s", rc, said.String())
+	}
 }

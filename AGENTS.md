@@ -180,10 +180,17 @@ falling back from a release that does not come up.
   libraries the loader would not find in it (`checkELF`), on every disk.
 - A Wolfi package that is stale, broken or built without what the desktop needs is a recipe here,
   with the reason in its comments, not a workaround in the image.
+- **What the repository pins moves by pull request, once a week** (`.github/workflows/updates.yml`):
+  Renovate (`.github/renovate.json`) opens one for each recipe, `build/*.env` pin, Go module and
+  action behind its upstream, and `image sums` writes what the version brings with it (digests, a
+  tag's commit, the series, the epoch). A recipe whose URL does not say where upstream tags says so
+  in a `# renovate:` comment on its first line. A person merges, after `task build -- <name>`: CI
+  builds no recipe, and one that does not build stops the next release. Renovate's token is no
+  administrator's, so main's ruleset holds it.
 - **A fork follows its upstream through `task fork:sync`, `fork:check` and `fork:pin`** (cmd/fork):
   the merge, the tree's checks and the pin's move are a program's; a conflict, what of the fork's
   own fixes to keep and the recipe's comment are a person's or the fork-merge skill's
-  (`.claude/skills/fork-merge`). The weekly `watch` files a fork behind its upstream; the weekly
+  (`.claude/skills/fork-merge`). The weekly
   `forks` workflow merges the clean ones. A fork's branch is pushed by a person: the recipe
   clones it from GitHub.
 - `build/versions.env` pins what every build fetches from outside (the Wolfi base image, melange
@@ -281,6 +288,5 @@ initrd, whose units log to the journal.
   signing of that channel refuses it, which is how it shows. `go test ./cmd/image` holds the
   record's refusals.
 - **Issues are where problems go**, and where open work goes: the issue forms ask for
-  `construct report`, the weekly `watch` workflow files security fixes, and pins and forks behind upstream,
-  `release:check` files each harness check that fails on the builder and closes it once the check
-  passes (`watch harness`), Dependabot opens the Go modules' and the actions' bumps.
+  `construct report`, `release:check` files each harness check that fails on the builder and closes
+  it once the check passes (`cmd/issues`), and Renovate's dashboard lists every update it knows of.

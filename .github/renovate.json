@@ -1,0 +1,417 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "What the repository pins and Wolfi does not bring: the recipes' upstreams, the forks' heads, build/*.env, Go's modules and the workflows' actions. Wolfi's packages are each release's to move (task release:build). One pull request a change, once a week, and one issue, the dashboard, that lists them all; a person merges. A version moves alone here: its digests, series and epoch are image sums' (cmd/image/sums.go). A recipe whose URL does not say where upstream tags says so in a renovate: comment at its top."
+  ],
+  "dependencyDashboard": true,
+  "prHourlyLimit": 0,
+  "prConcurrentLimit": 10,
+  "labels": [
+    "update"
+  ],
+  "commitMessagePrefix": "deps:",
+  "enabledManagers": [
+    "custom.regex",
+    "gomod",
+    "github-actions"
+  ],
+  "customDatasources": {
+    "gnome": {
+      "defaultRegistryUrlTemplate": "https://download.gnome.org/sources/{{packageName}}/cache.json",
+      "transformTemplates": [
+        "{\"releases\": [$[2].*.{\"version\": $}]}"
+      ]
+    },
+    "vscode": {
+      "defaultRegistryUrlTemplate": "https://update.code.visualstudio.com/api/releases/stable",
+      "transformTemplates": [
+        "{\"releases\": [$.{\"version\": $}]}"
+      ]
+    },
+    "kernel": {
+      "defaultRegistryUrlTemplate": "https://www.kernel.org/releases.json",
+      "transformTemplates": [
+        "{\"releases\": [releases[moniker in [\"stable\",\"longterm\"]].{\"version\": version}]}"
+      ]
+    }
+  },
+  "hostRules": [
+    {
+      "description": "It answers 429 past a few a second.",
+      "matchHost": "download.gnome.org",
+      "concurrentRequestLimit": 1,
+      "maxRequestsPerSecond": 1
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^recipes/[^/]+\\.yaml$/"
+      ],
+      "datasourceTemplate": "custom.gnome",
+      "versioningTemplate": "loose",
+      "matchStrings": [
+        "\\n  version: \"?(?<currentValue>[^\"\\s]+)\"?\\s[\\s\\S]*?uri: https://download\\.gnome\\.org/sources/(?<packageName>[^/]+)/"
+      ],
+      "extractVersionTemplate": "^(?<version>\\d+(?:\\.\\d+)*)$"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^recipes/[^/]+\\.yaml$/"
+      ],
+      "datasourceTemplate": "custom.vscode",
+      "versioningTemplate": "loose",
+      "matchStrings": [
+        "\\n  name: (?<depName>code)\\n  version: \"?(?<currentValue>[^\"\\s]+)\"?\\s"
+      ],
+      "packageNameTemplate": "code"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^recipes/[^/]+\\.yaml$/"
+      ],
+      "datasourceTemplate": "github-tags",
+      "versioningTemplate": "loose",
+      "matchStrings": [
+        "\\n  version: \"?(?<currentValue>[^\"\\s]+)\"?\\s[\\s\\S]*?(?:uri|repository): https://github\\.com/(?<packageName>[^/\\s]+/[^/\\s]+?)(?:\\.git)?[/\\s]"
+      ],
+      "extractVersionTemplate": "^(?:.*[^\\d.])?(?<version>\\d+(?:\\.\\d+)+)$"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^recipes/[^/]+\\.yaml$/"
+      ],
+      "datasourceTemplate": "gitlab-tags",
+      "versioningTemplate": "loose",
+      "matchStrings": [
+        "\\n  version: \"?(?<currentValue>[^\"\\s]+)\"?\\s[\\s\\S]*?(?:uri|repository): (?<registryUrl>https://gitlab\\.[a-z.]+)/(?<packageName>[^/\\s]+/[^/\\s]+?)(?:\\.git)?[/\\s]"
+      ],
+      "extractVersionTemplate": "^(?:.*[^\\d.])?(?<version>\\d+(?:\\.\\d+)+)$"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^recipes/[^/]+\\.yaml$/"
+      ],
+      "versioningTemplate": "loose",
+      "matchStrings": [
+        "^# renovate: datasource=(?<datasource>github-tags|pypi) packageName=(?<packageName>\\S+)[\\s\\S]*?\\n  version: \"?(?<currentValue>[^\"\\s]+)\"?\\s"
+      ],
+      "extractVersionTemplate": "^(?:.*[^\\d.])?(?<version>\\d+(?:\\.\\d+)+)$"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^recipes/[^/]+\\.yaml$/"
+      ],
+      "versioningTemplate": "loose",
+      "matchStrings": [
+        "^# renovate: datasource=(?<datasource>gitlab-tags) packageName=(?<packageName>\\S+)[\\s\\S]*?\\n  version: \"?(?<currentValue>[^\"\\s]+)\"?\\s"
+      ],
+      "extractVersionTemplate": "^(?:.*[^\\d.])?(?<version>\\d+(?:\\.\\d+)+)$",
+      "registryUrlTemplate": "https://gitlab.freedesktop.org"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^recipes/[^/]+\\.yaml$/"
+      ],
+      "datasourceTemplate": "git-refs",
+      "matchStrings": [
+        "repository: (?<packageName>https://github\\.com/Construct-Linux/(?<depName>[^/\\s]+))\\s+branch: (?<currentValue>\\S+)\\s+expected-commit: (?<currentDigest>[0-9a-f]{40})"
+      ]
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^build/versions\\.env$/"
+      ],
+      "datasourceTemplate": "custom.kernel",
+      "depNameTemplate": "kernel",
+      "packageNameTemplate": "kernel",
+      "versioningTemplate": "loose",
+      "matchStrings": [
+        "\\nKERNEL_VERSION=(?<currentValue>\\S+)"
+      ]
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^build/versions\\.env$/"
+      ],
+      "datasourceTemplate": "gitlab-tags",
+      "depNameTemplate": "linux-firmware",
+      "packageNameTemplate": "kernel-firmware/linux-firmware",
+      "versioningTemplate": "loose",
+      "matchStrings": [
+        "\\nLINUX_FIRMWARE_VERSION=(?<currentValue>\\S+)"
+      ],
+      "extractVersionTemplate": "^(?<version>\\d{8})$",
+      "registryUrlTemplate": "https://gitlab.com"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^build/versions\\.env$/"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "Intel microcode",
+      "packageNameTemplate": "intel/Intel-Linux-Processor-Microcode-Data-Files",
+      "versioningTemplate": "loose",
+      "matchStrings": [
+        "\\nINTEL_MICROCODE_VERSION=microcode-(?<currentValue>\\S+)"
+      ],
+      "extractVersionTemplate": "^microcode-(?<version>\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^build/versions\\.env$/"
+      ],
+      "datasourceTemplate": "gitlab-tags",
+      "depNameTemplate": "QEMU",
+      "packageNameTemplate": "qemu-project/qemu",
+      "versioningTemplate": "loose",
+      "matchStrings": [
+        "\\nQEMU_VERSION=(?<currentValue>\\S+)"
+      ],
+      "extractVersionTemplate": "^v(?<version>\\d+\\.\\d+\\.\\d+)$",
+      "registryUrlTemplate": "https://gitlab.com"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^build/host\\.env$/"
+      ],
+      "datasourceTemplate": "golang-version",
+      "depNameTemplate": "Go",
+      "packageNameTemplate": "go",
+      "versioningTemplate": "loose",
+      "matchStrings": [
+        "\\nGO_VERSION=(?<currentValue>\\S+)"
+      ]
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^build/host\\.env$/"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "task",
+      "packageNameTemplate": "go-task/task",
+      "versioningTemplate": "loose",
+      "matchStrings": [
+        "\\nTASK_VERSION=(?<currentValue>\\S+)"
+      ],
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^build/host\\.env$/"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "gh",
+      "packageNameTemplate": "cli/cli",
+      "versioningTemplate": "loose",
+      "matchStrings": [
+        "\\nGH_VERSION=(?<currentValue>\\S+)"
+      ],
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^build/versions\\.env$/"
+      ],
+      "datasourceTemplate": "docker",
+      "matchStrings": [
+        "\\nRENOVATE_IMAGE=(?<packageName>[^:]+):(?<currentValue>[^@]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "What a version brings with it.",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "postUpgradeTasks": {
+        "commands": [
+          "image sums {{{packageFile}}}"
+        ],
+        "fileFilters": [
+          "recipes/*.yaml",
+          "build/*.env"
+        ],
+        "executionMode": "update"
+      }
+    },
+    {
+      "description": "A fork of ours follows its branch, not tags; NetworkManager's URL is GitLab's API. CLDR's tags write 48.2 as release-48-2, which nothing here reads: moved by hand, twice a year.",
+      "matchDatasources": [
+        "github-tags",
+        "gitlab-tags"
+      ],
+      "matchPackageNames": [
+        "Construct-Linux/**",
+        "api/v4",
+        "unicode-org/cldr"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Snapshots between releases, and OpenSSH's and sudo's p releases, which no versioning here orders: moved by hand, the two when Wolfi passes them (image lock passed).",
+      "matchCurrentValue": "/_(git|p)/",
+      "enabled": false
+    },
+    {
+      "description": "The series is the recipe's name.",
+      "matchFileNames": [
+        "recipes/gcr.yaml"
+      ],
+      "allowedVersions": "/^3\\.[0-8]/"
+    },
+    {
+      "matchFileNames": [
+        "recipes/gcr4.yaml",
+        "recipes/gtkmm4.yaml",
+        "recipes/libgweather4.yaml"
+      ],
+      "allowedVersions": "/^4\\./"
+    },
+    {
+      "matchFileNames": [
+        "recipes/ffmpeg-8.1.yaml"
+      ],
+      "allowedVersions": "/^8\\.1\\./"
+    },
+    {
+      "matchFileNames": [
+        "recipes/gst-plugins-bad-1.28.yaml",
+        "recipes/gst-plugins-good-1.28.yaml"
+      ],
+      "allowedVersions": "/^1\\.28\\./"
+    },
+    {
+      "description": "Tags of another project or numbering share the repository.",
+      "matchFileNames": [
+        "recipes/xwayland.yaml"
+      ],
+      "extractVersion": "^xwayland-(?<version>.+)$"
+    },
+    {
+      "matchFileNames": [
+        "recipes/libfprint.yaml"
+      ],
+      "allowedVersions": "/^1\\./"
+    },
+    {
+      "matchFileNames": [
+        "recipes/lvm2.yaml"
+      ],
+      "extractVersion": "^v(?<version>2_\\d+_\\d+)$"
+    },
+    {
+      "matchFileNames": [
+        "recipes/gst-plugins-rs.yaml"
+      ],
+      "allowedVersions": "/^0\\./"
+    },
+    {
+      "matchFileNames": [
+        "recipes/intel-lpmd.yaml"
+      ],
+      "allowedVersions": "/^\\d+\\.\\d+\\.\\d{1,2}$/"
+    },
+    {
+      "description": "An odd minor is a development series.",
+      "matchFileNames": [
+        "recipes/flatpak.yaml",
+        "recipes/gtkmm4.yaml"
+      ],
+      "allowedVersions": "/^\\d+\\.\\d*[02468]\\./"
+    },
+    {
+      "description": "GNOME's modules of a release move together.",
+      "matchDatasources": [
+        "custom.gnome"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "GNOME"
+    },
+    {
+      "matchDatasources": [
+        "custom.gnome"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "groupName": "GNOME's next major"
+    },
+    {
+      "description": "go.mod's go line is build/host.env's Go (a test holds them together).",
+      "matchDatasources": [
+        "golang-version"
+      ],
+      "rangeStrategy": "bump",
+      "groupName": "Go"
+    },
+    {
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDatasources": [
+        "go"
+      ],
+      "groupName": "Go modules"
+    },
+    {
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "actions"
+    },
+    {
+      "matchDepNames": [
+        "kernel"
+      ],
+      "prBodyNotes": [
+        "Arch's base config in kernel/Dockerfile moves to the same version by hand; then `task kernel:config`."
+      ]
+    },
+    {
+      "matchDepNames": [
+        "Intel microcode"
+      ],
+      "addLabels": [
+        "security"
+      ]
+    },
+    {
+      "matchDepNames": [
+        "QEMU",
+        "linux-firmware"
+      ],
+      "prBodyNotes": [
+        "Checked by `task test:usb` and `task test:lifecycle`."
+      ]
+    },
+    {
+      "description": "It releases several times a day.",
+      "matchPackageNames": [
+        "ghcr.io/renovatebot/renovate"
+      ],
+      "schedule": [
+        "* * 1-7 * *"
+      ]
+    }
+  ]
+}

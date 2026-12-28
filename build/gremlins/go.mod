@@ -1,5 +1,5 @@
 // gremlins, the mutation tester task mutate runs (cmd/image/mutate.go), pinned here and moved by
-// Dependabot. A module of its own: as a tool of the repository's go.mod, its requirements would
+// Renovate. A module of its own: as a tool of the repository's go.mod, its requirements would
 // join the product's build, and raise what internal/sign links through go-uefi (afero 1.9.3 to
 // 1.15.0).
 module github.com/Construct-Linux/os/build/gremlins

@@ -3,7 +3,7 @@
 // person writes and pins every package its root installs, name=version, in two parts: the
 // packages recipes/ builds, as task lock resolved them from packages/, and Wolfi's. cmd/image
 // writes them and holds the roots to them; what they pin from packages/ is how the scan report
-// and the weekly watch tell a recipe's package from Wolfi's.
+// tells a recipe's package from Wolfi's.
 package lock
 
 import (

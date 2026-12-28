@@ -8,38 +8,28 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/Construct-Linux/os/internal/github"
 )
 
-// Label is one of the repository's issue labels.
-type Label struct {
-	Name        string `json:"name"`
-	Color       string `json:"color"`
-	Description string `json:"description"`
-}
-
-// Issue is what watch reads and writes of an issue.
+// Issue is an issue as this program reads and writes it.
 type Issue struct {
 	Number int
 	Title  string
 	Body   string
 	Labels []string
 	Open   bool
-	// NotPlanned is an issue a person closed as not planned: watch does not open its finding again.
+	// NotPlanned is an issue a person closed as not planned: its test does not open another.
 	NotPlanned bool
 }
 
-// GitHub is the repository's labels and issues, as watch reads and writes them.
+// GitHub is the repository's issues.
 type GitHub interface {
-	Labels(ctx context.Context) ([]Label, error)
-	CreateLabel(ctx context.Context, l Label) error
-	UpdateLabel(ctx context.Context, name string, l Label) error
 	// Issues are every issue, open or closed, pull requests left out.
 	Issues(ctx context.Context) ([]Issue, error)
 	CreateIssue(ctx context.Context, title, body string, labels []string) (int, error)
-	UpdateIssue(ctx context.Context, number int, title, body string, labels []string) error
 	Comment(ctx context.Context, number int, body string) error
 	CloseIssue(ctx context.Context, number int, comment string) error
 }
@@ -83,19 +73,6 @@ func pages[T any](ctx context.Context, r *rest, path string) ([]T, error) {
 	}
 }
 
-func (r *rest) Labels(ctx context.Context) ([]Label, error) {
-	return pages[Label](ctx, r, "/labels")
-}
-
-func (r *rest) CreateLabel(ctx context.Context, l Label) error {
-	return r.do(ctx, http.MethodPost, "/labels", l, nil)
-}
-
-func (r *rest) UpdateLabel(ctx context.Context, name string, l Label) error {
-	return r.do(ctx, http.MethodPatch, "/labels/"+url.PathEscape(name),
-		map[string]string{"new_name": l.Name, "color": l.Color, "description": l.Description}, nil)
-}
-
 func (r *rest) Issues(ctx context.Context) ([]Issue, error) {
 	type issue struct {
 		Number      int    `json:"number"`
@@ -134,11 +111,6 @@ func (r *rest) CreateIssue(ctx context.Context, title, body string, labels []str
 	return created.Number, err
 }
 
-func (r *rest) UpdateIssue(ctx context.Context, number int, title, body string, labels []string) error {
-	return r.do(ctx, http.MethodPatch, fmt.Sprintf("/issues/%d", number),
-		map[string]any{"title": title, "body": body, "labels": labels}, nil)
-}
-
 func (r *rest) Comment(ctx context.Context, number int, body string) error {
 	return r.do(ctx, http.MethodPost, fmt.Sprintf("/issues/%d/comments", number), map[string]string{"body": body}, nil)
 }
@@ -167,29 +139,6 @@ func (l logged) say(format string, args ...any) {
 	fmt.Fprintf(l.out, format+"\n", args...)
 }
 
-func (l logged) Labels(ctx context.Context) ([]Label, error) {
-	if l.gh == nil {
-		return nil, nil
-	}
-	return l.gh.Labels(ctx)
-}
-
-func (l logged) CreateLabel(ctx context.Context, lb Label) error {
-	l.say("create label %s (#%s): %s", lb.Name, lb.Color, lb.Description)
-	if l.dry {
-		return nil
-	}
-	return l.gh.CreateLabel(ctx, lb)
-}
-
-func (l logged) UpdateLabel(ctx context.Context, name string, lb Label) error {
-	l.say("update label %s to %s (#%s): %s", name, lb.Name, lb.Color, lb.Description)
-	if l.dry {
-		return nil
-	}
-	return l.gh.UpdateLabel(ctx, name, lb)
-}
-
 func (l logged) Issues(ctx context.Context) ([]Issue, error) {
 	if l.gh == nil {
 		return nil, nil
@@ -203,14 +152,6 @@ func (l logged) CreateIssue(ctx context.Context, title, body string, labels []st
 		return 0, nil
 	}
 	return l.gh.CreateIssue(ctx, title, body, labels)
-}
-
-func (l logged) UpdateIssue(ctx context.Context, number int, title, body string, labels []string) error {
-	l.say("update #%d to %q [%s]\n%s", number, title, strings.Join(labels, ", "), indent(body))
-	if l.dry {
-		return nil
-	}
-	return l.gh.UpdateIssue(ctx, number, title, body, labels)
 }
 
 func (l logged) Comment(ctx context.Context, number int, body string) error {
@@ -231,6 +172,47 @@ func (l logged) CloseIssue(ctx context.Context, number int, comment string) erro
 
 func indent(s string) string {
 	return "    " + strings.ReplaceAll(strings.TrimRight(s, "\n"), "\n", "\n    ")
+}
+
+// marker is key as an issue carries it, which finds the issue again in a later run, escaped: a key
+// holds a check's name, which can hold a space or "-->", and a key the marker could
+// not read back opened an issue every run.
+func marker(key string) string { return "<!-- watch:" + url.PathEscape(key) + " -->" }
+
+var markerRE = regexp.MustCompile(`<!-- watch:(\S+) -->`)
+
+// markerKey is the key of the marker in body. A marker written before keys were escaped holds the
+// key as it is, which unescaping leaves alone: no name it was written for holds a %.
+func markerKey(body string) (string, bool) {
+	m := markerRE.FindStringSubmatch(body)
+	if m == nil {
+		return "", false
+	}
+	if key, err := url.PathUnescape(m[1]); err == nil {
+		return key, true
+	}
+	return m[1], true
+}
+
+// byKey is the issues this program filed, by the key of their marker: the open one of each key, and the
+// newest closed one.
+func byKey(issues []Issue) (open, closed map[string]Issue) {
+	open, closed = map[string]Issue{}, map[string]Issue{}
+	for _, i := range issues {
+		key, ok := markerKey(i.Body)
+		if !ok {
+			continue
+		}
+		if i.Open {
+			// Two open issues of one key are a person's doing; the older is the one kept current.
+			if cur, ok := open[key]; !ok || i.Number < cur.Number { //nomutant:conditionals-boundary an issue number is one issue's: no two are equal
+				open[key] = i
+			}
+		} else if cur, ok := closed[key]; !ok || i.Number > cur.Number { //nomutant:conditionals-boundary an issue number is one issue's: no two are equal
+			closed[key] = i
+		}
+	}
+	return open, closed
 }
 
 // repository is the repository the environment names, every write said on out; with dry nothing

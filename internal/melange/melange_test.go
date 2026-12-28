@@ -177,6 +177,8 @@ func TestReadRefuses(t *testing.T) {
 		"a branch":                   pkg + "pipeline:\n  - uses: git-checkout\n    with:\n      repository: https://x\n      branch: ${{vars.branch}}\n",
 		"a branch and a tag":         pkg + "pipeline:\n  - uses: git-checkout\n    with:\n      repository: https://x\n      branch: main\n      tag: v1\n",
 		"a checkout's repository":    pkg + "pipeline:\n  - uses: git-checkout\n    with:\n      branch: main\n",
+		"a fetch's version":          pkg + "pipeline:\n  - uses: fetch\n    with:\n      uri: https://x/${{vars.none}}\n",
+		"a fetch of nothing":         pkg + "pipeline:\n  - uses: fetch\n    with:\n      expected-sha256: aa\n",
 		"no name":                    "package:\n  version: 1\n",
 		"an epoch that is no number": "package:\n  name: gdm\n  version: 51.0\n  epoch: three\n",
 	} {

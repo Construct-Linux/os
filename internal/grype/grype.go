@@ -1,5 +1,5 @@
-// Package grype is what is read of a Grype JSON report: task scan's report (cmd/image) and the
-// weekly watch (cmd/watch) both read it.
+// Package grype is what is read of a Grype JSON report: task scan's report and the
+// release notes (cmd/image) both read it.
 package grype
 
 import "fmt"
@@ -51,8 +51,8 @@ type Report struct {
 // exists.
 type Verdicts struct{ Fixed, Unfixed, Kept []Match }
 
-// Verdicts is where a match's verdict is decided, for the scan report, the release notes and the
-// weekly watch alike: a match Grype ignored is one nobody has fixed yet, unless a rule keeps it.
+// Verdicts is where a match's verdict is decided, for the scan report and the release
+// notes alike: a match Grype ignored is one nobody has fixed yet, unless a rule keeps it.
 func (r Report) Verdicts() Verdicts {
 	v := Verdicts{Fixed: r.Matches}
 	for _, m := range r.IgnoredMatches {

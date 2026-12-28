@@ -1,3 +1,4 @@
+# renovate: datasource=github-tags packageName=ghostty-org/ghostty
 # Ghostty, the default terminal: GTK 4 and libadwaita, rendering on the GPU. Wolfi has no recipe.
 # Built as its PACKAGING.md says a distribution does: the release's source tarball (not a git
 # checkout), its Zig dependencies fetched first into a cache - by hash, from build.zig.zon - and the

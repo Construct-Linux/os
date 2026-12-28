@@ -1,3 +1,4 @@
+# renovate: datasource=pypi packageName=yubikey-manager
 # ykman: Yubico's tool for what a YubiKey holds besides the credentials Construct makes - its FIDO
 # PIN, its PIV and OpenPGP keys, OATH codes, a reset, the interfaces it offers. Wolfi has no recipe.
 package:

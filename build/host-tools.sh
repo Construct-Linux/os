@@ -3,7 +3,7 @@
 # builder/user-data.sh runs it from the commit it builds), so a release is made with the versions
 # the repository was tested with and never Ubuntu's older ones. It runs before task exists, which
 # is why it is a script and not a task. "host-tools.sh task" installs Task alone: the workflows
-# run it, so CI checks the Taskfile with the builder's Task, the pin cmd/watch watches.
+# run it, so CI checks the Taskfile with the builder's Task, the pin Renovate moves.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=build/host.env
