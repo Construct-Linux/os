@@ -1,7 +1,7 @@
 package:
   name: trayscale
   version: "0.21.0"
-  epoch: 6
+  epoch: 7
   description: GTK 4 and libadwaita client for the Tailscale daemon, with a tray icon
   copyright:
     - license: MIT
@@ -34,7 +34,7 @@ pipeline:
     with:
       repository: https://github.com/Construct-Linux/trayscale
       branch: gnome-51
-      expected-commit: c42bfa95b63387dceed94b961ea6b9f1b7d0e5f7
+      expected-commit: 8ccbc58d15c43591380418bfff90c39f678111dd
 
   # Upstream pins golang.org/x/net 0.63.0, whose IDNA conversion GO-2026-7051 (High) names: a long
   # invalid hostname costs unbounded CPU. Drop when the fork's go.mod has x/net 0.64.0 or newer.
