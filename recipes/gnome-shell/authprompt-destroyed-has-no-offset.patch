@@ -1,0 +1,24 @@
+From: Construct <release@constructlinux.org>
+Subject: authPrompt: Do not ask a destroyed prompt where it aligns
+
+51.2 places the unlock dialog's stack by asking its prompt, which asks its
+web login dialog whether it is visible. The dialog is laid out once more while
+the prompt is destroyed, whose children are gone by then: the shell logs
+"Object WebLoginDialog has been already disposed" (task test:usb, "shell
+log"). _onDestroy clears the verifier before it destroys the children, so a
+prompt without one has nothing to align. Not reported upstream; main and
+gnome-51 have the same code.
+
+--- a/js/gdm/authPrompt.js
++++ b/js/gdm/authPrompt.js
+@@ -243,6 +243,10 @@
+      * @returns {number}
+      */
+     getYAlignmentOffset(forWidth) {
++        // Destroyed, its children first, while the screen around it is still laid out.
++        if (!this._userVerifier)
++            return 0;
++
+         if (this._webLoginDialog.visible) {
+             const [, naturalHeight] = this.get_preferred_height(forWidth);
+             return naturalHeight / 2;
