@@ -3,7 +3,6 @@ package forks
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -29,8 +28,7 @@ func write(t *testing.T, dir, name, body string) string {
 	return p
 }
 
-// A recipe's git-checkout of a Construct-Linux repository is a pin, with the package's version
-// and epoch; another owner's checkout is none, and a recipe is found by its name or the fork's.
+// A recipe's git-checkout of a Construct-Linux repository is a pin; another owner's checkout is none, and a recipe is found by its name or the fork's.
 func TestReadAndFind(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "gnome-shell-extension-dash-to-panel.yaml", recipe)
@@ -41,8 +39,8 @@ func TestReadAndFind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pins) != 2 || pins[0].Name != "Bibata_Cursor" || pins[0].Version != "2.0.7" || pins[0].Epoch != 4 ||
-		pins[1].Name != "dash-to-panel" || pins[1].Version != "74" || pins[1].Epoch != 8 || pins[1].Branch != "gnome-51" || pins[1].Commit[:7] != "7e0a33a" {
+	if len(pins) != 2 || pins[0].Name != "Bibata_Cursor" ||
+		pins[1].Name != "dash-to-panel" || pins[1].Branch != "gnome-51" || pins[1].Commit[:7] != "7e0a33a" {
 		t.Errorf("%+v", pins)
 	}
 	for _, name := range []string{"dash-to-panel", "gnome-shell-extension-dash-to-panel", "gnome-shell-extension-dash-to-panel.yaml"} {
@@ -75,60 +73,8 @@ pipeline:
       repository: https://github.com/Construct-Linux/${{vars.fork}}
 `)
 	pins, err := Read(dir)
-	if err != nil || len(pins) != 1 || pins[0].Name != "dash-to-panel" || pins[0].Branch != "gnome-51" || pins[0].Version != "74" || pins[0].Epoch != 8 ||
+	if err != nil || len(pins) != 1 || pins[0].Name != "dash-to-panel" || pins[0].Branch != "gnome-51" ||
 		pins[0].Commit != "7e0a33a0be5fe84ce40b0b7660e0111ffedaf86e" {
 		t.Errorf("%+v, %v", pins, err)
-	}
-}
-
-// Move rewrites the commit, the version with its quotes and the epoch, and refuses a pin that
-// moves the commit alone; the version or the epoch alone moving with it is a move.
-func TestMove(t *testing.T) {
-	dir := t.TempDir()
-	write(t, dir, "gnome-shell-extension-dash-to-panel.yaml", recipe)
-	p, err := Find(dir, "dash-to-panel")
-	if err != nil {
-		t.Fatal(err)
-	}
-	head := "de94e38af6519485b9ddceac821586c1f144d92d"
-	if err := p.Move(head, "74", 8); err == nil {
-		t.Error("the commit alone moved")
-	}
-	if err := p.Move(head, "75", 8); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := os.ReadFile(p.Recipe)
-	s := string(b)
-	if !strings.Contains(s, "  version: \"75\"\n  epoch: 8\n") || !strings.Contains(s, "expected-commit: "+head) || strings.Contains(s, p.Commit) {
-		t.Errorf("after Move:\n%s", s)
-	}
-	moved, _ := Find(dir, "dash-to-panel")
-	if moved.Version != "75" || moved.Epoch != 8 || moved.Commit != head {
-		t.Errorf("%+v", moved)
-	}
-	if err := moved.Move(p.Commit, "75", 0); err != nil {
-		t.Fatal(err)
-	}
-	if again, _ := Find(dir, "dash-to-panel"); again.Version != "75" || again.Epoch != 0 || again.Commit != p.Commit {
-		t.Errorf("the epoch alone moved: %+v", again)
-	}
-	// A recipe whose lines the rewrite would miss is refused and left as it was.
-	noEpoch := strings.Replace(recipe, "  epoch: 8\n", "", 1)
-	write(t, dir, "gnome-shell-extension-dash-to-panel.yaml", noEpoch)
-	p, _ = Find(dir, "dash-to-panel")
-	if err := p.Move(head, "74", 9); err == nil {
-		t.Error("an epoch the recipe has no line for moved")
-	}
-	if b, _ := os.ReadFile(p.Recipe); string(b) != noEpoch {
-		t.Errorf("a refused move rewrote the recipe:\n%s", b)
-	}
-	commented := strings.Replace(recipe, `version: "74"`, `version: "74" # upstream's v74`, 1)
-	write(t, dir, "gnome-shell-extension-dash-to-panel.yaml", commented)
-	p, _ = Find(dir, "dash-to-panel")
-	if err := p.Move(head, "75", 8); err == nil {
-		t.Error("a version line the rewrite misses moved")
-	}
-	if b, _ := os.ReadFile(p.Recipe); string(b) != commented {
-		t.Errorf("a refused move rewrote the recipe:\n%s", b)
 	}
 }

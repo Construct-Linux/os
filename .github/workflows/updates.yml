@@ -1,6 +1,7 @@
 # Every Monday, a pull request for each thing the repository pins that is behind its upstream: the
-# recipes, build/*.env, Go's modules, the actions and the forks' heads (Renovate). A person merges;
-# the next release takes what main has. Wolfi's packages are not here: every release moves them all.
+# recipes, build/*.env, Go's modules, the actions and the forks' heads (Renovate), and in each fork
+# its upstream's new commits. A person merges; the next release takes what main has. Wolfi's
+# packages are not here: every release moves them all.
 name: updates
 
 on:
@@ -32,9 +33,16 @@ jobs:
       - name: Install Task
         run: sudo build/host-tools.sh task
 
+      # FORKS_TOKEN opens pull requests in the Construct-Linux forks.
+      - name: Propose upstream's commits to the forks
+        env:
+          GITHUB_TOKEN: ${{ secrets.FORKS_TOKEN }}
+        run: task fork:propose
+
       # RENOVATE_TOKEN writes this repository's branches, pull requests, issues and workflows, and
-      # is no administrator's: main's ruleset must hold it.
+      # is no administrator's: main's ruleset must hold it. After a fork that failed too.
       - name: Renovate
+        if: ${{ !cancelled() }}
         env:
           RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
         run: task renovate

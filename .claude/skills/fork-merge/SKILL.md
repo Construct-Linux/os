@@ -1,37 +1,33 @@
 ---
 name: fork-merge
-description: Bring a Construct-Linux fork (Orchis, Tela, Bibata, Vitals, Dash to Panel, Tiling Shell, AppIndicator, Caffeine, Clipboard Indicator, Trayscale) up to its upstream and move its recipe's pin, resolving what task fork:sync could not. Use when asked to update, sync or rebase a fork, port or review upstream's changes, resolve a fork's merge, or when a watch issue says "update: <fork> is N commit(s) behind".
+description: Bring a Construct-Linux fork (Orchis, Tela, Bibata, Vitals, Dash to Panel, Tiling Shell, AppIndicator, Caffeine, Clipboard Indicator, Trayscale) up to its upstream, reviewing or resolving the pull request task fork:propose opened in it. Use when asked to update, sync or rebase a fork, port or review upstream's changes, or resolve a fork's merge.
 ---
 
 # Fork merge
 
 A fork is upstream plus the fixes triaged against this stack, one commit each, on the branch
-the recipe names (`gnome-51`). `cmd/fork` does what needs no judgement: `sync` merges upstream,
-`check` says whether the tree holds, `pin` moves the recipe. This skill is the rest: deciding a
-conflict, deciding what of upstream's the desktop should not take, and saying why in words.
+the recipe names (`gnome-51`). Each week `task fork:propose` opens a pull request in every fork
+behind its upstream, from upstream's branch, and once it is merged Renovate moves the recipe's
+pin. This skill is what needs judgement between the two: deciding a conflict, deciding what of
+upstream's the desktop should not take, and saying why in words.
 
-The checkouts sit beside this repository, one per repository name (`../Vitals`), with `upstream`
-as a remote; `task fork:clone -- <recipe>` makes one that is missing. Nothing here pushes: the
-recipe clones the fork from GitHub, so the person pushes `gnome-51` before `task build` can run.
+The checkouts sit beside this repository, one per repository name (`../Vitals`). Nothing here
+pushes: the person does.
 
 ## Steps
 
-1. **Sync.** `task fork:sync -- <recipe>` (the recipe's name, `gnome-shell-extension-vitals`,
-   or the fork's, `Vitals`). Read `_output/fork/<fork>/report.md`: upstream's commits since the
-   base, the fork's own, which are identical (same patch on both sides), which touch the same
-   files, and the conflicts.
+1. **Merge, locally.** `gh repo clone Construct-Linux/<fork> ../<fork>` when there is no checkout;
+   it adds `upstream` as a remote. In it: a clean tree on `gnome-51` at `origin/gnome-51`, then
+   `git fetch upstream` and `git merge --no-ff --no-commit upstream/<its default branch>`.
 
 2. **Judge the result.**
-   - `at-head`: nothing to do.
-   - `merged`: read what came in before trusting it: `git -C ../<fork> show --stat HEAD` and the
-     diff of each file the merge changed. Upstream can bring what the fork removed on purpose
-     (see 3). Then go to 5.
-   - `conflicts`: resolve them (3), then 4.
-   - The report says upstream's commits add nothing on the paths the fork never touched while
-     conflicts are everywhere: upstream released the branch the fork was cut from, squashed.
-     Confirm with `git -C ../<fork> diff HEAD upstream/<branch> -- <the fork's own paths>`; when
-     the delta is already in the fork, `git -C ../<fork> merge --abort` and
-     `task fork:sync -- <recipe> -ours`, then 5.
+   - No conflict: read what came in before trusting it (`git diff --cached`). Upstream can bring
+     what the fork removed on purpose (see 3).
+   - Conflicts: resolve them (3).
+   - Conflicts everywhere, while upstream's commits add nothing on the paths the fork never
+     touched: upstream released the branch the fork was cut from, squashed. Confirm with
+     `git diff HEAD upstream/<branch> -- <those paths>`; when the delta is already in the fork,
+     `git merge --abort` and merge again with `-s ours`.
 
 3. **Resolve, by these rules.** What the fork keeps is written down: the fork's README
    ("Changes from upstream") and the comment above `git-checkout` in the recipe. Read both first.
@@ -57,17 +53,15 @@ recipe clones the fork from GitHub, so the person pushes `gnome-51` before `task
    says what the merge brings for the person (versions, fixes, features, in plain words), then
    each resolution and its reason. English.
 
-5. **Pin.** `task fork:pin -- <recipe>` moves `expected-commit` and the version or epoch. Then
-   write the comment above `git-checkout` in the recipe anew: what upstream version this is, and
-   what the fork carries over it, each with its upstream issue number when there is one. The
-   recipe's voice is the repository's: why, not what.
+5. **Stop and say what is left to the person**: `git -C ../<fork> push origin gnome-51`, which
+   closes the fork's pull request as merged. Renovate's next run (the `updates` workflow, by hand
+   or on Monday) opens the recipe's here.
 
-6. **Check.** `task check`.
-
-7. **Stop and say what is left to the person**: the fork's `gnome-51` is not pushed, and the
-   recipe builds from GitHub. Give the command (`git -C ../<fork> push origin gnome-51`) and the
-   gates that follow it, which this skill does not run on its own: `task build -- <recipe>`,
-   `task lock`, `task disk -- -test`, `task test` reading
+6. **The recipe's comment**, on that pull request's branch: write the one above `git-checkout`
+   anew, what upstream version this is and what the fork carries over it, each with its upstream
+   issue number when there is one; why, not what. When upstream released a version, set the
+   recipe's `version` to it and `epoch` to 0. The gates that follow, which this skill does not run
+   on its own: `task build -- <recipe>`, `task lock`, `task disk -- -test`, `task test` reading
    `shell-startup.txt` and `idle.txt` against the last build's, and the screenshots in
    `_output/test` when a stylesheet or an icon changed.
 

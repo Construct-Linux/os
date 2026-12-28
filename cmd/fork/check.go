@@ -118,8 +118,7 @@ func checkFork(ctx context.Context, w where, name string, out io.Writer) error {
 		// A TypeScript project builds with esbuild, which bundles without checking types; the
 		// check parses each file with esbuild, as the build will. Types are not checked: the
 		// fork's build never did. The esbuild on PATH, never the tree's node_modules': a program
-		// an upstream commit adds there would run in the forks workflow's job, which then holds
-		// FORKS_TOKEN.
+		// an upstream commit adds there would run as whoever checks the merge.
 		esbuild, err := exec.LookPath("esbuild")
 		if err != nil {
 			note("esbuild is not on PATH, %s not parsed", f)

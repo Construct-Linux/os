@@ -2,105 +2,87 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
-	"path/filepath"
+	"strings"
 
+	"github.com/Construct-Linux/os/internal/forks"
 	"github.com/Construct-Linux/os/internal/github"
 )
 
-// proposeCmd (fork propose) puts each merge fork merge made cleanly, and check passed, before a
-// person: the merge on its fork's upstream-merge branch, and in the repository the recipes are
-// in a pull request of the recipe's pin on fork/<repository>, from origin's main. Nothing is
-// merged here: the person fast-forwards the fork's branch to upstream-merge and merges the pull
-// request. git pushes, and gh opens the pull requests, as whoever they are logged in as: the
-// forks workflow gives them FORKS_TOKEN.
+// proposeCmd (fork propose) opens a pull request in each fork whose branch lacks commits of its
+// upstream's default branch, from the one to the other: GitHub shows what came in and what
+// conflicts, and keeps it current as upstream moves. One already open is left as it is. Merged,
+// or resolved and pushed (the fork-merge skill), Renovate moves the recipe to the branch's head.
 func proposeCmd(ctx context.Context, args []string, out io.Writer) error {
 	fl := flag.NewFlagSet("propose", flag.ContinueOnError)
 	var w where
-	w.flags(fl, checkouts|reports)
+	w.flags(fl, 0)
 	if err := fl.Parse(args); err != nil {
 		return err
 	}
-	if fl.NArg() > 0 {
-		return fmt.Errorf("propose takes no recipe: it proposes what fork merge merged\n%s", usage)
-	}
-	b, err := os.ReadFile(filepath.Join(w.out, outcomes))
-	if err != nil {
-		return fmt.Errorf("%w: fork merge first", err)
-	}
-	var results []outcome
-	if err := json.Unmarshal(b, &results); err != nil {
-		return fmt.Errorf("%s: %w", filepath.Join(w.out, outcomes), err)
-	}
-	recipes, err := filepath.Abs(w.recipes)
+	pins, err := forks.Read(w.recipes)
 	if err != nil {
 		return err
 	}
-	top, err := (repo{recipes}).git(ctx, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return err
-	}
-	rel, err := filepath.Rel(top, recipes)
-	if err != nil {
-		return err
-	}
-	// A fork whose branch a person holds is theirs this week; the others are proposed.
+	return propose(ctx, github.New(os.Getenv("GITHUB_TOKEN")), pins, out)
+}
+
+// propose goes on past a fork that fails: another's upstream is no less behind.
+func propose(ctx context.Context, gh *github.Client, pins []forks.Pin, out io.Writer) error {
 	var errs []error
-	for _, o := range results {
-		if o.Result != "merged" {
+	for _, p := range pins {
+		said, err := proposeFork(ctx, gh, p)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", p.Name, err))
 			continue
 		}
-		if err := propose(ctx, w, repo{top}, rel, o, out); err != nil {
-			fmt.Fprintf(out, "%s: %v\n", o.Fork, err)
-			errs = append(errs, fmt.Errorf("%s: %w", o.Fork, err))
-		}
+		fmt.Fprintf(out, "%s: %s\n", p.Name, said)
 	}
 	return errors.Join(errs...)
 }
 
-// propose pushes o's merge to its fork's upstream-merge, and pins it in a worktree of checkout's
-// origin/main, rel its recipes directory, whose commit it pushes to fork/<fork> and proposes.
-// checkout stays as it was: a person may run this from theirs.
-func propose(ctx context.Context, w where, checkout repo, rel string, o outcome, out io.Writer) error {
-	fork := repo{filepath.Join(w.forks, o.Fork)}
-	if err := fork.pushOwn(ctx, "origin", o.Commit, "upstream-merge"); err != nil {
-		return err
-	}
-	wt, err := os.MkdirTemp("", "fork-propose-")
+func proposeFork(ctx context.Context, gh *github.Client, p forks.Pin) (string, error) {
+	path := "/repos/Construct-Linux/" + p.Name
+	repo, err := gh.Repo(ctx, "Construct-Linux/"+p.Name)
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer os.RemoveAll(wt)
-	if _, err := checkout.git(ctx, "worktree", "add", "-q", "--detach", wt, "origin/main"); err != nil {
-		return err
+	// A repository GitHub knows no parent of (the brand) is the project's own.
+	if repo.Parent == nil {
+		return "no upstream", nil
 	}
-	defer func() {
-		if _, err := checkout.git(ctx, "worktree", "remove", "--force", wt); err != nil {
-			fmt.Fprintln(out, "note:", err)
-		}
-	}()
-	tree := repo{wt}
-	if err := pinFork(ctx, where{recipes: filepath.Join(wt, rel), forks: w.forks, out: w.out}, o.Recipe, out); err != nil {
-		return err
+	owner, _, _ := strings.Cut(repo.Parent.FullName, "/")
+	head := owner + ":" + repo.Parent.DefaultBranch
+	var c struct {
+		AheadBy int `json:"ahead_by"` // upstream's commits the fork's branch lacks
 	}
-	title := o.Recipe + ": upstream merged into the fork"
-	body := fmt.Sprintf("The forks workflow merged upstream into Construct-Linux/%s cleanly (its upstream-merge branch, %s). "+
-		"The pin moves to it; the comment above git-checkout still describes the previous pin and is the review's to write.\n\n"+
-		"Before merging: fast-forward the fork's %s to upstream-merge, task build -- %s, task lock, task test.\n", o.Fork, o.Commit, o.Branch, o.Recipe)
-	if _, err := tree.git(ctx, "add", filepath.Join(rel, o.Recipe+".yaml")); err != nil {
-		return err
+	if err := gh.Do(ctx, http.MethodGet, path+"/compare/"+url.PathEscape(p.Branch)+"..."+url.PathEscape(head), nil, &c); err != nil {
+		return "", err
 	}
-	if _, err := tree.git(ctx, "commit", "-q", "-m", title, "-m", body); err != nil {
-		return err
+	if c.AheadBy == 0 {
+		return "at upstream's head", nil
 	}
-	branch := "fork/" + o.Fork
-	if err := tree.pushOwn(ctx, "origin", "HEAD", branch); err != nil {
-		return err
+	type pull struct {
+		URL string `json:"html_url"`
 	}
-	return github.Propose(ctx, checkout.dir, github.PR{Head: branch, Base: "main", Title: title, Body: body, Labels: []string{"update"}}, out)
+	var open []pull
+	if err := gh.Do(ctx, http.MethodGet, path+"/pulls?state=open&base="+url.QueryEscape(p.Branch)+"&head="+url.QueryEscape(head), nil, &open); err != nil {
+		return "", err
+	}
+	if len(open) > 0 {
+		return fmt.Sprintf("%d commit(s) behind, open at %s", c.AheadBy, open[0].URL), nil
+	}
+	var made pull
+	err = gh.Do(ctx, http.MethodPost, path+"/pulls", map[string]string{
+		"title": "Merge " + repo.Parent.FullName + " into " + p.Branch, "head": head, "base": p.Branch,
+		"body": "Merge it with a merge commit once `task fork:check` holds on the merged tree; the fork-merge skill (os, .claude/skills) resolves what conflicts. " +
+			"The recipe's pin is a pull request of its own after it.",
+	}, &made)
+	return fmt.Sprintf("%d commit(s) behind, opened %s", c.AheadBy, made.URL), err
 }

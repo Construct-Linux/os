@@ -187,12 +187,11 @@ falling back from a release that does not come up.
   in a `# renovate:` comment on its first line. A person merges, after `task build -- <name>`: CI
   builds no recipe, and one that does not build stops the next release. Renovate's token is no
   administrator's, so main's ruleset holds it.
-- **A fork follows its upstream through `task fork:sync`, `fork:check` and `fork:pin`** (cmd/fork):
-  the merge, the tree's checks and the pin's move are a program's; a conflict, what of the fork's
-  own fixes to keep and the recipe's comment are a person's or the fork-merge skill's
-  (`.claude/skills/fork-merge`). The weekly
-  `forks` workflow merges the clean ones. A fork's branch is pushed by a person: the recipe
-  clones it from GitHub.
+- **A fork follows its upstream by pull request too**, in the fork, from upstream's branch
+  (`task fork:propose`, the same workflow); `task fork:check` says whether the merged tree holds.
+  A conflict, what of the fork's own fixes to keep and the recipe's comment are a person's or the
+  fork-merge skill's (`.claude/skills/fork-merge`), and a person pushes. Renovate then moves the
+  recipe to the branch's head.
 - `build/versions.env` pins what every build fetches from outside (the Wolfi base image, melange
   and the Wolfi repository the recipes build against, the kernel, linux-firmware, microcode,
   Grype); a bump is checked like any other change. The builder's cache keys each output by the
