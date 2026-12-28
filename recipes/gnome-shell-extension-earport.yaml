@@ -1,7 +1,7 @@
 package:
   name: gnome-shell-extension-earport
   version: "0.8.1"
-  epoch: 1
+  epoch: 2
   description: AirPods in GNOME Shell's Quick Settings, and the service that talks to them
   copyright:
     - license: GPL-3.0-or-later
@@ -37,7 +37,7 @@ pipeline:
     with:
       repository: https://github.com/Construct-Linux/earport
       branch: gnome-51
-      expected-commit: f7ff72ced0165f7bbf964ab0826e8b7746604872
+      expected-commit: 0f9bd8d4bff1b2f9b9cb575e4848b84c2a5ae5ee
 
   # hd_mic: the AirPods' microphone in high quality, decoded by FFmpeg and offered as a PipeWire
   # source, where the headset profile drops playback to call quality while it records. Required,
