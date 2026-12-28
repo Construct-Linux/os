@@ -13,7 +13,7 @@ import (
 	"github.com/Construct-Linux/os/internal/harness"
 )
 
-// A run's report says what became of each check as cmd/watch reads it - a skip never a pass - and
+// A run's report says what became of each check as cmd/issues reads it - a skip never a pass - and
 // the run fails on the check that did. The file's own round trip is internal/harness's.
 func TestReportWritesItsChecks(t *testing.T) {
 	r := &report{dir: t.TempDir()}

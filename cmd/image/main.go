@@ -39,6 +39,7 @@
 //	image scan-report                           _output/scan/report.md from Grype's report, by severity (cmd/image/scanreport.go)
 //	image forge                                 the forged sticks the lifecycle must refuse
 //	image check-key <keyring>                   the release keyring holds Ed25519 signing keys only
+//	image sums FILE...                          the digests, series and epoch a moved version brings with it, in a recipe or build/*.env
 //	image check-lock rootfs.tar|initrd.tar      the root installs what its lock pins, and the recipes' packages, not Wolfi's
 //	image check-splits                          every package in the root comes with its translations, every command with its manual
 //	image growth                                no area grew since the base unless a commit's Grows: trailer says why (cmd/image/growth.go)
@@ -146,6 +147,8 @@ func command(args []string, stderr io.Writer) int {
 		err = checkSplits(filepath.Join(out, "rootfs.tar"))
 	case "lock":
 		err = lockCmd(args[1:])
+	case "sums":
+		err = sumsCmd(args[1:])
 	case "check-lock":
 		if len(args) != 2 {
 			err = errors.New("check-lock rootfs.tar|initrd.tar")

@@ -1,0 +1,40 @@
+# Every Monday, a pull request for each thing the repository pins that is behind its upstream: the
+# recipes, build/*.env, Go's modules, the actions and the forks' heads (Renovate). A person merges;
+# the next release takes what main has. Wolfi's packages are not here: every release moves them all.
+name: updates
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: updates
+  cancel-in-progress: false
+
+jobs:
+  updates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # The release builder's Task, build/host.env's, held to its digest.
+      - name: Install Task
+        run: sudo build/host-tools.sh task
+
+      # RENOVATE_TOKEN writes this repository's branches, pull requests, issues and workflows, and
+      # is no administrator's: main's ruleset must hold it.
+      - name: Renovate
+        env:
+          RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+        run: task renovate

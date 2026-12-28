@@ -1,3 +1,4 @@
+# renovate: datasource=pypi packageName=pyscard
 # pyscard: Python's PC/SC binding, which ykman reaches a YubiKey's smart card side through (PIV,
 # OpenPGP, OATH). Wolfi has no recipe.
 package:

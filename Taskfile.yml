@@ -384,18 +384,15 @@ tasks:
       - rm -rf _output/play
 
   scan:
-    desc: "Scan the stick's baked root (_output/usb/root, task usb) for vulnerabilities with Grype, or another SOURCE of Grype's KIND (task scan SOURCE=sbom.spdx.json KIND=sbom, the weekly watch's of a release); fails on a Critical or High a version already fixes (build/grype.yaml). The report by severity is _output/scan/report.md, Grype's own _output/scan/grype.json."
-    vars:
-      SOURCE: '{{.SOURCE | default "_output/usb/root"}}'
-      KIND: '{{.KIND | default "dir"}}'
+    desc: "Scan the stick's baked root (_output/usb/root, task usb) for vulnerabilities with Grype; fails on a Critical or High a version already fixes (build/grype.yaml). The report by severity is _output/scan/report.md, Grype's own _output/scan/grype.json."
     cmds:
       # An earlier scan's report is gone first: a scan that never ran must not leave one to read.
       - rm -f _output/scan/grype.json && mkdir -p _output/scan/grype-db _output/scan/tmp
       # The report is written whether the scan passed or not; the scan's status is the task's.
       - >-
-        rc=0; docker run --rm -u {{.UID}} -v {{.ROOT_DIR}}/{{.SOURCE}}:/source:ro -v {{.ROOT_DIR}}/_output/scan:/scan
+        rc=0; docker run --rm -u {{.UID}} -v {{.ROOT_DIR}}/_output/usb/root:/source:ro -v {{.ROOT_DIR}}/_output/scan:/scan
         -v {{.ROOT_DIR}}/build/grype.yaml:/grype.yaml:ro -e GRYPE_DB_CACHE_DIR=/scan/grype-db -e TMPDIR=/scan/tmp
-        {{.GRYPE_IMAGE}} -c /grype.yaml -q {{.KIND}}:/source -o json=/scan/grype.json || rc=$?;
+        {{.GRYPE_IMAGE}} -c /grype.yaml -q dir:/source -o json=/scan/grype.json || rc=$?;
         go run ./cmd/image scan-report || exit 1; exit $rc
 
   test:usb:
@@ -456,11 +453,6 @@ tasks:
         vars: {CMD: forge -stick _output/lifecycle/v2.raw, OWN: _output/lifecycle}
       - go run ./cmd/image lifecycle -keys {{.TEST_KEYS}}
 
-  labels:
-    desc: "Create or update the repository's issue labels from .github/labels.json, never deleting one it does not list: GITHUB_REPOSITORY and GITHUB_TOKEN; task labels -- -dry-run prints what would change."
-    cmds:
-      - go run ./cmd/watch labels {{.CLI_ARGS}}
-
   # The forks the recipes build from (the theme, the icons, the cursor, the extensions) follow
   # their upstream through cmd/fork: sync merges, check verifies the tree, pin moves the recipe.
   # The checkouts sit beside this repository, one per Construct-Linux repository, with upstream
@@ -515,10 +507,16 @@ tasks:
         claude -p "Use the fork-merge skill on the recipe {{.CLI_ARGS}}; its merge report is in _output/fork/.
         Resolve, check, commit the merge, pin, and update the recipe's comment. Push nothing."
 
-  watch:
-    desc: "Open, update or close the issues of what needs a person: a Critical or High a version fixes in the latest release (-grype FILE, Grype's report of its SBOM), a new kernel series or point release, a new GNOME major, Intel's microcode, the pins in build/versions.env and build/host.env behind upstream, the forks the recipes build from behind their upstream. GITHUB_REPOSITORY and GITHUB_TOKEN; task watch -- -dry-run changes nothing."
+  renovate:
+    desc: "Renovate over the repository, as .github/renovate.json says: a pull request for each version behind upstream, its digests with it (image sums), and the dashboard issue of them all. RENOVATE_TOKEN and GITHUB_REPOSITORY, as the updates workflow gives them; task renovate -- --platform=local --dry-run=lookup says what this checkout's would be, with GITHUB_COM_TOKEN, and changes nothing."
     cmds:
-      - go run ./cmd/watch run {{.CLI_ARGS}}
+      # The one program of ours it runs, static: the container has no Go of go.mod's yet.
+      - CGO_ENABLED=0 go build -o _output/renovate/image ./cmd/image
+      - >-
+        docker run --rm -v {{.ROOT_DIR}}/_output/renovate/image:/usr/local/bin/image:ro -v {{.ROOT_DIR}}:/work -w /work
+        -e RENOVATE_TOKEN -e GITHUB_COM_TOKEN -e LOG_LEVEL -e RENOVATE_REPOSITORIES="$GITHUB_REPOSITORY"
+        -e RENOVATE_ALLOWED_COMMANDS='["^image sums "]' -e RENOVATE_ONBOARDING=false
+        {{.RENOVATE_IMAGE}} renovate {{.CLI_ARGS}}
 
   # A release. It is built on an EC2 machine that exists for this one job (infra builder.tf): the
   # keys are KMS's and never leave it, and nothing is left running after. infra's release workflow
@@ -632,14 +630,14 @@ tasks:
     internal: true
     cmds:
       # Each task's output goes to _output/logs, which infra copies to the logs bucket. Once the
-      # harness is reached, its checks are filed however the job ends (cmd/watch harness): a check
+      # harness is reached, its checks are filed however the job ends (cmd/issues): a check
       # that fails opens its issue or comments on it, one that passes closes it. A defer that fails
       # does not fail the task, so an issue not filed never stops a release.
       - mkdir -p _output/logs
       - defer: >-
           GITHUB_REPOSITORY=$(git remote get-url origin | sed -E 's#^https://github.com/##; s#\.git$##')
           GITHUB_TOKEN=$(construct-github-token)
-          go run ./cmd/watch harness -commit $(git rev-parse HEAD) -builder "$CONSTRUCT_BUILDER"
+          go run ./cmd/issues -commit $(git rev-parse HEAD) -builder "$CONSTRUCT_BUILDER"
       - set -o pipefail; task test:usb 2>&1 | tee _output/logs/test-usb.log
       - set -o pipefail; task test:lifecycle 2>&1 | tee _output/logs/test-lifecycle.log
 

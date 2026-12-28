@@ -28,8 +28,8 @@ the advisory published with it, crediting you unless you would rather not be nam
 
 ## What does not
 
-- a known CVE in a package: the release's Grype scan finds it, and `task watch` opens a public
-  issue (label `security`) for each Critical or High that a newer version fixes;
+- a known CVE in a package: the release's Grype scan finds it, stops the release for a Critical
+  or High that a newer version fixes, and publishes its whole report with the release;
 - a flaw in Wolfi, GNOME, the kernel or another upstream that CONSTRUCT ships as it is: report it
   to that project; tell us too if it is serious, and we take its fix early;
 - a machine whose owner turned Secure Boot off or enrolled their own keys.

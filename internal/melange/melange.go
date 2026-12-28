@@ -1,6 +1,6 @@
 // Package melange reads the recipes in recipes/, melange's YAML, for what the build, the locks,
-// the forks and the weekly watch need of them: the package a recipe makes and at which version
-// and epoch, its subpackages, what its build and its package need, what its git-checkouts clone
+// the forks and Renovate's bumps need of them: the package a recipe makes and at which version
+// and epoch, its subpackages, what its build and its package need, what it fetches and clones
 // and what its patch steps apply. It is the one reader of them, line by line - no YAML library -
 // in the layout melange's own recipes use, two spaces a level; a name or a source it cannot make
 // is refused, not guessed.
@@ -30,6 +30,8 @@ type Recipe struct {
 	Makes []string
 	// Checkouts are its git-checkouts, in the recipe's order.
 	Checkouts []Checkout
+	// Fetches are its fetches, in the recipe's order.
+	Fetches []Fetch
 	// Patches are what its patch steps apply, in order, named as the steps name them: from the
 	// directory melange builds in, the recipes'.
 	Patches []string
@@ -38,6 +40,10 @@ type Recipe struct {
 // Checkout is a git-checkout, its ${{...}} substituted: the repository, the branch or the tag it
 // clones, and the commit it expects.
 type Checkout struct{ Repository, Branch, Tag, Commit string }
+
+// Fetch is a fetch, its ${{...}} substituted: what it downloads and the SHA-256 it expects, "" for
+// one that expects another digest.
+type Fetch struct{ URI, SHA256 string }
 
 // PkgVer is the version every package of the recipe is built at, as apk and the apk's .PKGINFO
 // say it: version-r<epoch>.
@@ -62,15 +68,15 @@ func Read(path string) (Recipe, error) {
 	defer f.Close()
 	r := Recipe{File: strings.TrimSuffix(filepath.Base(path), ".yaml")}
 	vals := map[string]string{} // what ${{group.key}} stands for, by "group.key"
-	var transforms, checkouts, patches, subs []map[string]string
+	var transforms, checkouts, fetches, patches, subs []map[string]string
 	data := map[string][]string{} // the keys of each of the recipe's data ranges, by its name
 	var top, list, dataRange string
-	var cur map[string]string // the git-checkout, patch step or var-transform being read
+	var cur map[string]string // the git-checkout, fetch, patch step or var-transform being read
 	// The lists of what the recipe needs, by the top-level key they are under: its package's
 	// runtime dependencies and its build's environment.
 	needs := map[string]string{"package": "runtime:", "environment": "packages:"}
 	// The steps whose inputs the reader takes, by the pipeline they use.
-	steps := map[string]*[]map[string]string{"git-checkout": &checkouts, "patch": &patches}
+	steps := map[string]*[]map[string]string{"git-checkout": &checkouts, "fetch": &fetches, "patch": &patches}
 	// block is the column of the key whose block scalar's text is being passed over; 0, where no
 	// key under the top level is, when none.
 	curIndent, block := 0, 0
@@ -205,6 +211,13 @@ func Read(path string) (Recipe, error) {
 			return Recipe{}, fmt.Errorf("%s: git-checkout: a repository and one of branch or tag", path)
 		}
 		r.Checkouts = append(r.Checkouts, co)
+	}
+	for _, f := range fetches {
+		uri := subst(f["uri"])
+		if uri == "" || strings.Contains(uri, "${{") {
+			return Recipe{}, fmt.Errorf("%s: fetch: %q is not one this reader substitutes", path, f["uri"])
+		}
+		r.Fetches = append(r.Fetches, Fetch{URI: uri, SHA256: f["expected-sha256"]})
 	}
 	for _, p := range patches {
 		for _, name := range strings.Fields(subst(p["patches"])) {

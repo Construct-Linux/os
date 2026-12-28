@@ -92,7 +92,13 @@ func fileVerdict(ctx context.Context, gh GitHub, v verdict, open, closed map[str
 	case v.failed && isOpen:
 		return gh.Comment(ctx, i.Number, v.text)
 	case v.failed:
-		return create(ctx, gh, closed, v.key, v.title, v.text+"\n\nA later release:check that passes it closes this issue.", harnessLabels, out)
+		if c, ok := closed[v.key]; ok && c.NotPlanned {
+			fmt.Fprintf(out, "  #%d %s: closed as not planned, not opened again\n", c.Number, v.title)
+			return nil
+		}
+		body := v.text + "\n\nA later release:check that passes it closes this issue.\n\n" + marker(v.key) + "\n"
+		_, err := gh.CreateIssue(ctx, v.title, body, harnessLabels)
+		return err
 	case isOpen:
 		return gh.CloseIssue(ctx, i.Number, v.text)
 	}
@@ -174,15 +180,12 @@ func (at checkRun) failure(run harnessRun, what string) string {
 	return b.String()
 }
 
-// tail is the last n lines of s, and of those no more than max bytes, cut at a line.
-func tail(s string, n, max int) string {
+// tail is the last n lines of s, and of those no more than size bytes, cut at a line.
+func tail(s string, n, size int) string {
 	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	t := strings.Join(lines, "\n")
-	if len(t) > max {
-		t = t[len(t)-max:]
+	t := strings.Join(lines[max(0, len(lines)-n):], "\n")
+	if len(t) > size {
+		t = t[len(t)-size:]
 		if i := strings.IndexByte(t, '\n'); i >= 0 {
 			t = t[i+1:]
 		}
@@ -220,7 +223,7 @@ func readRuns() ([]harnessRun, error) {
 }
 
 func harnessCmd(ctx context.Context, args []string, out io.Writer) error {
-	fl := flag.NewFlagSet("harness", flag.ContinueOnError)
+	fl := flag.NewFlagSet("issues", flag.ContinueOnError)
 	commit := fl.String("commit", "", "the commit release:check checked, which the issues name")
 	builder := fl.String("builder", "", "the builder instance that checked it, whose reports release:log reads")
 	dry := fl.Bool("dry-run", false, "print what would be done, change nothing")
@@ -228,7 +231,7 @@ func harnessCmd(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if *commit == "" {
-		return errors.New("harness: -commit is required")
+		return errors.New("-commit is required")
 	}
 	// Run from the repository's root, as release:check does.
 	runs, err := readRuns()

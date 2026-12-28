@@ -1,6 +1,6 @@
 // Package harness is the harness's report as other programs read it: every check a run made, by
 // name, and whether it passed. cmd/image writes it beside report.txt, whose "MARK name: detail"
-// lines cannot be read back when a name holds ": " ("refuse a stick: ..."); cmd/watch reads it to
+// lines cannot be read back when a name holds ": " ("refuse a stick: ..."); cmd/issues reads it to
 // file the checks release:check fails.
 package harness
 
@@ -16,7 +16,7 @@ const File = "report.json"
 
 // The runs' directories, from the repository's root, where every program runs: the image's
 // tests' (task test, test:usb, with what they drew) and the lifecycle's (with the sticks
-// test:lifecycle makes). cmd/image writes them, cmd/watch and the release notes read them, and
+// test:lifecycle makes). cmd/image writes them, cmd/issues and the release notes read them, and
 // infra's builder copies them under their base names.
 const (
 	TestDir      = "_output/test"

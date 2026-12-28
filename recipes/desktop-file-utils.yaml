@@ -1,3 +1,4 @@
+# renovate: datasource=gitlab-tags packageName=xdg/desktop-file-utils
 package:
   name: desktop-file-utils
   version: "0.28"
