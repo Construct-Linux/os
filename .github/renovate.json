@@ -285,6 +285,13 @@
       "allowedVersions": "/^4\\./"
     },
     {
+      "description": "1.1 and later need libfyaml, which Wolfi does not ship.",
+      "matchFileNames": [
+        "recipes/appstream.yaml"
+      ],
+      "allowedVersions": "/^1\\.0\\./"
+    },
+    {
       "matchFileNames": [
         "recipes/ffmpeg-8.1.yaml"
       ],
