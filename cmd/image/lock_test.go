@@ -115,23 +115,16 @@ func TestLockWorld(t *testing.T) {
 	}
 }
 
-func TestOutdated(t *testing.T) {
-	l := lock.File{Ours: pins("pcsc-lite=2.5.3-r1"), Wolfi: pins("zlib=1.3.2.1_rc20260917-r0", "mesa-libs=18.0_rc20260919-r0", "gone=1-r0", "nettle=3.10.2-r2")}
+func TestPassed(t *testing.T) {
 	recipes := []melange.Recipe{{File: "pcsc-lite", Name: "pcsc-lite", Version: "2.5.3", Epoch: 1}, {File: "gdm", Name: "gdm", Version: "49.1", Epoch: 2}}
-	// The index lists a package's versions in no order: the newest is apk's, not the last or the
-	// first line's. A recipe at Wolfi's own version has not been passed.
+	// The index lists a package's versions in no order, a subpackage's too: the newest is apk's,
+	// not the last or the first line's. A recipe at Wolfi's own version has not been passed.
 	recipes = append(recipes, melange.Recipe{File: "nettle", Name: "nettle", Version: "3.10.2", Epoch: 2})
 	index := []apkPackage{
-		{Name: "zlib", Version: "1.3.2.1_rc20260917-r0", Origin: "zlib"}, {Name: "zlib", Version: "1.3.2.1_rc20260921-r0", Origin: "zlib"},
-		{Name: "zlib", Version: "1.3.2.1_rc20260919-r0", Origin: "zlib"},
-		{Name: "mesa-libs", Version: "18.0_rc20260919-r0", Origin: "mesa"}, {Name: "mesa-libs", Version: "18.0-r0", Origin: "mesa"},
 		{Name: "nettle", Version: "3.10.2-r2", Origin: "nettle"},
 		{Name: "pcsc-lite", Version: "2.5.2-r0", Origin: "pcsc-lite"}, {Name: "pcsc-lite-doc", Version: "2.5.4-r0", Origin: "pcsc-lite"},
 		{Name: "pcsc-lite", Version: "2.5.3-r0", Origin: "pcsc-lite"},
 		{Name: "gdm", Version: "49.1-r1", Origin: "gdm"},
-	}
-	if got, want := strings.Join(outdated(l, index), "\n"), "mesa-libs 18.0_rc20260919-r0 18.0-r0\nzlib 1.3.2.1_rc20260917-r0 1.3.2.1_rc20260921-r0"; got != want {
-		t.Errorf("pins:\n%s\nwant:\n%s", got, want)
 	}
 	if got, want := strings.Join(passed(recipes, index), "\n"), "pcsc-lite 2.5.3-r1 2.5.4-r0"; got != want {
 		t.Errorf("recipes:\n%s\nwant:\n%s", got, want)
@@ -182,85 +175,16 @@ func TestUnlocked(t *testing.T) {
 	}
 }
 
-// The locks in the repository pin every package the configurations name, or know it as
-// provided: a package added without task lock would come in at whatever version Wolfi has that
-// hour. CI's check, which builds no root.
-func TestLocksCoverConfigs(t *testing.T) {
-	t.Chdir("../..")
-	for _, root := range lock.Roots {
-		l, err := lock.Read(root.Lock)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(l.Pinned()) == 0 {
-			t.Fatalf("%s pins nothing: task lock", root.Lock)
-		}
-		names, err := configList(root.Config, "packages")
-		if err != nil {
-			t.Fatal(err)
-		}
-		provided := map[string]bool{}
-		for _, p := range l.Provided {
-			provided[p] = true
-		}
-		for _, n := range l.Uncovered(names) {
-			if !provided[n] {
-				t.Errorf("%s names %s, which %s does not pin: task lock", root.Config, n, root.Lock)
-			}
-		}
-	}
-}
-
-// The locks pin each recipe's packages at the recipe's version and epoch: a recipe bumped without
-// task lock builds a package the lock refuses, and apko on the release builder found out
-// (construct-brand at r5, the lock at r4). A recipe the lock pins only through its subpackages
-// (openssh's client and server, ffmpeg's libraries) is held to it too, and so is a package of a
-// recipe that is gone. CI's check, which builds no root.
-func TestLocksPinRecipesAtTheirBuild(t *testing.T) {
-	stale := func(dir string) []string {
-		recipes, err := melange.ReadDir(filepath.Join(dir, "recipes"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var lines []string
-		for _, root := range lock.Roots {
-			l, err := lock.Read(filepath.Join(dir, root.Lock))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, off := range offRecipe(l.Ours, recipes) {
-				lines = append(lines, root.Lock+" pins "+off+": task build -- <recipe>, then task lock")
-			}
-		}
-		return lines
-	}
-	for _, line := range stale("../..") {
-		t.Error(line)
-	}
-	dir := t.TempDir()
-	writeTree(t, dir, map[string]string{
-		"recipes/openssh.yaml": "package:\n  name: openssh\n  version: 10.2_p1\n  epoch: 2\n\nsubpackages:\n  - name: ${{package.name}}-client\n",
-		"image/apko.lock.yaml": "include: image/apko.yaml\ncontents:\n  packages:\n    # recipes/' packages, at their build in packages/.\n" +
-			"    - gone-doc=1-r0 # gone\n    - openssh-client=10.2_p1-r1 # openssh\n    # Wolfi's: as pinned, or at Wolfi's newest with task lock -- -all.\n    - zlib=1.3.1-r0\n",
-		"image/initrd/apko.lock.yaml": "include: image/initrd/apko.yaml\ncontents:\n  packages:\n    # recipes/' packages, at their build in packages/.\n" +
-			"    # Wolfi's: as pinned, or at Wolfi's newest with task lock -- -all.\n    - zlib=1.3.1-r0\n",
-	})
-	got := strings.Join(stale(dir), "\n")
-	for _, want := range []string{"pins openssh-client=10.2_p1-r1", "pins gone-doc=1-r0"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("a lock that %s is not held to its recipe:\n%s", want, got)
-		}
-	}
-}
-
 // What a recipe's file says it makes is what melange made of it: every package the locks pin from
 // packages/ is one its origin's recipe declares, a subpackage named from a range or the package's
-// name too. The builds' order is decided by the declared names, before anything is built.
+// name too. The builds' order is decided by the declared names, before anything is built. A recipe
+// that moved since the locks' release is held to it by the next one's.
 func TestRecipesDeclareWhatTheLocksPin(t *testing.T) {
 	recipes, err := melange.ReadDir("../../recipes")
 	must(t, err)
-	makes := map[string]bool{}
+	makes, at := map[string]bool{}, map[string]string{}
 	for _, r := range recipes {
+		at[r.Name] = r.PkgVer()
 		for _, p := range r.Makes {
 			makes[r.Name+" "+p] = true
 		}
@@ -269,7 +193,7 @@ func TestRecipesDeclareWhatTheLocksPin(t *testing.T) {
 		l, err := lock.Read(filepath.Join("../..", root.Lock))
 		must(t, err)
 		for _, p := range l.Ours {
-			if !makes[p.Origin+" "+p.Name] {
+			if p.Version == at[p.Origin] && !makes[p.Origin+" "+p.Name] {
 				t.Errorf("%s pins %s, made by %s, whose recipe does not declare it", root.Lock, p.Name, p.Origin)
 			}
 		}
@@ -403,14 +327,14 @@ func TestLockWriteWritesBothLocksOrNeither(t *testing.T) {
 
 // task lock -- <argument> is -all or nothing: a misspelling (-al, all) is refused before anything
 // is written, not taken for a lock that keeps Wolfi's pins, and --all is -all, as Go's flags take
-// it. So is any other argument of lock outdated and lock passed, and lock pins of any root but tools.
+// it. So is any other argument of lock passed, and lock pins of any root but tools.
 func TestLockRefusesAnArgumentItDoesNotTake(t *testing.T) {
 	zlib := resolvedPackage{"zlib", "https://packages.wolfi.dev/os/x86_64/zlib-1.3.2-r0.apk", "1.3.2-r0"}
 	foo := resolvedPackage{"foo", "/work/packages/x86_64/foo-1.0-r0.apk", "1.0-r0"}
 	// A checkout lock write would take: a command it does not know is refused, not taken for one.
 	resolved := map[string][]resolvedPackage{"rootfs.newest.json": {zlib}, "initrd.newest.json": {zlib}, "tools.newest.json": {zlib}, "rootfs.lock.json": {foo, zlib}, "initrd.lock.json": {foo, zlib}, "tools.lock.json": {foo, zlib}}
 	world := filepath.Join(out, "lock", "rootfs.world.yaml")
-	for _, args := range [][]string{{}, {"wrte"}, {"pins", "rootfs"}, {"world", "tools"}, {"world", "-al"}, {"world", "all"}, {"world", "-all", "x"}, {"write", "--al"}, {"outdated", "-all"}, {"passed", "x"}} {
+	for _, args := range [][]string{{}, {"wrte"}, {"pins", "rootfs"}, {"world", "tools"}, {"world", "-al"}, {"world", "all"}, {"world", "-all", "x"}, {"write", "--al"}, {"outdated"}, {"passed", "x"}} {
 		t.Chdir(lockCheckout(t, resolved))
 		before, err := os.ReadFile(lock.Roots["rootfs.tar"].Lock)
 		must(t, err)
@@ -499,39 +423,21 @@ func lockWolfi(t *testing.T, db string) {
 	writeFile(t, "image/apko.yaml", []byte("contents:\n  repositories:\n    - ./packages\n    - "+srv.URL+"/os\n  packages:\n    - foo\n    - zlib\n"))
 }
 
-// lock outdated says, as Markdown, each lock's Wolfi pins the index has newer, a table a lock
-// and none for a lock with nothing to move, and the recipes Wolfi's package passed; lock passed
-// fails on those recipes alone. An index that cannot be read is an error, not an empty report.
-func TestLockOutdatedAndPassed(t *testing.T) {
+// lock passed fails on the recipes Wolfi's package has climbed above, by name, and passes with
+// none; an index it cannot read is an error, not a recipe nobody passed.
+func TestLockPassed(t *testing.T) {
 	t.Chdir(lockCheckout(t, nil))
-	writeFile(t, "image/initrd/apko.lock.yaml", []byte("include: image/initrd/apko.yaml\ncontents:\n  packages:\n    # recipes/' packages, at their build in packages/.\n"+
-		"    - foo=1.0-r0 # foo\n    # Wolfi's: as pinned, or at Wolfi's newest with task lock -- -all.\n    - zlib=1.3.2-r0\n"))
-	lockWolfi(t, "P:zlib\nV:1.3.2-r0\no:zlib\n\nP:foo\nV:1.1-r0\no:foo\n\n")
-	printed, err := printedBy(t, func() error { return lockCmd([]string{"outdated"}) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"\n### image/apko.lock.yaml\n\n| package | pinned | Wolfi's newest |\n|---|---|---|\n| zlib | 1.3.1-r0 | 1.3.2-r0 |\n",
-		"\n### recipes Wolfi's package passed\n\n| recipe | ours | Wolfi's |\n|---|---|---|\n| foo | 1.0-r0 | 1.1-r0 |\n"} {
-		if !strings.Contains(printed, want) {
-			t.Errorf("lock outdated does not say %q:\n%s", want, printed)
-		}
-	}
-	if strings.Contains(printed, "image/initrd/apko.lock.yaml") {
-		t.Errorf("a lock with nothing to move has a table:\n%s", printed)
-	}
+	lockWolfi(t, "P:foo\nV:1.1-r0\no:foo\n\n")
 	if err := lockCmd([]string{"passed"}); err == nil || !strings.Contains(err.Error(), "foo 1.0-r0 1.1-r0") {
 		t.Errorf("lock passed with Wolfi's foo above the recipe's: %v", err)
 	}
-	lockWolfi(t, "P:zlib\nV:1.3.2-r0\no:zlib\n\nP:foo\nV:1.0-r0\no:foo\n\n")
+	lockWolfi(t, "P:foo\nV:1.0-r0\no:foo\n\n")
 	if err := lockCmd([]string{"passed"}); err != nil {
 		t.Errorf("lock passed with Wolfi's foo at the recipe's: %v", err)
 	}
 	writeFile(t, "image/apko.yaml", []byte("contents:\n  repositories:\n    - ./packages\n"))
-	for _, cmd := range []string{"outdated", "passed"} {
-		if printed, err := printedBy(t, func() error { return lockCmd([]string{cmd}) }); err == nil {
-			t.Errorf("lock %s without Wolfi's index passed:\n%s", cmd, printed)
-		}
+	if err := lockCmd([]string{"passed"}); err == nil {
+		t.Error("lock passed without Wolfi's index")
 	}
 }
 

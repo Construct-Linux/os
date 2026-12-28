@@ -11,7 +11,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/Construct-Linux/os/internal/apkver"
 	"github.com/Construct-Linux/os/internal/lock"
@@ -32,8 +31,8 @@ import (
 // versions, or at Wolfi's newest with -all. Nothing else writes a pin: a version taken from Wolfi's
 // index without resolving can need what no other pin satisfies (nettle 4.0 beside a gnutls built
 // for nettle~3) or bring a dependency no pin carries, and the builder finds that out two hours
-// later. image lock outdated, which the lock workflow runs every Monday, says what task lock -all
-// would move, and moves nothing.
+// later. A release writes the locks it is built from (task release:lock), so the ones on main are
+// the last release's.
 
 // configList is a list of a configuration's contents, packages or repositories, in its order.
 func configList(path, list string) ([]string, error) {
@@ -200,26 +199,6 @@ func changes(old, new lock.File) []string {
 	return out
 }
 
-// outdated are the lines of what task lock -all would look at in l: each Wolfi pin the index has
-// a newer version of, "name pinned newest", sorted. Only apko's resolution says which of the
-// newer versions a lock can take together.
-func outdated(l lock.File, index []apkPackage) []string {
-	newest := map[string]string{}
-	for _, p := range index {
-		if cur, ok := newest[p.Name]; !ok || apkver.Compare(p.Version, cur) > 0 { //nomutant:conditionals-boundary versions apk orders equal are one version, newer than a pin or not alike
-			newest[p.Name] = p.Version
-		}
-	}
-	var pins []string
-	for _, p := range l.Wolfi {
-		if v := newest[p.Name]; v != "" && apkver.Compare(v, p.Version) > 0 {
-			pins = append(pins, p.Name+" "+p.Version+" "+v)
-		}
-	}
-	sort.Strings(pins)
-	return pins
-}
-
 // passed are the recipes Wolfi's own package of has climbed above, by origin, a subpackage too:
 // "recipe ours Wolfi's", sorted. task lock refuses them until the recipe's version or epoch is
 // above Wolfi's. They are the recipes' and the index's, whichever lock pins them.
@@ -256,14 +235,14 @@ func unlocked(l lock.File, db []apkPackage) []string {
 }
 
 // lockCmd is image lock write [-all], which writes the locks from what apko lock resolved into
-// _output/lock and says what changed, image lock outdated, which says as Markdown what Wolfi
-// has newer than the locks and writes nothing, or image lock pins tools, what task tools installs.
+// _output/lock and says what changed, image lock passed, the recipes Wolfi's package has climbed
+// above, or image lock pins tools, what task tools installs.
 func lockCmd(args []string) error {
-	const usage = "lock world [-all] | lock write [-all] | lock outdated | lock passed | lock pins tools"
+	const usage = "lock world [-all] | lock write [-all] | lock passed | lock pins tools"
 	if len(args) == 2 && args[0] == "pins" && args[1] == "tools" {
 		return lockPins(os.Stdout, lock.Roots["tools"])
 	}
-	if len(args) == 0 || (args[0] != "world" && args[0] != "write" && args[0] != "outdated" && args[0] != "passed") {
+	if len(args) == 0 || (args[0] != "world" && args[0] != "write" && args[0] != "passed") {
 		return errors.New(usage)
 	}
 	// An argument it does not take is refused: a misspelt -all taken for nothing would make a
@@ -279,13 +258,10 @@ func lockCmd(args []string) error {
 	if fl.NArg() > 0 {
 		return fmt.Errorf("lock %s takes no %q: %s", args[0], fl.Arg(0), usage)
 	}
-	roots := []lock.Root{lock.Roots["rootfs.tar"], lock.Roots["initrd.tar"], lock.Roots["tools"]}
-	switch args[0] {
-	case "outdated":
-		return lockOutdated(roots)
-	case "passed":
+	if args[0] == "passed" {
 		return lockPassed()
 	}
+	roots := []lock.Root{lock.Roots["rootfs.tar"], lock.Roots["initrd.tar"], lock.Roots["tools"]}
 	if args[0] == "world" {
 		for _, root := range roots {
 			resolved, err := readResolution(filepath.Join(out, "lock", root.Name+".newest.json"))
@@ -376,38 +352,6 @@ func lockPins(w io.Writer, root lock.Root) error {
 			return err
 		}
 	}
-	return nil
-}
-
-// lockOutdated prints what outdated finds in each lock against Wolfi's index of now, then the
-// recipes Wolfi passed.
-func lockOutdated(roots []lock.Root) error {
-	index, err := readWolfiIndex()
-	if err != nil {
-		return err
-	}
-	recipes, err := melange.ReadDir("recipes")
-	if err != nil {
-		return err
-	}
-	fmt.Printf("Wolfi's index on %s, against the locks. task lock -- -all resolves what can move together; task build -- <recipe> first for a recipe Wolfi passed.\n", time.Now().UTC().Format("2006-01-02"))
-	table := func(title, head string, rows []string) {
-		if len(rows) == 0 {
-			return
-		}
-		fmt.Printf("\n### %s\n\n| %s |\n|---|---|---|\n", title, head)
-		for _, r := range rows {
-			fmt.Printf("| %s |\n", strings.Join(strings.Fields(r), " | "))
-		}
-	}
-	for _, root := range roots {
-		l, err := lock.Read(root.Lock)
-		if err != nil {
-			return err
-		}
-		table(root.Lock, "package | pinned | Wolfi's newest", outdated(l, index))
-	}
-	table("recipes Wolfi's package passed", "recipe | ours | Wolfi's", passed(recipes, index))
 	return nil
 }
 

@@ -199,26 +199,6 @@ tasks:
       - task: initrd
       - task: tools
 
-  lock:outdated:
-    desc: "Say, as Markdown, what Wolfi's index has newer than the locks and which recipes Wolfi's own package passed. Writes nothing: task lock -- -all moves the pins. The lock workflow runs it every Monday."
-    cmds:
-      - go run ./cmd/image lock outdated
-
-  update:
-    desc: "Bring the checkout up to date for a release: stop at a recipe Wolfi passed, which is a person's to move, then drop what no recipe makes, build what packages/ lacks, move every Wolfi pin to its newest (task lock -- -all, which builds both roots), and task check; with CONSTRUCT_PACKAGES_BUCKET set, the builder's cache first (task cache:pull). The forks and the kernel are not in it: a fork's merge can need a person (task fork:update), and the kernel moves with build/versions.env. Then commit, push and task release."
-    cmds:
-      # First, as it needs a person: a recipe Wolfi passed is moved by hand, and lock -all would
-      # end in apko's conflict between the two packages instead of naming it.
-      - go run ./cmd/image lock passed
-      # Without the cache, a checkout that has built nothing builds every recipe here, for hours.
-      - '{{if .CONSTRUCT_PACKAGES_BUCKET}}task cache:pull{{else}}echo "update: CONSTRUCT_PACKAGES_BUCKET is not set, so what packages/ lacks is built here"{{end}}'
-      - task: packages:prune
-      - task: packages
-      - task: lock
-        vars: {CLI_ARGS: -all}
-      - task: check
-      - git status --short image/
-
   tools:
     desc: The container the root is laid in, and this repository's programs for it (cmd/image) and for the root (cmd/construct).
     deps: [keygen]
@@ -542,12 +522,11 @@ tasks:
 
   # A release. It is built on an EC2 machine that exists for this one job (infra builder.tf): the
   # keys are KMS's and never leave it, and nothing is left running after. infra's release workflow
-  # (or task release) launches it; the builder runs release:check, release:build, release:lock or
-  # release:weekly, the workflow's every Monday; a person promotes what testing proved
-  # (release:promote).
+  # (or task release) launches it; the builder runs release:build, every Monday and when a person
+  # asks, or release:check; a person promotes what testing proved (release:promote).
 
   release:
-    desc: "Launch an EC2 builder (infra) for this commit, which runs JOB - release:build by default, release:check for the harness alone, release:lock for task lock, release:weekly for every pin moved and released - and terminates, at 2 hours at the latest. NEW=true for the first release, which starts dl's and testing's indexes. The commit must be pushed; needs AWS credentials. infra's release workflow does the same from GitHub Actions. Follow it with task release:log."
+    desc: "Launch an EC2 builder (infra) for this commit, which runs JOB - release:build by default, release:check for the harness without the release - and terminates, at 3 hours at the latest. NEW=true for the first release, which starts dl's and testing's indexes. The commit must be pushed; needs AWS credentials. infra's release workflow does the same from GitHub Actions. Follow it with task release:log."
     vars:
       COMMIT:
         sh: git rev-parse HEAD
@@ -557,8 +536,8 @@ tasks:
         msg: commit first - the builder builds the commit, not this checkout
       - sh: git fetch -q origin main && git merge-base --is-ancestor {{.COMMIT}} origin/main
         msg: push to main first - the builder clones the commit from GitHub, and builds only main's
-      - sh: '[ "{{.JOB}}" = release:build ] || [ "{{.JOB}}" = release:check ] || [ "{{.JOB}}" = release:lock ] || [ "{{.JOB}}" = release:weekly ]'
-        msg: JOB is release:build, release:check, release:lock or release:weekly
+      - sh: '[ "{{.JOB}}" = release:build ] || [ "{{.JOB}}" = release:check ]'
+        msg: JOB is release:build or release:check
     cmds:
       # What would fail melange's clone fails here, not on a builder 25 minutes in.
       - go run ./cmd/image packages sources
@@ -573,18 +552,42 @@ tasks:
       - go run ./cmd/image release-log {{.CLI_ARGS}}
 
   release:check:
-    desc: "On the builder (CONSTRUCT_BUILDER): task check against the newest release, the cache, the recipes it lacks, the kernel, firmware and QEMU it lacks, then the harness on a test build - task test:usb and task test:lifecycle - and the cache back. Each harness check that fails opens an issue, or comments on its open one, and one that passes closes it. Nothing is signed with KMS or published; the reports are in the logs bucket. A release runs it first."
+    desc: "On the builder (CONSTRUCT_BUILDER): what a release of this commit of main would be, tested and not released - release:lock, then the harness on a test build. The lock commit stays on the builder."
+    cmds:
+      - task: release:lock
+      - task: release:harness
+
+  release:build:
+    desc: "On the builder (CONSTRUCT_BUILDER), for main's head: the one way a release is made. Every channel's index signed again (release:resign); every Wolfi pin moved (release:lock); then, unless main and its pins are a release's already, the harness, the locks' commit put on main, and the release built with the next vYYYYMMDD.N, signed with KMS, scanned, published and offered to testing. infra's release workflow runs it every Monday, and a person whenever one is wanted."
     preconditions:
       - sh: test -n "$CONSTRUCT_BUILDER"
-        msg: release:check runs on the builder (infra's release workflow, or task release JOB=release:check, launches one)
-      # Only main's commits are checked and released: what testing receives is what main holds. The
-      # one other is release:weekly's: a single commit over main that changes the locks and nothing
-      # else, which release:build puts on main once the harness passed it.
-      - sh: >-
-          git merge-base --is-ancestor HEAD origin/main ||
-          { ! git rev-parse -q --verify HEAD^2 >/dev/null && git merge-base --is-ancestor HEAD^ origin/main &&
-          git diff --quiet HEAD^ HEAD -- . ':!image/apko.lock.yaml' ':!image/initrd/apko.lock.yaml' ':!build/tools/apko.lock.yaml'; }
-        msg: "the builder builds main's commits only, or one over main that changes the locks alone"
+        msg: release:build runs on the builder (infra's release workflow, or task release, launches one)
+      # The locks' commit goes on main by a push that is no force: over main's head, or not at all.
+      - sh: '[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]'
+        msg: "release:build releases main's head only"
+    vars:
+      HEAD_RELEASED: git describe --tags --exact-match --match 'v[0-9]*' HEAD >/dev/null 2>&1
+    cmds:
+      # First, so that a week whose build fails, or has nothing new, still keeps every channel's
+      # index current: a channel no release reaches is otherwise refused by every machine once its
+      # index is past its day.
+      - task: release:resign
+      - task: release:lock
+      - cmd: >-
+          echo "release:build: nothing new since $(git describe --tags --exact-match --match 'v[0-9]*' HEAD), released from this commit"
+        if: '{{.HEAD_RELEASED}}'
+      - task: release:ship
+        vars: {NEW: '{{.NEW}}'}
+        if: '! {{.HEAD_RELEASED}}'
+
+  release:lock:
+    desc: "On the builder: task check against the newest release, the cache, what it lacks - recipes, kernel, firmware, QEMU - every Wolfi pin at its newest (task lock -- -all), and the locks it moved committed here. A release builds what this leaves, so the locks on main are the last release's: a recipe or image/apko.yaml moves without them."
+    internal: true
+    preconditions:
+      - sh: test -n "$CONSTRUCT_BUILDER"
+        msg: a release is checked and built on the builder (infra's release workflow, or task release, launches one)
+      - sh: git merge-base --is-ancestor HEAD origin/main
+        msg: "the builder builds main's commits only"
     vars:
       # The base task check compares with: the newest release, which machines last updated to and
       # whose packages the cache holds. Without one - no tag, or a clone without the history -
@@ -592,7 +595,7 @@ tasks:
       RELEASED:
         sh: git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD
     cmds:
-      - echo "check of $(git rev-parse --short HEAD)"
+      - echo "locks of $(git rev-parse --short HEAD)"
       # Declared before cache push, so it runs after it: the failed recipes and the end of their
       # logs are the last lines of the job's log, which infra's release workflow shows, instead of
       # whatever the kernel, building beside them, printed for twenty minutes after.
@@ -604,6 +607,9 @@ tasks:
       # failed its check is on main all the same, and the release is built and KMS-signed from it.
       - task: check
         vars: {CONSTRUCT_BASE_REF: '{{.RELEASED}}'}
+      # A recipe Wolfi passed is moved by hand; task lock would end in apko's conflict between the
+      # two packages instead of naming it.
+      - go run ./cmd/image lock passed
       - task: cache:pull
       # The cache goes back however the job ends: what a failed check built is not built again.
       - defer: go run ./cmd/image cache push
@@ -612,9 +618,19 @@ tasks:
       # and the build that resolves to it fails.
       - task: packages:prune
       - task: release:inputs
-      # The harness on a test build of the commit, its roots built from the locks, as a release's
-      # stick is: on the builder, not a person's machine, whose load and disk decide whether the
-      # harness's machines keep their timings.
+      - task: lock
+        vars: {CLI_ARGS: '-all'}
+      - >-
+        if git diff --quiet image/ build/tools/; then echo "release:lock: nothing moved";
+        else git add image/apko.lock.yaml image/initrd/apko.lock.yaml build/tools/apko.lock.yaml &&
+        git -c user.name="construct builder" -c user.email="construct-builder@users.noreply.github.com"
+        commit -q -m "image: the locks of $(git rev-parse --short HEAD)'s release"
+        -m "task lock -- -all on builder $CONSTRUCT_BUILDER, which built both roots and construct-tools from these locks." -m "$(git diff --cached -U0 image/ build/tools/ | grep -E '^[-+] ')"; fi
+
+  release:harness:
+    desc: "On the builder: task test:usb and task test:lifecycle on a test build of the commit, its roots built from the locks as a release's stick is. Each check that fails opens an issue, or comments on its open one, and one that passes closes it. The reports are in the logs bucket."
+    internal: true
+    cmds:
       # Each task's output goes to _output/logs, which infra copies to the logs bucket. Once the
       # harness is reached, its checks are filed however the job ends (cmd/watch harness): a check
       # that fails opens its issue or comments on it, one that passes closes it. A defer that fails
@@ -627,84 +643,20 @@ tasks:
       - set -o pipefail; task test:usb 2>&1 | tee _output/logs/test-usb.log
       - set -o pipefail; task test:lifecycle 2>&1 | tee _output/logs/test-lifecycle.log
 
-  release:lock:
-    desc: "On the builder (CONSTRUCT_BUILDER): task lock for main's commit - the cache, the recipes it lacks, the locks, both roots built from them - and the commit of the locks pushed to the branch lock/<commit>, for a person to put on main. task lock fetches Wolfi's index and every package of both roots, hours on a slow link. Its arguments are task lock's: -- -all moves every Wolfi pin."
-    preconditions:
-      - sh: test -n "$CONSTRUCT_BUILDER"
-        msg: release:lock runs on the builder (infra's release workflow, or task release JOB=release:lock, launches one)
-      - sh: git merge-base --is-ancestor HEAD origin/main
-        msg: "the builder locks main's commits only"
-    vars:
-      BRANCH:
-        sh: echo "lock/$(git rev-parse --short=12 HEAD)"
-    cmds:
-      - echo "lock of $(git rev-parse --short HEAD)"
-      - task: release:lock:commit
-        vars: {CLI_ARGS: '{{.CLI_ARGS}}'}
-      # A person puts the branch on main: it is the builder's, and a run again replaces it.
-      - >-
-        if git merge-base --is-ancestor HEAD origin/main; then :;
-        else git push -q origin "+HEAD:refs/heads/{{.BRANCH}}" && echo "release:lock: pushed {{.BRANCH}}"; fi
-
-  release:lock:commit:
-    desc: "task lock (its CLI_ARGS) from the builder's cache and the recipes it lacks, and the locks it moved committed here, by the builder: release:lock's and release:weekly's."
+  release:ship:
+    desc: "On the builder: the harness, the locks' commit on main, and the release built, signed with KMS, scanned, published and offered to testing. A check that fails stops it before anything is signed."
     internal: true
-    cmds:
-      - defer: >-
-          {{if .EXIT_CODE}}for r in $(sort -u .cache/failed 2>/dev/null); do
-          echo "FAILED: recipe $r (recipes/$r.log)"; tail -30 .cache/logs/$r.log | sed 's/^/  /';
-          done{{end}}
-      - task: cache:pull
-      - defer: go run ./cmd/image cache push
-      - task: packages:prune
-      - task: packages
-      - task: lock
-        vars: {CLI_ARGS: '{{.CLI_ARGS}}'}
-      - >-
-        if git diff --quiet image/ build/tools/; then echo "release:lock:commit: the locks already pin what the recipes build";
-        else git add image/apko.lock.yaml image/initrd/apko.lock.yaml build/tools/apko.lock.yaml &&
-        git -c user.name="construct builder" -c user.email="construct-builder@users.noreply.github.com"
-        commit -q -m "image: lock what the recipes build at $(git rev-parse --short HEAD)"
-        -m "task lock {{.CLI_ARGS}} on builder $CONSTRUCT_BUILDER, which built both roots and construct-tools from these locks." -m "$(git diff --cached -U0 image/ build/tools/ | grep -E '^[-+] ')"; fi
-
-  release:weekly:
-    desc: "On the builder (CONSTRUCT_BUILDER), for main's newest commit: every channel's index signed again (release:resign), every Wolfi pin moved (release:lock with -- -all), then release:build of the commit, which puts the locks' commit on main once the harness passed it. Nothing is built when main and its pins are a release's already. infra's release workflow runs it every week: testing gets every update without a person, and no channel's index nears its best-before day."
-    preconditions:
-      - sh: test -n "$CONSTRUCT_BUILDER"
-        msg: release:weekly runs on the builder (infra's release workflow, or task release JOB=release:weekly, launches one)
-      # The locks' commit goes on main by a push that is no force: over main's head, or not at all.
-      - sh: '[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]'
-        msg: "release:weekly releases main's head only"
-    vars:
-      HEAD_RELEASED: git describe --tags --exact-match --match 'v[0-9]*' HEAD >/dev/null 2>&1
-    cmds:
-      # First, so that a week whose build fails, or has nothing new, still keeps every channel's
-      # index current: a channel no release reaches is otherwise refused by every machine once its
-      # index is past its day.
-      - task: release:resign
-      - task: release:lock:commit
-        vars: {CLI_ARGS: '-all'}
-      - cmd: >-
-          echo "release:weekly: nothing new since $(git describe --tags --exact-match --match 'v[0-9]*' HEAD), released from this commit"
-        if: '{{.HEAD_RELEASED}}'
-      - task: release:build
-        if: '! {{.HEAD_RELEASED}}'
-
-  release:build:
-    desc: "On the builder (CONSTRUCT_BUILDER): release:check, then the release - built with the next vYYYYMMDD.N, signed with KMS - scanned, published and offered to testing."
-    # Where it runs and what it builds are release:check's preconditions, its first step's.
     vars:
       VERSION:
         sh: go run ./cmd/image release-version
     cmds:
       - echo "release {{.VERSION}} of $(git rev-parse --short HEAD)"
-      # A release whose checks fail is not built, and its stick is made from the roots they tested.
-      - task: release:check
-      # release:weekly's commit of the locks goes on main before anything is signed: a release is
-      # of main's commits. No force: a main that moved meanwhile refuses it, and the release stops.
+      - task: release:harness
+      # A release is of main's commits: the locks' commit goes there before anything is signed. No
+      # force: a main that moved meanwhile refuses it, and the release stops.
       - >-
         if git merge-base --is-ancestor HEAD origin/main; then :;
-        else git push -q origin HEAD:refs/heads/main && echo "release:build: put $(git rev-parse --short HEAD) on main"; fi
+        else git push -q origin HEAD:refs/heads/main && echo "release:ship: put $(git rev-parse --short HEAD) on main"; fi
       - task: usb
         vars: {CLI_ARGS: '-version {{.VERSION}}', KMS: 'true'}
       - task: scan
@@ -780,7 +732,7 @@ tasks:
         -version {{.VERSION}}{{if .FROM}} -from {{.FROM}}{{end}}{{if .TO}} -to {{.TO}}{{end}}{{if eq .NEW "true"}} -new{{end}}
 
   release:resign:
-    desc: "Sign every channel's index the dist bucket holds again as it is, current for 30 days more: the same releases, refused as any change is when the index lists nothing as new as the newest release the tags say the channel was given, or one withdrawn. A channel with no index is left without one. release:weekly runs it every week. Signs with the KMS release key; CONSTRUCT_DIST_BUCKET."
+    desc: "Sign every channel's index the dist bucket holds again as it is, current for 30 days more: the same releases, refused as any change is when the index lists nothing as new as the newest release the tags say the channel was given, or one withdrawn. A channel with no index is left without one. release:build runs it first. Signs with the KMS release key; CONSTRUCT_DIST_BUCKET."
     requires: {vars: [CONSTRUCT_DIST_BUCKET]}
     cmds:
       - go run ./cmd/image release resign -bucket {{.CONSTRUCT_DIST_BUCKET}} -key kms:{{.CONSTRUCT_KMS_RELEASE}}
