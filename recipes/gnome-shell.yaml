@@ -1,7 +1,7 @@
 package:
   name: gnome-shell
-  version: "51.1"
-  epoch: 2
+  version: "51.2"
+  epoch: 0
   description: GNOME Shell, the core user interface of the GNOME desktop
   copyright:
     - license: GPL-2.0-or-later
@@ -79,7 +79,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://download.gnome.org/sources/gnome-shell/${{vars.series}}/gnome-shell-${{package.version}}.tar.xz
-      expected-sha256: c1eb08d9651a567ed5d9b2791371f1898e657cf45e75e1d88adefbab807977d6
+      expected-sha256: 70c9439d8f1956acafa92e301c3d95f4f113757db2c1273561d046d2eb5f5399
 
   # The stage under the session's start is the boot's black: firmware, Plymouth and the shell's
   # ground are #000, and GNOME's grey system background would flash between them. The grep fails

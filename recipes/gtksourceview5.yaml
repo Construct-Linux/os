@@ -1,6 +1,6 @@
 package:
   name: gtksourceview5
-  version: 5.22.0
+  version: 5.22.1
   epoch: 0
   description: A text widget adding syntax highlighting and more to GNOME
   copyright:
@@ -26,7 +26,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://download.gnome.org/sources/gtksourceview/${{vars.series}}/gtksourceview-${{package.version}}.tar.xz
-      expected-sha256: 3ebce33c781e65590a450ecd3ffade480d8e3135b52ee996f1620d6c7dffbbff
+      expected-sha256: b06b636c44e6bd6381ba7f9f737953492b1ef493ab2b18985426192001bcc2b3
 
   - uses: meson/configure
     with:

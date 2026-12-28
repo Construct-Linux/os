@@ -1,6 +1,6 @@
 package:
   name: nautilus
-  version: "51.1"
+  version: "51.2"
   epoch: 0
   description: GNOME file manager
   copyright:
@@ -41,7 +41,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://download.gnome.org/sources/nautilus/${{vars.series}}/nautilus-${{package.version}}.tar.xz
-      expected-sha256: a703bc152d18d161d9dab957e2390a36e6246bb5c24de7b15c9624fcfa2f2816
+      expected-sha256: 11e3784441cd59a4696b47ed458dddaacf5b1b616f71686d6738fdbaa4809db1
 
   # extensions off: the image/audio-video property pages need gexiv2, which Wolfi lacks.
   # cloudproviders off: libcloudproviders is not in Wolfi. selinux off: the desktop runs without SELinux.

@@ -1,6 +1,6 @@
 package:
   name: libsoup3
-  version: 3.8.1
+  version: 3.8.2
   epoch: 0
   description: GNOME HTTP client/server library
   copyright:
@@ -33,7 +33,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://download.gnome.org/sources/libsoup/${{vars.series}}/libsoup-${{package.version}}.tar.xz
-      expected-sha256: 5013dcef9136f6f861e6529fca578af50c1f52a39219027fb5aff652d1371a04
+      expected-sha256: 9e15633566bf262f052a7cd5b873538df83477b966ac5c7ca9705b2d0bad9570
 
   # glib-networking is a runtime dependency, not a build one, so the TLS probe is off.
   # NTLM needs Samba's ntlm_auth at runtime; sysprof is not shipped.
