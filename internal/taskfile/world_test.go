@@ -41,7 +41,7 @@ func newWorld(t *testing.T) *world {
 		}
 		w.file(f, string(data))
 	}
-	for _, c := range []string{"basename", "bash", "cat", "cp", "dirname", "find", "flock", "head", "ls", "mkdir", "mktemp", "mv", "rm", "sed", "sh", "sort", "tail", "touch"} {
+	for _, c := range []string{"basename", "bash", "cat", "cmp", "cp", "dirname", "find", "flock", "head", "ls", "mkdir", "mktemp", "mv", "rm", "sed", "sh", "sort", "tail", "touch", "xargs"} {
 		p, err := exec.LookPath(c)
 		if err != nil {
 			t.Fatal(err)

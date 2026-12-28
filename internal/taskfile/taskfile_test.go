@@ -198,6 +198,39 @@ func TestAPruneThatLeavesNoApkLeavesNoIndex(t *testing.T) {
 	}
 }
 
+// A recipe a wave builds before what it needs through a Wolfi package builds once the wave's others
+// have, and a wave after it waits for it; one that never builds stops task packages, tried again
+// only while the others still build.
+func TestPackagesBuildsAgainWhatAWaveBuiltTooEarly(t *testing.T) {
+	for name, c := range map[string]struct {
+		nautilus string
+		ok       bool
+		built    string
+	}{
+		"too early":    {"[ -e libsoup3 ]", true, "nautilus libsoup3 nautilus gdm"},
+		"never builds": {"false", false, "nautilus libsoup3 nautilus"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.stub("go", `first=""; for r in nautilus libsoup3; do [ -e $r ] || first="$first $r"; done
+[ -z "$first" ] || echo $first; [ -e gdm ] || echo gdm`)
+			w.stub("task", `if [ $3 = nautilus ] && ! `+c.nautilus+`; then echo $3 >> .cache/failed; exit 1; fi; touch $3`)
+			out, err := w.task("packages", "JOBS=1")
+			if (err == nil) != c.ok {
+				t.Errorf("task packages: %v\n%s", err, out)
+			}
+			var built []string
+			for _, r := range w.calls("task") {
+				built = append(built, r[len(r)-1])
+			}
+			if got := strings.Join(built, " "); got != c.built {
+				t.Errorf("built %s, want %s\n%s", got, c.built, out)
+			}
+		})
+	}
+}
+
 // The release builder checks a commit as a pull request is checked - task check: gofmt, vet, the
 // Go tests, growth and the recipes' sources - before it builds, signs or publishes anything: a
 // commit whose checks failed on its push is on main all the same. It compares with the newest
