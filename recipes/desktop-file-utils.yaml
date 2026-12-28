@@ -1,7 +1,7 @@
 # renovate: datasource=gitlab-tags packageName=xdg/desktop-file-utils
 package:
   name: desktop-file-utils
-  version: "0.28"
+  version: "0.29"
   epoch: 0
   description: Command line utilities for working with desktop entries
   copyright:
@@ -20,7 +20,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://www.freedesktop.org/software/desktop-file-utils/releases/desktop-file-utils-${{package.version}}.tar.xz
-      expected-sha256: 4401d4e231d842c2de8242395a74a395ca468cd96f5f610d822df33594898a70
+      expected-sha256: 661f225be4c667abc4962f075717db4252b63c84480f6d37b26050d029da8fa0
 
   - uses: meson/configure
 

@@ -4,7 +4,7 @@
 # shader kernels included (Arch's choice; Fedora's "free" build drops encoders that need them).
 package:
   name: intel-media-driver
-  version: 26.3.5
+  version: 26.4.5
   epoch: 0
   description: Intel Media Driver for VAAPI (iHD)
   copyright:
@@ -29,7 +29,7 @@ pipeline:
     with:
       repository: https://github.com/intel/media-driver
       tag: intel-media-${{package.version}}
-      expected-commit: 1b5e6626308a50878b2cd593f7fddc63902597bd
+      expected-commit: 23f86d14d063add894e1dba98519823424071533
 
   # The driver goes where libva's pkg-config says libva looks (its driverdir). INSTALL_DRIVER_SYSCONF
   # would add an /etc/profile.d script forcing LIBVA_DRIVER_NAME=iHD for every GPU; libva picks the

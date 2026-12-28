@@ -1,7 +1,7 @@
 package:
   name: xdg-desktop-portal
-  version: 1.22.1
-  epoch: 1
+  version: 1.22.2
+  epoch: 0
   description: Desktop integration portal
   copyright:
     - license: LGPL-2.1-or-later
@@ -37,7 +37,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://github.com/flatpak/xdg-desktop-portal/releases/download/${{package.version}}/xdg-desktop-portal-${{package.version}}.tar.xz
-      expected-sha256: d4879ddb3d65ff1a8f19187497e6f13dc5d267bcac404a5d501218be355753d3
+      expected-sha256: f2e13b816eccca84d3986fc4cd7fd64234fdd2a2d13b45f76e6ccde30a257473
 
   # flatpak-interfaces off: in 1.22 it only finds flatpak's interface directory for the build
   # summary; the portals Flatpak apps use are built either way.

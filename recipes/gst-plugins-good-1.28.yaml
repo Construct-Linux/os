@@ -5,8 +5,8 @@
 # with vpx on, against Wolfi's libvpx; its melange tests are out, as the harness is the test.
 package:
   name: gst-plugins-good-1.28
-  version: "1.28.8"
-  epoch: 1
+  version: "1.28.10"
+  epoch: 0
   description: GStreamer streaming media framework good plug-ins
   copyright:
     - license: LGPL-2.1
@@ -68,7 +68,7 @@ pipeline:
     with:
       repository: https://github.com/GStreamer/gstreamer
       tag: ${{package.version}}
-      expected-commit: 1b2a95a1b72787cda146b46df9605b168e5b683b
+      expected-commit: fea5694389465beb0db27ded66e40c9be4e705bf
 
   - working-directory: subprojects/gst-plugins-good
     pipeline:

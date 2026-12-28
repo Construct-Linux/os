@@ -1,6 +1,6 @@
 package:
   name: scx
-  version: "1.1.4"
+  version: "1.1.5"
   epoch: 0
   description: sched_ext BPF CPU schedulers (scx_lavd, scx_bpfland, scx_cosmos)
   copyright:
@@ -24,7 +24,7 @@ pipeline:
     with:
       repository: https://github.com/sched-ext/scx
       tag: v${{package.version}}
-      expected-commit: e7b3a219617472cf78880ac424714e52c932db61
+      expected-commit: 9e28779f65603bbab06b62392089adc96b9bcc65
 
   # The schedulers scx_loader may switch to (etc/scx_loader.toml starts lavd); the other
   # schedulers and tools (scxtop, scx_layered ...) are not needed on the desktop. scx_loader

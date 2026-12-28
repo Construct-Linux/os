@@ -1,6 +1,6 @@
 package:
   name: udisks2
-  version: 2.11.2
+  version: 2.12.1
   epoch: 0
   description: Daemon, tools and libraries to manipulate disks
   copyright:
@@ -25,7 +25,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://github.com/storaged-project/udisks/releases/download/udisks-${{package.version}}/udisks-${{package.version}}.tar.bz2
-      expected-sha256: 18630a8aad806bea0bc626ce97e71e50ec82c742956ac1c834a4275f8f22207b
+      expected-sha256: 8ce6fec464c309d6413869b19bc7bc6e80491c36c9a7cb0bd03332712d5d2381
 
   # SMART needs libblockdev's smart plugin, built without it. LVM2,
   # BTRFS, iSCSI and LibStorageMgmt are storage-admin modules with no user

@@ -3,7 +3,7 @@
 # credentials, a reset). Wolfi has no recipe.
 package:
   name: py3-fido2
-  version: "2.2.1"
+  version: "2.3.0"
   epoch: 0
   description: FIDO2 and WebAuthn library for Python
   copyright:
@@ -29,7 +29,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://files.pythonhosted.org/packages/source/f/fido2/fido2-${{package.version}}.tar.gz
-      expected-sha256: 85787428a94c3f8eaf72f0ff30afba983b559a1b1b795c93318c81b4ad4062c4
+      expected-sha256: 59e49df81d8f471966648e694be02f21a7ca2e4eb2fac3a03da6db8c54aa56d8
 
   - runs: |
       python3.13 -m gpep517 build-wheel --wheel-dir .dist --output-fd 1

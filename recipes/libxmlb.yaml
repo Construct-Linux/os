@@ -1,6 +1,6 @@
 package:
   name: libxmlb
-  version: 0.3.29
+  version: 0.3.30
   epoch: 0
   description: Library to help create and query binary XML blobs
   copyright:
@@ -23,7 +23,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://github.com/hughsie/libxmlb/archive/refs/tags/${{package.version}}.tar.gz
-      expected-sha256: b5efb78fc8033672826532e0e81e159dd3b01be7e8c3616e2dfefefc66d28ed6
+      expected-sha256: 42bccefed2c210fd6161485bdc0c76574d1c8d24e397f21cf29ff25003e8026a
 
   # xb-tool is a debugging CLI nothing in the session uses.
   - uses: meson/configure
