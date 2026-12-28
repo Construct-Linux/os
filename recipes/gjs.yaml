@@ -1,6 +1,6 @@
 package:
   name: gjs
-  version: 1.90.1
+  version: 1.90.2
   epoch: 0
   description: GNOME JavaScript bindings
   copyright:
@@ -31,7 +31,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://download.gnome.org/sources/gjs/${{vars.series}}/gjs-${{package.version}}.tar.xz
-      expected-sha256: 05ceaa80f48e3782e5c44938572fad863e02b8c4a6c55657a99aa81db8ce9efa
+      expected-sha256: f52c8e3d4185a6436dde44f9f2311684c9afa7eb68a5b2a98e3355343ba6f261
 
   # profiler needs sysprof, which is not available.
   - uses: meson/configure

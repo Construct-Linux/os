@@ -1,6 +1,6 @@
 package:
   name: showtime
-  version: "50.0"
+  version: "50.1.1"
   epoch: 0
   description: Watch without distraction
   copyright:
@@ -49,7 +49,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://download.gnome.org/sources/showtime/${{vars.series}}/showtime-${{package.version}}.tar.xz
-      expected-sha256: 4399c9fa7f61e5984242e279acd1519beec246b98a676d44a4b2ab94e9eecb01
+      expected-sha256: 6918222ef2e823ee06b8b63493e9c16317f01b8fb52148dfaaebde14443b4ebe
 
   # Wolfi's python-3.13 provides python3.13, not python3: the launcher's shebang names the
   # interpreter its runtime dependency installs.

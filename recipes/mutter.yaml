@@ -1,6 +1,6 @@
 package:
   name: mutter
-  version: "51.1"
+  version: "51.2"
   epoch: 0
   description: Wayland display server and window manager behind GNOME Shell
   copyright:
@@ -82,7 +82,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://download.gnome.org/sources/mutter/${{vars.series}}/mutter-${{package.version}}.tar.xz
-      expected-sha256: 0d311d87901dbcb94518fb89304febe30852ce5d8a4befa9f87e85c68eceefde
+      expected-sha256: 6dbdcb65e7ee8b7821ca97875347d804ba9207720169eba307a321f025181b3d
 
   # The man pages are built unconditionally and need rst2man (docutils).
   - runs: sed -i "/subdir('doc\/man')/d" meson.build

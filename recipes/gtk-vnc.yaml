@@ -1,6 +1,6 @@
 package:
   name: gtk-vnc
-  version: 1.5.0
+  version: 1.6.1
   epoch: 0
   description: VNC viewer widget for GTK
   copyright:
@@ -32,7 +32,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://download.gnome.org/sources/gtk-vnc/${{vars.series}}/gtk-vnc-${{package.version}}.tar.xz
-      expected-sha256: c0beb4747528ad931da43acc567c6a0190f7fc624465571ed9ccece02c34dd23
+      expected-sha256: a9ebc78e6d662c71ace0acb950b0bfa096e2d37427f7d7f81aac2d2ce96f8da4
 
   # Pulseaudio stays: it carries the VNC audio channel, served by pipewire-pulse on the desktop.
   - uses: meson/configure
@@ -46,7 +46,7 @@ pipeline:
   - uses: strip
 
 vars:
-  series: "1.5"
+  series: "1.6"
 
 subpackages:
   - name: gtk-vnc-dev
