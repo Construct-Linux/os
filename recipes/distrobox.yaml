@@ -3,7 +3,7 @@
 # Wolfi has no recipe. It drives the image's Docker (no Podman here); its scripts are POSIX sh.
 package:
   name: distrobox
-  version: 1.8.2.6
+  version: 2.0.0
   epoch: 0
   description: Containers that integrate with the host's home, display and devices
   copyright:
@@ -22,7 +22,7 @@ pipeline:
     with:
       repository: https://github.com/89luca89/distrobox
       tag: ${{package.version}}
-      expected-commit: 75eb465644f6d7278925c2d17107eea599532026
+      expected-commit: eff371189b4f1f0c2240f0315f0ef2b8bd0799ee
 
   - runs: |
       ./install --prefix ${{targets.destdir}}/usr
