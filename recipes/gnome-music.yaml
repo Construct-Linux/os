@@ -15,6 +15,9 @@ package:
       - py3.13-cairo
       - glib-gir
       - gdk-pixbuf
+      # Cover art: the Gly and GlyGtk4 typelibs, and the loaders that decode it.
+      - glycin-2
+      - glycin-2-gtk4
       - graphene
       - pango
       - gtk-4
@@ -36,11 +39,14 @@ package:
 environment:
   contents:
     packages:
+      - blueprint-compiler
       - build-base
       - busybox
       - desktop-file-utils
       - glib-dev
       - glib-gir
+      - glycin-2-dev
+      - glycin-2-gtk4-dev
       - gobject-introspection-dev
       - grilo-dev
       - grilo-plugins-dev
