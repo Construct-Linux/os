@@ -1,6 +1,6 @@
 package:
   name: fast_float
-  version: 8.4.0
+  version: 9.0.2
   epoch: 0
   description: Fast implementation of the C++ from_chars functions for float and double types
   copyright:
@@ -18,7 +18,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://github.com/fastfloat/fast_float/archive/v${{package.version}}/fast_float-${{package.version}}.tar.gz
-      expected-sha256: 0bf4277827259720028bbef6c11d400f07482608bea5952b289baaef6af141a4
+      expected-sha256: 9626c2e310e0ae2f96efb971ccfa612c92fe9a3a4b13620098bf95feaf9b25a6
 
   # Tests would fetch doctest and supplemental test files over the network.
   - uses: cmake/configure
