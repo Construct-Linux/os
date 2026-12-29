@@ -1,7 +1,7 @@
 # renovate: datasource=gitlab-tags packageName=xorg/xserver
 package:
   name: xwayland
-  version: 24.1.15
+  version: 26.1.0
   epoch: 0
   description: X server running as a Wayland client
   copyright:
@@ -44,7 +44,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://xorg.freedesktop.org/archive/individual/xserver/xwayland-${{package.version}}.tar.xz
-      expected-sha256: 7311b4bcda22cfc19cb99680eb1c35cfc1ea885981310639f0429fe2948c122e
+      expected-sha256: 3ae08c201dd7fcdb6bb4f34a9dda502431b3b4159fa5f7ddc5dd78af43445850
 
   # xwayland_ei=portal: an X11 program's synthesized input (XTest: xdotool, remote-control and
   # accessibility tools) reaches mutter through libei, granted by the RemoteDesktop portal - as
