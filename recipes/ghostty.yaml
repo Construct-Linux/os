@@ -5,11 +5,11 @@
 # build itself offline against them (--system), the system's libraries linked dynamically. Three
 # libraries Wolfi lacks (spirv-cross, simdutf, gtk4-layer-shell), and glslang - whose -dev package
 # conflicts with shaderc, which GTK 4's pulls in, over the glslang command - are Ghostty's own
-# copies from that cache (-fno-sys). Zig changes incompatibly between releases: 1.3.1 asks for 0.15.2.
+# copies from that cache (-fno-sys). Zig changes incompatibly between releases: 1.4.0 asks for 0.15.2.
 package:
   name: ghostty
-  version: 1.3.1
-  epoch: 3
+  version: 1.4.0
+  epoch: 0
   description: A fast, native terminal emulator (GTK 4)
   copyright:
     - license: MIT
@@ -44,7 +44,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://release.files.ghostty.org/${{package.version}}/ghostty-${{package.version}}.tar.gz
-      expected-sha256: 3349d25600ffbda281197a18314f7d18791969cffe9474f0ff16a45a9ebfccdb
+      expected-sha256: cb188ac6c3a8278d5fd7bfef15d8c017104c87f638b5560eb38024a71ae0f005
 
   # systemd 262 refuses a notify-reload service that says READY=1 before it catches its reload
   # signal, and 1.3.1 did: the unit failed and the terminal did not open. Upstream's fix, in the
