@@ -1,6 +1,6 @@
 package:
   name: gnome-music
-  version: "50.0"
+  version: "51.0"
   epoch: 0
   description: Play and organize your music collection
   copyright:
@@ -60,7 +60,7 @@ pipeline:
   - uses: fetch
     with:
       uri: https://download.gnome.org/sources/gnome-music/${{vars.series}}/gnome-music-${{package.version}}.tar.xz
-      expected-sha256: c72890ca7e5809cefeb876b01199f8b197146b5c25e9d5745301a284c0f3cdaa
+      expected-sha256: 3dc094d8de87bc5ef74d45faaf381e676cb0d33026db470523924b19ec8c604e
 
   # Wolfi's py3.13-cairo ships no py3cairo.pc and Music never builds against pycairo, so the
   # pkg-config check goes. The yelp help is docs and has no option, so its subdir goes too.
@@ -76,7 +76,7 @@ pipeline:
 
 vars:
   # No GNOME 51 release exists; 50 is the newest series.
-  series: "50"
+  series: "51"
 
 subpackages:
   - name: gnome-music-lang
