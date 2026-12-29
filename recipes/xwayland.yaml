@@ -49,10 +49,10 @@ pipeline:
   # xwayland_ei=portal: an X11 program's synthesized input (XTest: xdotool, remote-control and
   # accessibility tools) reaches mutter through libei, granted by the RemoteDesktop portal - as
   # Fedora builds it. libdecor off: it is not in Wolfi, and mutter decorates rootful windows
-  # itself. secure-rpc off so libtirpc is not pulled in for an auth scheme nothing uses.
+  # itself.
   - uses: meson/configure
     with:
-      opts: -Dxvfb=false -Dxdmcp=false -Dsecure-rpc=false -Dxcsecurity=true -Ddri3=true -Dglamor=true -Dsha1=libmd -Dxwayland_ei=portal -Dlibdecor=false -Dsystemd_notify=true -Ddocs=false -Ddevel-docs=false -Ddocs-pdf=false -Dxkb_dir=/usr/share/X11/xkb -Dxkb_output_dir=/var/lib/xkb
+      opts: -Dxvfb=false -Dxdmcp=false -Dxcsecurity=true -Ddri3=true -Dglamor=true -Dsha1=libmd -Dxwayland_ei=portal -Dlibdecor=false -Dsystemd_notify=true -Ddocs=false -Ddevel-docs=false -Ddocs-pdf=false -Dxkb_dir=/usr/share/X11/xkb -Dxkb_output_dir=/var/lib/xkb
 
   - uses: meson/compile
 
