@@ -45,10 +45,10 @@ contents:
     - gettext=1.0-r9
     - gettext-dev=1.0-r9
     - gettext-envsubst=1.0-r9
-    - glibc-2.44=2.44-r39
-    - glibc-2.44-iconv=2.44-r39
-    - glibc-2.44-iconv-common=2.44-r39
-    - glibc-2.44-locale-posix=2.44-r39
+    - glibc-2.44=2.44-r40
+    - glibc-2.44-iconv=2.44-r40
+    - glibc-2.44-iconv-common=2.44-r40
+    - glibc-2.44-locale-posix=2.44-r40
     - gnutar=1.35-r16
     - gnutar-rmt=1.35-r16
     - heimdal-libs=7.9.0-r0
@@ -57,7 +57,7 @@ contents:
     - kmod=34.4-r0
     - krb5-conf=1.0-r11
     - krb5-libs=1.22.5-r0
-    - ld-linux-2.44=2.44-r39
+    - ld-linux-2.44=2.44-r40
     - libacl1=2.4.0-r6
     - libarchive=3.8.12-r0
     - libattr1=2.6.0-r6
@@ -69,7 +69,7 @@ contents:
     - libbz2-1=1.0.8-r31
     - libcap-ng=1.0-r0
     - libcom_err=1.47.4-r6
-    - libcrypt1-2.44=2.44-r39
+    - libcrypt1-2.44=2.44-r40
     - libcurl-openssl4=8.24.0-r0
     - libedit=3.1-r21
     - libedit-dev=3.1-r21
@@ -92,8 +92,8 @@ contents:
     - libseccomp=2.6.2-r0
     - libselinux=3.12.1-r0
     - libselinux-dev=3.12.1-r0
-    - libsepol=3.12.1-r0
-    - libsepol-dev=3.12.1-r0
+    - libsepol=3.12.2-r0
+    - libsepol-dev=3.12.2-r0
     - libsmartcols=2.42.4-r4
     - libssh=0.12.2-r4
     - libstdc++=16.2.0-r5
@@ -116,8 +116,8 @@ contents:
     - ncurses-terminfo-base=6.6.20261226-r0
     - nghttp3=1.20.0-r0
     - ngtcp2=1.27.1-r0
-    - openssl-4.0-libcrypto=4.0.5_git20261222-r0
-    - openssl-4.0-libssl=4.0.5_git20261222-r0
+    - openssl-4.0-libcrypto=4.0.5_git20261229-r0
+    - openssl-4.0-libssl=4.0.5_git20261229-r0
     - openssl-provider-legacy-allowed=4.1.1-r1
     - pcre2-dev=10.50-r0
     - popt=1.19-r14
